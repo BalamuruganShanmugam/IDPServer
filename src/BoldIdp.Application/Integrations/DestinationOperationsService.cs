@@ -140,8 +140,11 @@ public sealed class DestinationOperationsService
                 return new DestinationOperationResult(r.Success, r.Message);
             case IntegrationDestinationType.SqlDatabase:
                 var text = Get(c, "dbType") == "PostgreSQL" ? "varchar(500)" : "nvarchar(500)";
-                var cols = MapColumns(c, payload.Keys, text);
-                var d = await _db.InsertAsync(tenantId, DbTarget(c), cols, payload, ct, Get(c, "addMissingColumns") == "true", BuildChild(c, payload, text));
+                var (children, consumed) = BuildChildren(c, payload, text);
+                // ABBYY: values of tables, groups and multiple-items fields go to their own tables, so a new main table gets no columns for them.
+                var mainFields = Get(c, "mode") == "existing" ? payload.Keys : payload.Keys.Where(k => !consumed.Contains(k));
+                var cols = MapColumns(c, mainFields, text);
+                var d = await _db.InsertAsync(tenantId, DbTarget(c), cols, payload, ct, Get(c, "addMissingColumns") == "true", children);
                 return new DestinationOperationResult(d.Success, d.Message);
             case IntegrationDestinationType.SFTP:
                 var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
@@ -174,7 +177,7 @@ public sealed class DestinationOperationsService
 
         resolved["mode"] = "create";
         resolved["table"] = UniqueColumnName(schemaName, new HashSet<string>());
-        foreach (var key in new[] { "columnMap", "columnNames", "columnFormats", "lineItemsTable", "lineItemsKey", "lineItemsMap", "lineItemsFormats" }) resolved.Remove(key);
+        foreach (var key in new[] { "columnMap", "columnNames", "columnFormats", "lineItemsTable", "lineItemsKey", "lineItemsMap", "lineItemsFormats", "childTables" }) resolved.Remove(key);
         return resolved;
     }
 
@@ -224,7 +227,109 @@ public sealed class DestinationOperationsService
         return candidate;
     }
 
-    /// <summary>Builds the line-items child table from the lineItems field when a line-items table is configured.</summary>
+    /// <summary>One child-table setting of "childTables", keyed by the schema field it exports (a table, a group or a multiple-items field).</summary>
+    private sealed record ChildTableSetting(string? Table, string? KeyColumn, Dictionary<string, string>? ColumnMap, Dictionary<string, string>? Formats);
+
+    /// <summary>
+    /// Child tables for one delivery, following ABBYY FlexiCapture database export: every schema table, group and multiple-items field
+    /// configured in "childTables" goes to its own table, one row per table row or item, each row linked to the main row by the
+    /// document key (linkField) written to the setting's key column. A setting with no table name or no mapped column is skipped.
+    /// Returns the payload keys the child tables used, so a new main table does not repeat them as columns.
+    /// Configurations saved before "childTables" keep the single line-items table of lineItemsTable/lineItemsMap.
+    /// </summary>
+    internal static (IReadOnlyList<DatabaseChildTable> Children, ISet<string> Consumed) BuildChildren(Dictionary<string, string> config, IReadOnlyDictionary<string, object?> payload, string textType)
+    {
+        var consumed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var raw = Get(config, "childTables");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            var legacy = BuildChild(config, payload, textType);
+            return (legacy is null ? Array.Empty<DatabaseChildTable>() : [legacy], consumed);
+        }
+
+        Dictionary<string, ChildTableSetting> settings;
+        try { settings = JsonSerializer.Deserialize<Dictionary<string, ChildTableSetting>>(raw, JsonSerializerOptions.Web) ?? new(); }
+        catch (JsonException) { settings = new(); }
+
+        var pg = Get(config, "dbType") == "PostgreSQL";
+        var linkField = Get(config, "linkField", "invoiceNumber");
+        var linkValue = payload.TryGetValue(linkField, out var exact) ? exact : payload.FirstOrDefault(p => Normalize(p.Key) == Normalize(linkField)).Value;
+        var children = new List<DatabaseChildTable>();
+        foreach (var (source, setting) in settings)
+        {
+            var table = setting.Table?.Trim() ?? string.Empty;
+            var map = (setting.ColumnMap ?? new()).Where(m => !string.IsNullOrWhiteSpace(m.Value)).ToDictionary(m => m.Key, m => m.Value.Trim());
+            if (table.Length == 0 || map.Count == 0) continue;
+            var formats = setting.Formats ?? new();
+            var columns = map.Select(m => Column(m.Key, m.Value, formats.TryGetValue(m.Key, out var f) ? f : null, pg, textType)).ToList();
+            var keyColumn = string.IsNullOrWhiteSpace(setting.KeyColumn) ? "DocumentKey" : setting.KeyColumn.Trim();
+            children.Add(new DatabaseChildTable(table, keyColumn, linkValue, columns, ReadSourceRows(payload, source, map.Keys.ToList(), consumed)));
+        }
+
+        return (children, consumed);
+    }
+
+    /// <summary>
+    /// Rows of one schema table, group or multiple-items field. Shape 1: the field holds a JSON array (objects for a table or group,
+    /// plain values for a multiple-items field). Shape 2: repeated fields numbered by the extractor ("Amount", "Amount (2)", ...),
+    /// looked up as "Source.Column" first and then as the bare column name; the n-th occurrence of every column forms row n.
+    /// Values are matched to schema names ignoring case and punctuation. Every payload key read is added to <paramref name="consumed"/>.
+    /// </summary>
+    private static List<IReadOnlyDictionary<string, object?>> ReadSourceRows(IReadOnlyDictionary<string, object?> payload, string source, IReadOnlyList<string> fields, ISet<string> consumed)
+    {
+        var rows = new List<IReadOnlyDictionary<string, object?>>();
+        var leaf = source.Split('.')[^1];
+        var arrayKey = payload.Keys.FirstOrDefault(k => Normalize(k) == Normalize(source) || Normalize(k) == Normalize(leaf));
+        if (arrayKey is not null && payload[arrayKey] is string json && json.TrimStart().StartsWith('['))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                foreach (var item in doc.RootElement.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object)
+                    {
+                        var props = item.EnumerateObject().GroupBy(p => Normalize(p.Name)).ToDictionary(g => g.Key, g => g.First().Value);
+                        rows.Add(fields.ToDictionary(f => f, f => props.TryGetValue(Normalize(f), out var v) ? Scalar(v) : null));
+                    }
+                    else if (fields.Count > 0)
+                    {
+                        rows.Add(new Dictionary<string, object?> { [fields[0]] = Scalar(item) });
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // A malformed value is skipped; the main row is still delivered.
+            }
+
+            consumed.Add(arrayKey);
+            if (rows.Count > 0) return rows;
+        }
+
+        var lookup = new Dictionary<string, object?>(payload, StringComparer.OrdinalIgnoreCase);
+        var bases = fields.ToDictionary(f => f, f => new[] { $"{source}.{f}", f }.FirstOrDefault(b => lookup.ContainsKey(ExtractedFieldKey(b, 1))));
+        var count = 0;
+        foreach (var b in bases.Values.Where(b => b is not null))
+        {
+            var n = 0;
+            while (lookup.ContainsKey(ExtractedFieldKey(b!, n + 1))) consumed.Add(ExtractedFieldKey(b!, ++n));
+            count = Math.Max(count, n);
+        }
+
+        for (var i = 1; i <= count; i++)
+            rows.Add(fields.ToDictionary(f => f, f => bases[f] is { } b && lookup.TryGetValue(ExtractedFieldKey(b, i), out var v) ? v : null));
+        return rows;
+    }
+
+    private static object? Scalar(JsonElement v) => v.ValueKind switch
+    {
+        JsonValueKind.String => v.GetString(),
+        JsonValueKind.Null => null,
+        _ => v.ToString(),
+    };
+
+    /// <summary>Legacy (before childTables): builds the line-items child table from the lineItems field when a line-items table is configured.</summary>
     private static DatabaseChildTable? BuildChild(Dictionary<string, string> config, IReadOnlyDictionary<string, object?> payload, string textType)
     {
         var table = Get(config, "lineItemsTable").Trim();

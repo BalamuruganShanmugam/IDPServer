@@ -64,7 +64,7 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
         return columns;
     }
 
-    public async Task<DatabaseOperationResult> InsertAsync(Guid tenantId, DatabaseTarget target, IReadOnlyList<ColumnMapping> columns, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default, bool addMissingColumns = false, DatabaseChildTable? child = null)
+    public async Task<DatabaseOperationResult> InsertAsync(Guid tenantId, DatabaseTarget target, IReadOnlyList<ColumnMapping> columns, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default, bool addMissingColumns = false, IReadOnlyList<DatabaseChildTable>? children = null)
     {
         try
         {
@@ -76,7 +76,8 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
 
             var invalid = Validate(columns);
             if (invalid is not null) return new DatabaseOperationResult(false, invalid);
-            if (child is not null)
+            children ??= Array.Empty<DatabaseChildTable>();
+            foreach (var child in children)
             {
                 if (!IsValidIdentifier(child.Table)) return new DatabaseOperationResult(false, $"'{child.Table}' is not a valid table name.");
                 if (!IsValidIdentifier(child.LinkColumn)) return new DatabaseOperationResult(false, $"'{child.LinkColumn}' is not a valid column name.");
@@ -92,9 +93,10 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
             if (addMissingColumns) await AddMissingColumnsAsync(connection, tx, target, target.Table, columns, ct);
             await InsertRowAsync(connection, tx, target, table, columns, values, null, ct);
 
-            var childRows = 0;
-            if (child is not null)
+            var written = new List<string>();
+            foreach (var child in children)
             {
+                var childRows = 0;
                 var childTarget = target with { Table = child.Table };
                 var childName = $"{Quote(target.DbType, target.Schema)}.{Quote(target.DbType, child.Table)}";
                 var linkType = IsPostgres(target.DbType) ? "varchar(200)" : "nvarchar(200)";
@@ -107,12 +109,14 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
                     await InsertRowAsync(connection, tx, target, childName, all, row, (child.LinkColumn, child.LinkValue), ct);
                     childRows++;
                 }
+
+                written.Add($"{childRows} row(s) into {target.Schema}.{child.Table}");
             }
 
             await tx.CommitAsync(ct);
-            return new DatabaseOperationResult(true, child is null
+            return new DatabaseOperationResult(true, written.Count == 0
                 ? $"Inserted 1 row into {target.Schema}.{target.Table}."
-                : $"Inserted 1 row into {target.Schema}.{target.Table} and {childRows} row(s) into {target.Schema}.{child.Table}.");
+                : $"Inserted 1 row into {target.Schema}.{target.Table} and {string.Join(", ", written)}.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

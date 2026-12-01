@@ -120,6 +120,15 @@ public class DatabaseColumnMapping
 }
 ```
 
+#### 2.2.2.1 Child Tables (ABBYY FlexiCapture database export model)
+Each schema table, group and multiple-items field (S005R FR-7D.1) is exported to its own table, one row per table row, group item or value, linked to the main row by the document key: the value of `linkField` written to the child table's key column. This replaces the single fixed line-items table.
+- Configuration: `childTables` in each schema mapping, a JSON object keyed by the schema path of the source (`LineItems`, `PoNumbers`, `Accounts.Transactions`), each `{ table, keyColumn, columnMap: { schemaColumn: dbColumn }, formats: { schemaColumn: format } }`. An empty `table` or no mapped column skips the source; an empty `keyColumn` becomes `DocumentKey`.
+- Rows are read from a JSON array in the source field (objects for a table or group, plain values for a multiple-items field) or from numbered extracted fields (`Source.Column`, then `Column`; `Name`, `Name (2)`, ...), matching names ignoring case and punctuation.
+- Create mode: payload keys used by child tables are not added as columns of the main table. Existing mode is unchanged: the main table gets exactly its mapped columns.
+- All tables are created when missing and written in one transaction; with Create missing columns, columns are added to child tables too. Formats work as for the main table.
+- Backward compatibility: a mapping without `childTables` keeps the single line-items table of `lineItemsTable`, `lineItemsKey`, `lineItemsMap` and `lineItemsFormats`. The client carries those settings over to the schema's line-items table the first time the mapping is opened.
+- Not included: stored procedures, image export and other ABBYY export options.
+
 #### 2.2.3 SFTP Configuration (`SftpDestinationConfig`)
 ```csharp
 public class SftpDestinationConfig : DestinationConfig
@@ -277,6 +286,7 @@ Step 3 (Preview & Test Send - SFTP only)
    - Inputs: Schema Name (`dbo` or `public`), Target Table Name.
    - When `Create New Table`: DDL query block is hidden; renders friendly notice: *"The table is created on first delivery."*
    - When `Use Existing Table`: Displays `Auto Column Discovery` button, `+ Add Column` button, and column mapping grid (`Extracted Field`, `Database Column`, `Data Type`, `Primary Key (PK)`, `Delete`).
+   - Tables, Groups and Repeating Fields (2.2.2.1): one section per schema table, group and multiple-items field with Table, Key Column and a column per field (Format per column for existing tables), plus one Key Value (document field) select. Schemas with none of these keep the Line Items Table section.
 
 #### 5.3.3 SFTP
 1. **Step 1: Connection**
@@ -327,3 +337,9 @@ if (document.Status == DocumentStatus.Completed && document.ReviewStatus == Revi
 | **AC-11** | Deletion of an environment variable referenced by any destination (`env:VAR`) is rejected with HTTP 409 Conflict naming the connectors. | API integration test |
 | **AC-12** | Test connection actions verify host/credentials with simulated/live handshake feedback. | UI & API integration test |
 | **AC-13** | Outbound export initiates automatically upon document approval and completion without human intervention. | End-to-end integration test |
+
+# Implementation Log
+
+| Task | Date | Change | Gates |
+|---|---|---|---|
+| IDP-1002 | 2026-12-01 | 2.2.2.1 child tables: `childTables` per schema mapping; one child table per schema table, group and multiple-items field; `InsertAsync` takes a list of child tables; create-mode main table skips child values; legacy line-items settings still delivered; delivery tests | `DestinationDeliveryTests` (17) PASS in an offline harness. Full solution build, `dotnet test` and the dispatcher's live SQL tests NOT RUN (NuGet unreachable in the authoring sandbox) |

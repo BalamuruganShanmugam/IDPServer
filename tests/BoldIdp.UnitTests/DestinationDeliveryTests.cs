@@ -32,15 +32,16 @@ public sealed class DestinationDeliveryTests
     {
         public IReadOnlyList<ColumnMapping>? Columns;
         public DatabaseTarget? Target;
-        public DatabaseChildTable? Child;
+        public DatabaseChildTable? Child => Children?.FirstOrDefault();
+        public IReadOnlyList<DatabaseChildTable>? Children;
         public bool AddMissing;
         public Task<DatabaseOperationResult> TestAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) => Task.FromResult(new DatabaseOperationResult(true, "ok"));
         public Task<IReadOnlyList<DatabaseColumn>> DiscoverColumnsAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<DatabaseColumn>>([]);
-        public Task<DatabaseOperationResult> InsertAsync(Guid tenantId, DatabaseTarget target, IReadOnlyList<ColumnMapping> columns, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default, bool addMissingColumns = false, DatabaseChildTable? child = null)
+        public Task<DatabaseOperationResult> InsertAsync(Guid tenantId, DatabaseTarget target, IReadOnlyList<ColumnMapping> columns, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default, bool addMissingColumns = false, IReadOnlyList<DatabaseChildTable>? children = null)
         {
             Columns = columns;
             Target = target;
-            Child = child;
+            Children = children;
             AddMissing = addMissingColumns;
             return Task.FromResult(new DatabaseOperationResult(true, "ok"));
         }
@@ -137,6 +138,82 @@ public sealed class DestinationDeliveryTests
         Assert.Equal("Ink", db.Child.Rows[1]["description"]);
         Assert.Equal("7.5", db.Child.Rows[1]["amount"]);
         Assert.Equal("A-1", db.Child.LinkValue);
+    }
+
+    // ABBYY FlexiCapture database export: each schema table, group and multiple-items field goes to its own table, linked by the document key.
+    private static string Cfg(string childTables) =>
+        "{\"dbType\":\"SQL Server\",\"mode\":\"create\",\"table\":\"Invoices\",\"linkField\":\"InvoiceNumber\",\"childTables\":" + System.Text.Json.JsonSerializer.Serialize(childTables) + "}";
+
+    private static async Task<FakeDb> Deliver(string config, string payload)
+    {
+        var db = new FakeDb();
+        var result = await Create(new FakeRest(), new FakeSftp(), db).DeliverAsync(Guid.NewGuid(), IntegrationDestinationType.SqlDatabase, config, payload, Guid.NewGuid(), Guid.NewGuid(), default);
+        Assert.True(result.Success);
+        return db;
+    }
+
+    [Fact]
+    public async Task Each_schema_table_and_multiple_items_field_goes_to_its_own_child_table()
+    {
+        var children = """
+            {"LineItems":{"table":"InvoiceLines","keyColumn":"InvoiceNo","columnMap":{"Description":"Descr","Amount":"LineAmount"},"formats":{"Amount":"number:2"}},
+             "PoNumbers":{"table":"InvoicePOs","keyColumn":"InvoiceNo","columnMap":{"PoNumbers":"PoNumber"}}}
+            """;
+        var payload = "{\"InvoiceNumber\":\"A-1\",\"TotalAmount\":\"9\",\"LineItems\":\"[{\\\"description\\\":\\\"Pen\\\",\\\"amount\\\":\\\"3\\\"},{\\\"Description\\\":\\\"Ink\\\",\\\"Amount\\\":\\\"6\\\"}]\",\"PoNumbers\":\"PO-1\",\"PoNumbers (2)\":\"PO-2\"}";
+        var db = await Deliver(Cfg(children), payload);
+
+        Assert.Equal(2, db.Children!.Count);
+        var lines = db.Children.Single(c => c.Table == "InvoiceLines");
+        Assert.Equal(("InvoiceNo", (object?)"A-1"), (lines.LinkColumn, lines.LinkValue));
+        Assert.Equal(["Descr", "LineAmount"], lines.Columns.Select(c => c.Target));
+        Assert.Equal("number:2", lines.Columns.Single(c => c.Target == "LineAmount").Format);
+        Assert.Equal(["Pen", "Ink"], lines.Rows.Select(r => r["Description"]));
+        Assert.Equal("6", lines.Rows[1]["Amount"]);
+
+        var pos = db.Children.Single(c => c.Table == "InvoicePOs");
+        Assert.Equal(["PO-1", "PO-2"], pos.Rows.Select(r => r["PoNumbers"]));
+
+        // A new main table holds only the document's own fields.
+        Assert.Equal(["InvoiceNumber", "TotalAmount"], db.Columns!.Select(c => c.Source));
+    }
+
+    [Fact]
+    public async Task Child_rows_are_read_from_numbered_fields_prefixed_with_the_table_name_first()
+    {
+        var children = """{"Transactions":{"table":"Txns","keyColumn":"StatementId","columnMap":{"Date":"TxnDate","Amount":"TxnAmount"}}}""";
+        var payload = "{\"InvoiceNumber\":\"S-9\",\"Transactions.Date\":\"2026-01-01\",\"Transactions.Amount\":\"5\",\"Transactions.Date (2)\":\"2026-01-02\",\"Transactions.Amount (2)\":\"7\",\"Amount\":\"999\"}";
+        var db = await Deliver(Cfg(children), payload);
+
+        var txns = db.Children!.Single();
+        Assert.Equal(2, txns.Rows.Count);
+        Assert.Equal(("2026-01-02", (object?)"7"), (txns.Rows[1]["Date"], txns.Rows[1]["Amount"]));
+        Assert.Equal(["InvoiceNumber", "Amount"], db.Columns!.Select(c => c.Source));
+    }
+
+    [Fact]
+    public async Task A_child_table_without_a_table_name_or_columns_is_skipped()
+    {
+        var children = """{"LineItems":{"table":"","columnMap":{"Amount":"Amount"}},"PoNumbers":{"table":"POs","columnMap":{"PoNumbers":""}}}""";
+        var db = await Deliver(Cfg(children), "{\"InvoiceNumber\":\"A-1\"}");
+        Assert.Empty(db.Children!);
+    }
+
+    [Fact]
+    public async Task A_child_table_without_a_key_column_uses_DocumentKey()
+    {
+        var children = """{"LineItems":{"table":"Lines","columnMap":{"Amount":"Amount"}}}""";
+        var db = await Deliver(Cfg(children), "{\"InvoiceNumber\":\"A-1\",\"Amount\":\"3\"}");
+        Assert.Equal("DocumentKey", db.Children!.Single().LinkColumn);
+    }
+
+    [Fact]
+    public async Task Existing_table_mode_keeps_every_mapped_main_column()
+    {
+        var config = "{\"dbType\":\"SQL Server\",\"mode\":\"existing\",\"table\":\"T\",\"linkField\":\"InvoiceNumber\",\"columnMap\":\"{\\\"PoNumbers\\\":\\\"FirstPo\\\"}\","
+            + "\"childTables\":" + System.Text.Json.JsonSerializer.Serialize("""{"PoNumbers":{"table":"POs","columnMap":{"PoNumbers":"PoNumber"}}}""") + "}";
+        var db = await Deliver(config, "{\"InvoiceNumber\":\"A-1\",\"PoNumbers\":\"PO-1\"}");
+        Assert.Equal(["FirstPo"], db.Columns!.Select(c => c.Target));
+        Assert.Single(db.Children!.Single().Rows);
     }
 
     [Fact]
