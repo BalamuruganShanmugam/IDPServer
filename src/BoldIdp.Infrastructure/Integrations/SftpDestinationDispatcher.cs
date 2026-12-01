@@ -42,25 +42,15 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
     {
         switch (format.ToUpperInvariant())
         {
+            // FR-7D.5: the payload keeps the schema's nesting; XML nests elements and CSV flattens to indexed paths.
             case "XML":
-                var xml = new System.Xml.Linq.XElement("Document", payload.Select(p =>
-                    new System.Xml.Linq.XElement(System.Xml.XmlConvert.EncodeLocalName(p.Key), p.Value?.ToString() ?? string.Empty)));
-                return Encoding.UTF8.GetBytes(xml.ToString());
+                return Encoding.UTF8.GetBytes(BoldIdp.Application.Exports.StructuredPayload.ToXml(payload).ToString());
             case "CSV":
             case "EXCEL":
-                var header = string.Join(",", payload.Keys.Select(Csv));
-                var row = string.Join(",", payload.Values.Select(v => Csv(v?.ToString() ?? string.Empty)));
-                return Encoding.UTF8.GetBytes(header + "\n" + row + "\n");
+                return Encoding.UTF8.GetBytes(BoldIdp.Application.Exports.StructuredPayload.ToCsv(payload));
             default:
                 return JsonSerializer.SerializeToUtf8Bytes(payload, new JsonSerializerOptions { WriteIndented = true });
         }
-    }
-
-    // Prefix formula characters so spreadsheet apps do not run values as formulas.
-    private static string Csv(string value)
-    {
-        if (value.Length > 0 && "=+-@\t\r".Contains(value[0])) value = "'" + value;
-        return value.Contains(',') || value.Contains('"') || value.Contains('\n') ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
     }
 
     public async Task<SftpResult> TestAsync(Guid tenantId, SftpTarget target, CancellationToken ct = default)

@@ -163,15 +163,8 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
                (b[0] == 10 || b[0] == 127 || b[0] == 0 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254));
     }
 
-    private static string ToXml(IReadOnlyDictionary<string, object?> payload)
-    {
-        var root = new XElement("Document");
-        foreach (var (key, value) in payload)
-        {
-            root.Add(new XElement(XmlConvert(key), value?.ToString() ?? string.Empty));
-        }
-        return new XDocument(new XDeclaration("1.0", "UTF-8", null), root).ToString();
-    }
+    // FR-7D.5: tables, lists and groups keep their nesting in XML.
+    private static string ToXml(IReadOnlyDictionary<string, object?> payload) =>
+        new XDocument(new XDeclaration("1.0", "UTF-8", null), BoldIdp.Application.Exports.StructuredPayload.ToXml(payload)).ToString();
 
-    private static string XmlConvert(string name) => System.Xml.XmlConvert.EncodeLocalName(name);
 }

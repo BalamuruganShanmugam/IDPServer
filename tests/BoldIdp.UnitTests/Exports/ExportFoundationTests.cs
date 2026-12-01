@@ -48,7 +48,13 @@ public sealed class ExportFoundationTests
     private static SchemaPackage Package(params MappingDefinition[] mappings) => new(
         new PackageMetadata(new PackageId("pkg-1"), new PackageVersion("1.2.0"), new SchemaVersion("1.0"), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, SchemaSource.System, true),
         "Invoice", "Invoice Processing",
-        new SchemaDefinition("Invoice Processing", "Invoice", Array.Empty<FieldDefinition>()),
+        // FR-7D.5: the export payload is shaped like this schema, so the fields the tests export must be in it.
+        new SchemaDefinition("Invoice Processing", "Invoice",
+        [
+            new FieldDefinition("InvoiceNumber", FieldDataType.String, false, null, null, null, 1),
+            new FieldDefinition("VendorName", FieldDataType.String, false, null, null, null, 2),
+            new FieldDefinition("Memo", FieldDataType.String, false, null, null, null, 3),
+        ]),
         new ClassifierDefinition(null, null, null, 0.7, null, null), new SchemaDocumentation(), mappings, Array.Empty<TestDefinition>());
 
     private static MappingDefinition Api(params MappingEntryDefinition[] entries) =>
@@ -99,7 +105,7 @@ public sealed class ExportFoundationTests
     }
 
     [Fact]
-    public async Task Enabled_saved_destinations_each_get_a_job_without_a_schema_mapping_and_replay_adds_none()
+    public async Task Enabled_saved_destinations_each_get_a_structured_job_without_a_schema_mapping_and_replay_adds_none()
     {
         var f = new Fixture();
         var repo = new BoldIdp.Infrastructure.Repositories.InMemoryIntegrationDestinationRepository();
@@ -107,7 +113,8 @@ public sealed class ExportFoundationTests
         var db = await repo.CreateAsync(new BoldIdp.Domain.Integrations.IntegrationDestination { TenantId = tenant, Name = "Warehouse", DestinationType = BoldIdp.Domain.Integrations.IntegrationDestinationType.SqlDatabase, ConfigurationJson = "{}", IsEnabled = true });
         await repo.CreateAsync(new BoldIdp.Domain.Integrations.IntegrationDestination { TenantId = tenant, Name = "Off", DestinationType = BoldIdp.Domain.Integrations.IntegrationDestinationType.SFTP, ConfigurationJson = "{}", IsEnabled = false });
         var handler = new CreateExportJobHandler(f.Jobs, f.Reviews, f.Documents, new ExportMappingResolver(f.Packages), new PayloadBuilder(), NullLogger<CreateExportJobHandler>.Instance, null, repo);
-        var completed = await f.CompletedReviewAsync("No Mapping Schema");
+        await f.AddPackageAsync(); // a schema package with no export mapping
+        var completed = await f.CompletedReviewAsync("Invoice Processing");
 
         var job = await handler.HandleAsync(completed);
         await handler.HandleAsync(completed);
@@ -118,6 +125,7 @@ public sealed class ExportFoundationTests
         Assert.Equal(db.Id.ToString(), only.DestinationId);
         Assert.Same(job, only);
         Assert.Contains("\"VendorName\":\"ACME\"", only.PayloadSnapshot);
+        Assert.Contains("\"Memo\":null", only.PayloadSnapshot); // every schema field is present
     }
 
     [Fact]

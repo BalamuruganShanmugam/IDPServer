@@ -87,10 +87,8 @@ public sealed class CreateExportJobHandler
         var destinationId = resolution.DestinationId!;
 
         var review = await _reviews.GetAsync(completed.TenantId, completed.ReviewId, cancellationToken);
-        var values = review?.ApprovedData?.Fields
-            // A repeated field name keeps its first occurrence under the plain name, the same rule as ExtractedFieldNaming (IDP-EX-006).
-            .GroupBy(f => f.FieldName, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().FieldValue, StringComparer.OrdinalIgnoreCase);
+        // FR-7D.5: the payload is shaped like the schema; tables, lists and groups keep their rows and items.
+        var values = review?.ApprovedData?.Fields is { } approved ? StructuredPayload.Build(resolution.Package!.Schema, approved) : null;
         if (values is null)
         {
             return await FailAsync(completed.DocumentId, schemaName, mappingId, mappingVersion, destinationId, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
@@ -109,7 +107,7 @@ public sealed class CreateExportJobHandler
     }
 
     /// <summary>
-    /// One job per enabled saved destination, each with the full approved field set (repeated names numbered as in ExtractedFieldNaming).
+    /// One job per enabled saved destination, each with the approved fields shaped like the document's schema (FR-7D.5).
     /// A destination that already has a job for this document is skipped, so a replayed event never duplicates a delivery.
     /// </summary>
     private async Task<ExportJob?> CreateForSavedDestinationsAsync(ReviewCompleted completed, IReadOnlyList<IntegrationDestination> destinations, string correlationId, CancellationToken cancellationToken)
@@ -126,16 +124,16 @@ public sealed class CreateExportJobHandler
             return await FailAsync(completed.DocumentId, schemaName, null, null, null, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
         }
 
-        var payload = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in review.ApprovedData.Fields)
+        // FR-7D.5: the payload is shaped like the document's schema. Without a schema package there is no shape to follow and the
+        // document cannot be exported.
+        var package = (await _resolver.ResolveAsync(document?.SchemaName, cancellationToken)).Package;
+        if (package is null)
         {
-            seen[field.FieldName] = seen.TryGetValue(field.FieldName, out var n) ? n + 1 : 1;
-            payload[BoldIdp.Domain.ExtractedFieldNaming.KeyFor(field.FieldName, seen[field.FieldName])] = field.FieldValue ?? string.Empty;
+            return await FailAsync(completed.DocumentId, schemaName, null, null, null, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
         }
 
-        var snapshot = JsonSerializer.Serialize(payload);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot)));
+        var snapshot = StructuredPayload.Serialize(StructuredPayload.Build(package.Schema, review.ApprovedData.Fields));
+        var hash = StructuredPayload.Hash(snapshot);
         ExportJob? first = existing.FirstOrDefault();
         foreach (var destination in destinations)
         {

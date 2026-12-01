@@ -14,7 +14,9 @@ public sealed record PayloadBuildResult(bool Success, string Snapshot, string Ha
 /// <summary>Builds the final outbound payload from an export mapping and the approved field values (S-009A §6, §29).</summary>
 public interface IPayloadBuilder
 {
-    PayloadBuildResult Build(MappingDefinition mapping, IReadOnlyDictionary<string, string> fieldValues);
+    /// <param name="fieldValues">The schema-shaped payload (<see cref="StructuredPayload"/>). A mapping entry's schema field names a
+    /// top-level field or a dotted path into groups; a table, list or group is mapped whole.</param>
+    PayloadBuildResult Build(MappingDefinition mapping, System.Text.Json.Nodes.JsonObject fieldValues);
 }
 
 /// <summary>
@@ -23,13 +25,12 @@ public interface IPayloadBuilder
 /// </summary>
 public sealed class PayloadBuilder : IPayloadBuilder
 {
-    public PayloadBuildResult Build(MappingDefinition mapping, IReadOnlyDictionary<string, string> fieldValues)
+    public PayloadBuildResult Build(MappingDefinition mapping, System.Text.Json.Nodes.JsonObject fieldValues)
     {
         ArgumentNullException.ThrowIfNull(mapping);
         ArgumentNullException.ThrowIfNull(fieldValues);
-        var lookup = new Dictionary<string, string>(fieldValues, StringComparer.OrdinalIgnoreCase);
         var issues = new List<ExportMappingIssue>();
-        var payload = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var payload = new SortedDictionary<string, System.Text.Json.Nodes.JsonNode?>(StringComparer.Ordinal);
 
         foreach (var entry in mapping.Entries)
         {
@@ -39,8 +40,9 @@ public sealed class PayloadBuilder : IPayloadBuilder
                 return PayloadBuildResult.Failure(ExportMappingIssueCodes.UnsupportedTransform, issues);
             }
 
-            var value = lookup.TryGetValue(entry.SchemaField, out var v) && !string.IsNullOrEmpty(v) ? v : entry.DefaultValue;
-            if (string.IsNullOrEmpty(value))
+            var node = Find(fieldValues, entry.SchemaField);
+            if (IsEmpty(node) && !string.IsNullOrEmpty(entry.DefaultValue)) node = System.Text.Json.Nodes.JsonValue.Create(entry.DefaultValue);
+            if (IsEmpty(node))
             {
                 if (entry.Required)
                 {
@@ -52,11 +54,32 @@ public sealed class PayloadBuilder : IPayloadBuilder
                 continue;
             }
 
-            payload[entry.TargetField] = value;
+            payload[entry.TargetField] = node!.DeepClone();
         }
 
         var snapshot = JsonSerializer.Serialize(payload);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot)));
         return new PayloadBuildResult(true, snapshot, hash, null, issues);
     }
+
+    // Top-level names and dotted group paths, matched ignoring case.
+    private static System.Text.Json.Nodes.JsonNode? Find(System.Text.Json.Nodes.JsonObject root, string path)
+    {
+        System.Text.Json.Nodes.JsonNode? current = root;
+        foreach (var segment in path.Split('.'))
+        {
+            if (current is not System.Text.Json.Nodes.JsonObject obj) return null;
+            current = obj.FirstOrDefault(p => string.Equals(p.Key, segment, StringComparison.OrdinalIgnoreCase)).Value;
+        }
+
+        return current;
+    }
+
+    private static bool IsEmpty(System.Text.Json.Nodes.JsonNode? node) => node switch
+    {
+        null => true,
+        System.Text.Json.Nodes.JsonArray a => a.Count == 0,
+        System.Text.Json.Nodes.JsonValue v => v.TryGetValue<string>(out var s) && string.IsNullOrEmpty(s),
+        _ => false,
+    };
 }

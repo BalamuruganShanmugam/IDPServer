@@ -17,8 +17,12 @@ public sealed record ReviewSchemaNodeDto(
     bool MultipleItems,
     IReadOnlyList<ReviewSchemaNodeDto> Children);
 
-/// <summary>Where an extracted field sits in the schema: its leaf path and, inside a table, a repeating group or a multiple-items field, its 1-based row.</summary>
-public sealed record ReviewFieldPlacement(string? SchemaPath, int? RowIndex, bool Required);
+/// <summary>
+/// Where an extracted field sits in the schema: its leaf path; inside a table, a repeating group or a multiple-items field, its 1-based
+/// row (for a repeating group's own members, the group item); and, for a table or multiple-items field inside a repeating group, the
+/// 1-based item of that group the row belongs to (ABBYY nesting). ItemIndex is null when the extracted name carries no item number.
+/// </summary>
+public sealed record ReviewFieldPlacement(string? SchemaPath, int? RowIndex, bool Required, int? ItemIndex = null);
 
 /// <summary>
 /// Places the flat extracted fields of a review on the package schema (S005R FR-7D.1), so the review screen can show tables as
@@ -36,8 +40,14 @@ public static class ReviewFieldStructure
     public const string GroupKind = "group";
 
     private static readonly Regex Occurrence = new(@"^(?<base>.*?)\s*\((?<n>\d+)\)$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex IndexedSegment = new(@"^(?<name>[^\[\]]+)\[(?<n>\d+)\]$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
-    private sealed record Leaf(string Path, string Name, bool Required, bool Repeats, bool TopLevel);
+    // RowSegment: the path segment whose repetition is the row (-1: not repeating). ItemSegment: the enclosing repeating group's
+    // segment when the row comes from a table or multiple-items field inside it (-1: none). Segments count from 0.
+    private sealed record Leaf(string Path, string Name, bool Required, int RowSegment, int ItemSegment, bool TopLevel)
+    {
+        public bool Repeats => RowSegment >= 0;
+    }
 
     public static IReadOnlyList<ReviewSchemaNodeDto> Nodes(SchemaDefinition schema)
     {
@@ -64,7 +74,7 @@ public static class ReviewFieldStructure
         ArgumentNullException.ThrowIfNull(fieldNames);
         ArgumentNullException.ThrowIfNull(schema);
         var leaves = new List<Leaf>();
-        Collect(schema.Fields, null, false, leaves);
+        Collect(schema.Fields, null, 0, [], leaves);
         var byPath = leaves.GroupBy(l => Normalize(l.Path)).ToDictionary(g => g.Key, g => g.First());
         var byName = leaves.GroupBy(l => Normalize(l.Name)).ToDictionary(g => g.Key, g => g.ToList());
 
@@ -72,6 +82,14 @@ public static class ReviewFieldStructure
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
         return fieldNames.Select(raw =>
         {
+            // ABBYY-style indexed path from an extractor that keeps nesting: "Accounts[2].Transactions[3].Date".
+            if (TryIndexed(raw ?? string.Empty, out var indexedPath, out var indexes))
+            {
+                if (!byPath.TryGetValue(Normalize(indexedPath), out var exact)) return new ReviewFieldPlacement(null, null, false);
+                int? At(int segment) => segment >= 0 && indexes.TryGetValue(segment, out var n) ? n : null;
+                return new ReviewFieldPlacement(exact.Path, exact.Repeats ? At(exact.RowSegment) ?? 1 : null, exact.Required, At(exact.ItemSegment));
+            }
+
             var (name, occurrence, numbered) = Split(raw ?? string.Empty);
             var key = Normalize(name);
             seen[key] = seen.TryGetValue(key, out var count) ? count + 1 : 1;
@@ -120,9 +138,10 @@ public static class ReviewFieldStructure
         return result;
     }
 
-    // Repeats: a table column, a multiple-items field, or a member of a repeating group (each value is one row or item).
-    private static void Collect(IReadOnlyList<FieldDefinition> fields, string? parent, bool inRepeating, List<Leaf> leaves)
+    // repeating: segments of the enclosing repeating groups, outermost first.
+    private static void Collect(IReadOnlyList<FieldDefinition> fields, string? parent, int depth, IReadOnlyList<int> repeating, List<Leaf> leaves)
     {
+        var item = repeating.Count > 0 ? repeating[^1] : -1;
         foreach (var field in fields)
         {
             var path = parent is null ? field.Name : $"{parent}.{field.Name}";
@@ -130,16 +149,50 @@ public static class ReviewFieldStructure
             {
                 case FieldDataType.Table:
                     foreach (var column in field.Children)
-                        leaves.Add(new Leaf($"{path}.{column.Name}", column.Name, column.Required, true, false));
+                        leaves.Add(new Leaf($"{path}.{column.Name}", column.Name, column.Required, depth, item, false));
                     break;
                 case FieldDataType.Object:
-                    Collect(field.Children, path, inRepeating || field.MultipleItems, leaves);
+                    Collect(field.Children, path, depth + 1, field.MultipleItems ? [.. repeating, depth] : repeating, leaves);
                     break;
                 default:
-                    leaves.Add(new Leaf(path, field.Name, field.Required, inRepeating || field.MultipleItems || field.DataType == FieldDataType.Array, parent is null));
+                    if (field.MultipleItems || field.DataType == FieldDataType.Array)
+                        leaves.Add(new Leaf(path, field.Name, field.Required, depth, item, parent is null));
+                    else if (repeating.Count > 0)
+                        leaves.Add(new Leaf(path, field.Name, field.Required, item, repeating.Count > 1 ? repeating[^2] : -1, false));
+                    else
+                        leaves.Add(new Leaf(path, field.Name, field.Required, -1, -1, parent is null));
                     break;
             }
         }
+    }
+
+    private static bool TryIndexed(string raw, out string path, out Dictionary<int, int> indexes)
+    {
+        indexes = new Dictionary<int, int>();
+        path = string.Empty;
+        if (!raw.Contains('[')) return false;
+        var names = new List<string>();
+        var segments = raw.Trim().Split('.');
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var m = IndexedSegment.Match(segments[i].Trim());
+            if (m.Success && int.TryParse(m.Groups["n"].Value, out var n) && n > 0)
+            {
+                names.Add(m.Groups["name"].Value);
+                indexes[i] = n;
+            }
+            else if (segments[i].Contains('[') || segments[i].Contains(']'))
+            {
+                return false;
+            }
+            else
+            {
+                names.Add(segments[i].Trim());
+            }
+        }
+
+        path = string.Join('.', names);
+        return true;
     }
 
     private static (string Name, int Occurrence, bool Numbered) Split(string raw)

@@ -99,7 +99,7 @@ public sealed class ExportRuntimeTests
 
     // ---------- payload builder ----------
 
-    private static readonly IReadOnlyDictionary<string, string> Values = new Dictionary<string, string> { ["Vendor"] = "ACME", ["Empty"] = "" };
+    private static System.Text.Json.Nodes.JsonObject Values => new() { ["Vendor"] = "ACME", ["Empty"] = "" };
 
     [Fact]
     public void Builder_Direct_Mapping_And_Default_Produce_Final_Payload_With_Hash()
