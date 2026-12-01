@@ -163,11 +163,31 @@ public static class MappingDefinitionChecks
     {
         ArgumentNullException.ThrowIfNull(mapping);
         ArgumentNullException.ThrowIfNull(schema);
-        var names = new HashSet<string>(schema.Fields.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
+        // FR-7D.6: an entry names a top-level field (a table, list or group is mapped whole) or a dotted path into groups.
+        var names = new HashSet<string>(MappableFields(schema), StringComparer.OrdinalIgnoreCase);
         return mapping.Entries
             .Where(e => !names.Contains(e.SchemaField))
             .Select(e => $"Unknown schema field in mapping: {e.SchemaField}")
             .ToList();
+    }
+
+    /// <summary>
+    /// Schema fields an export mapping can name (FR-7D.6): every top-level field, and the members of non-repeating groups by dotted
+    /// path. Table columns and repeating-group members travel inside their table or group.
+    /// </summary>
+    public static IEnumerable<string> MappableFields(SchemaDefinition schema)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        IEnumerable<string> Members(IReadOnlyList<FieldDefinition> fields, string parent) =>
+            fields.SelectMany(f => f.DataType == FieldDataType.Object && !f.MultipleItems
+                ? new[] { $"{parent}.{f.Name}" }.Concat(Members(f.Children, $"{parent}.{f.Name}"))
+                : [$"{parent}.{f.Name}"]);
+        foreach (var field in schema.Fields)
+        {
+            yield return field.Name;
+            if (field.DataType == FieldDataType.Object && !field.MultipleItems)
+                foreach (var member in Members(field.Children, field.Name)) yield return member;
+        }
     }
 
     public static IReadOnlyList<string> Check(MappingDefinition mapping)

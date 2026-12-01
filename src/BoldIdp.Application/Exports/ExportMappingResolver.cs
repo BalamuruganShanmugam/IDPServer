@@ -101,14 +101,17 @@ public sealed class ExportMappingResolver : IExportMappingResolver
             }
         }
 
-        var schemaFields = new HashSet<string>(package.Schema.Fields.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
+        var schemaFields = new HashSet<string>(MappingDefinitionChecks.MappableFields(package.Schema), StringComparer.OrdinalIgnoreCase);
+        // A group mapped whole covers its members, and a member mapped by path covers its group.
+        bool Covered(string field) => mapping.Entries.Any(e => string.Equals(e.SchemaField, field, StringComparison.OrdinalIgnoreCase)
+            || field.StartsWith(e.SchemaField + ".", StringComparison.OrdinalIgnoreCase) || e.SchemaField.StartsWith(field + ".", StringComparison.OrdinalIgnoreCase));
         var mapped = new HashSet<string>(mapping.Entries.Select(e => e.SchemaField), StringComparer.OrdinalIgnoreCase);
         foreach (var entry in mapping.Entries.Where(e => !schemaFields.Contains(e.SchemaField)))
         {
             issues.Add(new(ExportIssueSeverity.Warning, ExportMappingIssueCodes.UnusedFieldMapping, $"Mapping for '{entry.SchemaField}' references no schema field."));
         }
 
-        foreach (var field in schemaFields.Where(f => !mapped.Contains(f)))
+        foreach (var field in schemaFields.Where(f => !mapped.Contains(f) && !Covered(f)))
         {
             issues.Add(new(ExportIssueSeverity.Warning, ExportMappingIssueCodes.UnusedSourceField, $"Schema field '{field}' is not mapped."));
         }

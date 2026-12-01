@@ -17,7 +17,12 @@ public enum ValidationRuleType
     [JsonStringEnumMemberName("custom")] Custom = 7,
     [JsonStringEnumMemberName("crossField")] CrossField = 8,
     [JsonStringEnumMemberName("date")] Date = 9,
-    [JsonStringEnumMemberName("list")] List = 10
+    [JsonStringEnumMemberName("list")] List = 10,
+    /// <summary>
+    /// ABBYY column total (FR-7D.6): the values of a table column (the rule's field, such as "LineItems.Amount") must add up to the
+    /// field named by parameter "totalField" (such as "SubtotalAmount"), within parameter "tolerance" (default 0.01).
+    /// </summary>
+    [JsonStringEnumMemberName("columnSum")] ColumnSum = 11
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<ValidationSeverity>))]
@@ -99,7 +104,8 @@ public static class ValidationRuleDefinitionChecks
         ArgumentNullException.ThrowIfNull(fields);
 
         var errors = new List<string>();
-        var fieldNames = fields.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // FR-7D.6: a rule can target any schema field by its dotted path, table columns and group members included.
+        var fieldNames = SchemaFieldStructure.Flatten(fields).Select(x => x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (!RuleIdRegex.IsMatch(rule.Id))
             errors.Add($"Validation rule id '{rule.Id}' is invalid.");
@@ -116,11 +122,11 @@ public static class ValidationRuleDefinitionChecks
         if (!fieldNames.Contains(rule.FieldName))
             errors.Add($"Validation rule '{rule.Id}' references unknown field '{rule.FieldName}'.");
 
-        errors.AddRange(CheckParameters(rule, fieldNames));
+        errors.AddRange(CheckParameters(rule, fieldNames, fields));
         return errors;
     }
 
-    private static IReadOnlyList<string> CheckParameters(ValidationRuleDefinition rule, HashSet<string> fieldNames)
+    private static IReadOnlyList<string> CheckParameters(ValidationRuleDefinition rule, HashSet<string> fieldNames, IReadOnlyList<FieldDefinition> fields)
     {
         return rule.RuleType switch
         {
@@ -135,6 +141,7 @@ public static class ValidationRuleDefinitionChecks
             ValidationRuleType.Custom => [],
             ValidationRuleType.Date => [],
             ValidationRuleType.List => CheckList(rule),
+            ValidationRuleType.ColumnSum => CheckColumnSum(rule, fields),
             _ => [$"Validation rule '{rule.Id}' has unsupported type '{rule.RuleType}'."]
         };
     }
@@ -159,6 +166,37 @@ public static class ValidationRuleDefinitionChecks
         catch (ArgumentException)
         {
             return [$"Validation rule '{rule.Id}' pattern is not a valid regex."];
+        }
+    }
+
+    // The rule's field must be a table column and "totalField" a single-value field outside tables and repeating groups.
+    private static IReadOnlyList<string> CheckColumnSum(ValidationRuleDefinition rule, IReadOnlyList<FieldDefinition> fields)
+    {
+        var errors = new List<string>();
+        var all = SchemaFieldStructure.Flatten(fields).ToList();
+        var tables = all.Where(x => x.Field.DataType == FieldDataType.Table).ToList();
+        if (!tables.Any(t => t.Field.Children.Any(c => string.Equals($"{t.Path}.{c.Name}", rule.FieldName, StringComparison.OrdinalIgnoreCase))))
+            errors.Add($"Validation rule '{rule.Id}' must target a table column, such as 'LineItems.Amount'.");
+
+        if (!TryGetString(rule.Parameters, "totalField", out var total) || string.IsNullOrWhiteSpace(total))
+            errors.Add($"Validation rule '{rule.Id}' requires parameter 'totalField'.");
+        else if (!SingleValuePaths(fields, null).Contains(total, StringComparer.OrdinalIgnoreCase))
+            errors.Add($"Validation rule '{rule.Id}' total field '{total}' must be a single-value field outside tables and repeating groups.");
+
+        if (rule.Parameters.ContainsKey("tolerance") && !(TryGetDecimal(rule.Parameters, "tolerance", out var tolerance) && tolerance >= 0))
+            errors.Add($"Validation rule '{rule.Id}' tolerance must be a number of zero or more.");
+        return errors;
+    }
+
+    private static IEnumerable<string> SingleValuePaths(IReadOnlyList<FieldDefinition> fields, string? parent)
+    {
+        foreach (var f in fields)
+        {
+            var path = parent is null ? f.Name : $"{parent}.{f.Name}";
+            if (f.DataType == FieldDataType.Object && !f.MultipleItems)
+                foreach (var nested in SingleValuePaths(f.Children, path)) yield return nested;
+            else if (f.DataType is not (FieldDataType.Table or FieldDataType.Object or FieldDataType.Array) && !f.MultipleItems)
+                yield return path;
         }
     }
 

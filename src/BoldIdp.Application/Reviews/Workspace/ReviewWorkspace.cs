@@ -93,7 +93,7 @@ public sealed record ReviewWorkspaceResponse(
     IReadOnlyList<ReviewSchemaNodeDto>? Structure = null);
 
 /// <summary>A stored validation rule the field fails. Severity is error, warning or info.</summary>
-public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string RuleId, string Code, string Severity, string Message);
+public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string RuleId, string Code, string Severity, string Message, string? SchemaPath = null, int? RowIndex = null);
 
 /// <summary>
 /// Validation view of the review. <c>HighlightFailedFields</c> tells the UI to mark the failing fields; <c>ExportBlocked</c> is true
@@ -221,8 +221,9 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         }
 
         var inputs = effective.Select(f => new BoldIdp.Application.SchemaPackages.ValidationFieldInput(f.FieldName, f.FieldValue, f.Confidence)).ToArray();
-        var issues = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(package.ValidationRules, inputs)
-            .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message))
+        // FR-7D.6: rules run against the schema, per row for columns, so each issue names its exact cell.
+        var issues = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(package.ValidationRules, inputs, package.Schema)
+            .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message, v.SchemaPath, v.RowIndex))
             .ToList();
         var settings = package.ReviewSettings;
         var hasError = issues.Any(i => i.Severity == "error");

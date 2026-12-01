@@ -6,7 +6,8 @@ using BoldIdp.Domain.SchemaPackages;
 namespace BoldIdp.Application.SchemaPackages.Catalog;
 
 /// <summary>A validation rule as the client sends it: one entry per field and validation type.</summary>
-public sealed record ClientValidationRuleDto(string? FieldName, bool? Required, string? ValidationType, string? Rule, int? MinimumConfidence);
+/// <summary>One client validation row. <c>FieldName</c> is a schema path (FR-7D.6); <c>TotalField</c> on a table column adds an ABBYY column-total rule.</summary>
+public sealed record ClientValidationRuleDto(string? FieldName, bool? Required, string? ValidationType, string? Rule, int? MinimumConfidence, string? TotalField = null);
 
 /// <summary>Client validation contract: <c>{ "rules": [], "reviewSettings": {} }</c>. A missing part is left unchanged on save.</summary>
 public sealed record ClientValidationDto(IReadOnlyList<ClientValidationRuleDto>? Rules, ReviewSettingsDefinition? ReviewSettings);
@@ -43,8 +44,9 @@ public static class ClientValidationTranslator
 
             if (typed.Count == 0) typed.Add(("None", string.Empty));
             var name = rules[0].FieldName;
+            var total = rules.Where(r => r.RuleType == ValidationRuleType.ColumnSum).Select(r => Str(r, "totalField")).FirstOrDefault(t => t.Length > 0);
             for (var i = 0; i < typed.Count; i++)
-                entries.Add(new ClientValidationRuleDto(name, i == 0 ? required : false, typed[i].Type, typed[i].Rule, i == 0 ? confidence : null));
+                entries.Add(new ClientValidationRuleDto(name, i == 0 ? required : false, typed[i].Type, typed[i].Rule, i == 0 ? confidence : null, i == 0 ? total : null));
         }
 
         return new ClientValidationDto(entries, reviewSettings);
@@ -55,7 +57,9 @@ public static class ClientValidationTranslator
         IReadOnlyList<ClientValidationRuleDto> client, IReadOnlyList<ValidationRuleDefinition> existing, SchemaDefinition schema)
     {
         var errors = new List<string>();
-        var fields = schema.Fields.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
+        // FR-7D.6: rows name any schema field by path, table columns and group members included.
+        var fields = SchemaFieldStructure.Flatten(schema.Fields).GroupBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Field, StringComparer.OrdinalIgnoreCase);
         var result = existing.Where(r => !IsClientRule(r)).ToList();
         var ids = new HashSet<string>(result.Select(r => r.Id), StringComparer.OrdinalIgnoreCase);
         var perField = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -64,13 +68,14 @@ public static class ClientValidationTranslator
         {
             if (entry is null || string.IsNullOrWhiteSpace(entry.FieldName)) { errors.Add("Each rule needs a fieldName."); continue; }
             if (!fields.TryGetValue(entry.FieldName.Trim(), out var field)) { errors.Add($"Rule references unknown field '{entry.FieldName}'."); continue; }
+            var path = fields.Keys.First(k => string.Equals(k, entry.FieldName.Trim(), StringComparison.OrdinalIgnoreCase));
             if (entry.MinimumConfidence is < 0 or > 100) { errors.Add($"Field '{field.Name}' minimumConfidence must be between 0 and 100."); continue; }
 
             var type = ValidationTypes.FirstOrDefault(t => string.Equals(t, string.IsNullOrWhiteSpace(entry.ValidationType) ? "None" : entry.ValidationType.Trim(), StringComparison.OrdinalIgnoreCase));
             if (type is null) { errors.Add($"Field '{field.Name}' has an unsupported validationType '{entry.ValidationType}'. Use {string.Join(", ", ValidationTypes)}."); continue; }
 
             // minimumConfidence is stored once per field, on its first generated rule, so a violation is never reported twice.
-            var confidence = perField.Add(field.Name) ? entry.MinimumConfidence : null;
+            var confidence = perField.Add(path) ? entry.MinimumConfidence : null;
             var produced = new List<(ValidationRuleType Type, Dictionary<string, JsonElement> Parameters)>();
             if (entry.Required == true) produced.Add((ValidationRuleType.Required, []));
 
@@ -100,16 +105,19 @@ public static class ClientValidationTranslator
                     break;
             }
 
+            if (!string.IsNullOrWhiteSpace(entry.TotalField))
+                produced.Add((ValidationRuleType.ColumnSum, new() { ["totalField"] = Json(entry.TotalField.Trim()), ["tolerance"] = JsonSerializer.SerializeToElement(0.01m) }));
+
             if (produced.Count == 0 && confidence is not null)
                 produced.Add((ValidationRuleType.Custom, new() { [ValidationRuleEngine.KindParameter] = Json(ValidationRuleEngine.ConfidenceKind) }));
 
             for (var i = 0; i < produced.Count; i++)
             {
                 var (ruleType, parameters) = produced[i];
-                var id = UniqueId(field.Name, ruleType, ids);
+                var id = UniqueId(path.Replace('.', '_'), ruleType, ids);
                 try
                 {
-                    var rule = new ValidationRuleDefinition(id, $"{field.DisplayName} {ruleType}", null, field.Name, ruleType, parameters, null, true, ValidationSeverity.Error, i == 0 ? confidence : null);
+                    var rule = new ValidationRuleDefinition(id, $"{field.DisplayName} {ruleType}", null, path, ruleType, parameters, null, true, ValidationSeverity.Error, i == 0 ? confidence : null);
                     errors.AddRange(ValidationRuleDefinitionChecks.Check(rule, schema.Fields));
                     result.Add(rule);
                 }

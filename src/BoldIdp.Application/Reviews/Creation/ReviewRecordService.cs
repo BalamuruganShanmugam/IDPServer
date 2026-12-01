@@ -111,7 +111,7 @@ public sealed class ReviewRecordService : IReviewRecordService
         var inputs = document.ExtractionResult.DetailedFields
             .Select(f => new ValidationFieldInput(f.Name, f.Value, Normalize(f.Confidence)))
             .ToArray();
-        var violations = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(record.Package.ValidationRules, inputs);
+        var violations = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(record.Package.ValidationRules, inputs, record.Package.Schema);
         return (violations, record.Package.ReviewSettings.RequireManualReview);
     }
 
