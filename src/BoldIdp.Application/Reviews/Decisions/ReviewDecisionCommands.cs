@@ -80,10 +80,13 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
     private readonly ReviewEventDrain _drain;
     private readonly IExtractionSchemaService _schemas;
     private readonly BoldIdp.Domain.IDocumentRepository? _documents;
+    private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
     private readonly ILogger<ApproveReviewCommandHandler> _logger;
 
-    public ApproveReviewCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, IExtractionSchemaService schemas, BoldIdp.Domain.IDocumentRepository? documents = null, ILogger<ApproveReviewCommandHandler>? logger = null)
+    public ApproveReviewCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, IExtractionSchemaService schemas, BoldIdp.Domain.IDocumentRepository? documents = null, ILogger<ApproveReviewCommandHandler>? logger = null,
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
     {
+        _packages = packages;
         _logger = logger ?? NullLogger<ApproveReviewCommandHandler>.Instance;
         _documents = documents;
         _locks = locks;
@@ -112,7 +115,11 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
             var required = RequiredFieldResolver.RequiredFields(schema).Select(f => f.Name).ToList();
             var changes = ReviewFieldChangeMapper.ToChanges(request.ModifiedFields);
 
-            review.Approve(request.UserId, changes, request.Notes, required, now, request.CanManage);
+            // FR-7D.3: fields outside the review scope (not in the schema, or optional and never extracted) do not block approval.
+            var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+            var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
+
+            review.Approve(request.UserId, changes, request.Notes, required, now, request.CanManage, scope);
             await _reviews.UpdateAsync(review, cancellationToken);
             await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
             _logger.LogInformation(

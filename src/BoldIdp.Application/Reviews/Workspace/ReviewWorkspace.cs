@@ -161,10 +161,17 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var effective = review.GetEffectiveFields();
         var parsed = effective.Select(f => ParseLocation(f.LocationMetadata)).ToList();
         var unit = ViewerCoordinates.UnitFor(document?.ContentType, parsed);
-        var package = await FindPackageAsync(review, cancellationToken);
+        var package = await ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+        // Rows are numbered over every extracted field, then only the schema's fields are sent (FR-7D.3).
         var placements = package is null ? null : ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
-        var fields = effective.Select((f, i) => ToField(f, unit == ViewerCoordinates.Normalized && parsed[i] is { } l ? ViewerCoordinates.Normalize(l) : parsed[i], placements?[i])).ToList();
-        var summary = ReviewSummaryDto.From(ReviewSummaryCalculator.Calculate(effective));
+        var scope = ReviewScope.Resolve(package, effective, review.OriginalFields);
+        bool InScope(DocumentExtractionField f) => scope is null || scope.Contains(f.Id);
+        var fields = effective
+            .Select((f, i) => (Field: f, Index: i))
+            .Where(x => InScope(x.Field))
+            .Select(x => ToField(x.Field, unit == ViewerCoordinates.Normalized && parsed[x.Index] is { } l ? ViewerCoordinates.Normalize(l) : parsed[x.Index], placements?[x.Index]))
+            .ToList();
+        var summary = ReviewSummaryDto.From(ReviewSummaryCalculator.Calculate(effective.Where(InScope).ToList()));
 
         var lockDto = review.Lock is { } l && !l.IsExpired(now)
             ? new ReviewWorkspaceLockDto(l.LockedBy, null, l.AcquiredAt, l.ExpiresAt, request.CallerId is { } c && c == l.LockedBy)
@@ -188,12 +195,12 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
             review is { RejectedBy: { } rb, RejectedAt: { } ra } ? new ReviewWorkspaceRejectionDto(rb, DateTime.SpecifyKind(ra, DateTimeKind.Utc), review.RejectionReason, review.RejectionComments) : null,
             classification is { } cc ? ConfidenceScale.ToPercent(cc) : null);
 
-        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, effective), await BuildApprovalAsync(review, cancellationToken),
+        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, effective), await BuildApprovalAsync(review, scope, cancellationToken),
             package is null ? null : ReviewFieldStructure.Nodes(package.Schema));
     }
 
     // Same inputs as the approve call: the schema's required fields plus the persisted draft. Terminal reviews have nothing left to approve.
-    private async Task<ReviewApprovalDto?> BuildApprovalAsync(Review review, CancellationToken cancellationToken)
+    private async Task<ReviewApprovalDto?> BuildApprovalAsync(Review review, IReadOnlySet<Guid>? scope, CancellationToken cancellationToken)
     {
         if (review.IsTerminal)
         {
@@ -202,19 +209,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
 
         var schema = _schemas is null ? null : await _schemas.GetSchemaAsync(review.DocumentType, cancellationToken);
         var required = BoldIdp.Application.Reviews.Creation.RequiredFieldResolver.RequiredFields(schema).Select(f => f.Name).ToList();
-        return ReviewApprovalDto.From(review.GetApprovalBlockers(required));
-    }
-
-    // The enabled package of the review's schema: its rules drive validation and its schema the data form's structure.
-    private async Task<BoldIdp.Domain.SchemaPackages.SchemaPackage?> FindPackageAsync(Review review, CancellationToken cancellationToken)
-    {
-        if (_packages is null || string.IsNullOrWhiteSpace(review.SchemaName))
-        {
-            return null;
-        }
-
-        return (await _packages.ListAsync(false, cancellationToken))
-            .FirstOrDefault(r => r.Package.Enabled && string.Equals(r.Package.SchemaName, review.SchemaName, StringComparison.OrdinalIgnoreCase))?.Package;
+        return ReviewApprovalDto.From(review.GetApprovalBlockers(required, scope));
     }
 
     // Re-evaluates the stored rules against the current (possibly edited) values, so fixing a field clears its issue.

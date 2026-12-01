@@ -332,7 +332,12 @@ public sealed class Review
     /// InReview -> Approved (S-004R §2.5, §1.5). <paramref name="requiredFieldNames"/> is supplied by the
     /// extraction schema service, which owns required-field determination; the review module does not define it.
     /// </summary>
-    public void Approve(Guid reviewerId, IEnumerable<FieldChange>? changes, string? notes, IReadOnlyCollection<string> requiredFieldNames, DateTime now, bool canManage = false)
+    /// <param name="reviewScope">
+    /// Ids of the fields the reviewer sees (the schema's fields, S005R FR-7D.3). A field outside it that is still NeedsReview does not
+    /// block approval, because the reviewer cannot see it to resolve it. Null: every field is in scope (behaviour before FR-7D.3).
+    /// </param>
+    public void Approve(Guid reviewerId, IEnumerable<FieldChange>? changes, string? notes, IReadOnlyCollection<string> requiredFieldNames, DateTime now, bool canManage = false,
+        IReadOnlySet<Guid>? reviewScope = null)
     {
         EnsureCanWrite(reviewerId, now, requireInReview: true, "approve", canManage);
 
@@ -351,7 +356,7 @@ public sealed class Review
             merged[change.FieldId] = Resolve(change, originals[change.FieldId], existing);
         }
 
-        var unresolved = FindUnresolvedRequiredFields(merged, requiredFieldNames);
+        var unresolved = FindUnresolvedRequiredFields(merged, requiredFieldNames, reviewScope);
         if (unresolved.Count > 0)
         {
             throw new ReviewDomainException(
@@ -435,15 +440,16 @@ public sealed class Review
     /// What stops this review from being approved, judged only on the persisted draft state (IDP-RV-003). Approval and the workspace
     /// both use this, so what a reviewer sees as "remaining" is exactly what approval enforces.
     /// </summary>
-    public IReadOnlyList<UnresolvedRequiredField> GetApprovalBlockers(IReadOnlyCollection<string> requiredFieldNames) =>
-        FindUnresolvedRequiredFields(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>(), requiredFieldNames)
+    public IReadOnlyList<UnresolvedRequiredField> GetApprovalBlockers(IReadOnlyCollection<string> requiredFieldNames, IReadOnlySet<Guid>? reviewScope = null) =>
+        FindUnresolvedRequiredFields(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>(), requiredFieldNames, reviewScope)
             .Select(f => ToBlocker(f, requiredFieldNames))
             .ToList();
 
     private static UnresolvedRequiredField ToBlocker(DocumentExtractionField f, IReadOnlyCollection<string> required) =>
         new(f.FieldName, !string.IsNullOrEmpty(f.FieldValue), required.Contains(f.FieldName, StringComparer.OrdinalIgnoreCase));
 
-    private IReadOnlyList<DocumentExtractionField> FindUnresolvedRequiredFields(IReadOnlyDictionary<Guid, FieldChange> merged, IReadOnlyCollection<string> requiredFieldNames)
+    private IReadOnlyList<DocumentExtractionField> FindUnresolvedRequiredFields(IReadOnlyDictionary<Guid, FieldChange> merged, IReadOnlyCollection<string> requiredFieldNames,
+        IReadOnlySet<Guid>? reviewScope = null)
     {
         var required = new HashSet<string>(requiredFieldNames, StringComparer.OrdinalIgnoreCase);
         var effective = BuildEffective(merged, approving: false);
@@ -458,7 +464,9 @@ public sealed class Review
             .Select(n => new DocumentExtractionField { FieldName = n, ValidationStatus = nameof(FieldValidationStatus.Missing) }));
 
         // A field still flagged NeedsReview has not been validated or corrected by a human, so it blocks approval even when optional.
+        // Only fields the reviewer can see count (FR-7D.3); required fields above always count.
         unresolved.AddRange(effective.Where(f => ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) == FieldValidationStatus.NeedsReview
+            && (reviewScope is null || reviewScope.Contains(f.Id))
             && unresolved.All(u => u.Id != f.Id)));
         return unresolved;
     }

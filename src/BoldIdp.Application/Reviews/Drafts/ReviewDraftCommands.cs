@@ -83,10 +83,13 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
     private readonly IReviewAuditRepository _audit;
     private readonly ReviewEventDrain _drain;
     private readonly IExtractionSchemaService? _schemas;
+    private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
     private readonly ILogger<SaveReviewDraftCommandHandler> _logger;
 
-    public SaveReviewDraftCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, ILogger<SaveReviewDraftCommandHandler>? logger = null, IExtractionSchemaService? schemas = null)
+    public SaveReviewDraftCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, ILogger<SaveReviewDraftCommandHandler>? logger = null, IExtractionSchemaService? schemas = null,
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
     {
+        _packages = packages;
         _schemas = schemas;
         _logger = logger ?? NullLogger<SaveReviewDraftCommandHandler>.Instance;
         _locks = locks;
@@ -130,6 +133,9 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
 
         var schema = await _schemas.GetSchemaAsync(review.DocumentType, cancellationToken);
         var required = RequiredFieldResolver.RequiredFields(schema).Select(f => f.Name).ToList();
-        return ReviewApprovalDto.From(review.GetApprovalBlockers(required));
+        // Same scope as the workspace and the approve call (FR-7D.3): only fields the reviewer sees block approval.
+        var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+        var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
+        return ReviewApprovalDto.From(review.GetApprovalBlockers(required, scope));
     }
 }
