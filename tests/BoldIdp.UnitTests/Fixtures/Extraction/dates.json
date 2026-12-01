@@ -1,0 +1,81 @@
+{
+ "Pages": [
+  {
+   "PageNumber": 1,
+   "Width": 595.0,
+   "Height": 842.0,
+   "PageObjects": [
+    {
+     "Type": "Text",
+     "Bounds": [
+      69.61185,
+      89.92442,
+      86.60331,
+      9.798608
+     ],
+     "Content": {
+      "Text": "Date: 2026-01-01",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.9
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      69.711205,
+      119.8709,
+      87.583115,
+      9.853137
+     ],
+     "Content": {
+      "Text": "Date: 2026-02-02",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.9
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      69.815834,
+      150.10498,
+      39.19446,
+      9.675018
+     ],
+     "Content": {
+      "Text": "Total: 5",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.8
+    }
+   ],
+   "FormObjects": [
+    {
+     "X": 19.373743057250977,
+     "Y": 162.07839965820312,
+     "Width": 119.90874481201172,
+     "Height": 595.9837646484375,
+     "Type": 0,
+     "Confidence": 0.497
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+using Microsoft.Extensions.DependencyInjection;
+
+namespace BoldIdp.Application.Identity;
+
+/// <summary>Application services for built-in sign-in, users, roles and the admin audit log.</summary>
+public static class IdentityApplicationRegistration
+{
+    public static IServiceCollection AddIdentityApplication(this IServiceCollection services)
+    {
+        services.AddOptions<IdentitySettings>().BindConfiguration(IdentitySettings.SectionName);
+        services.AddSingleton<UserMutationGate>();
+        services.AddScoped<ISchemaOptionsSource, MediatorSchemaOptionsSource>();
+        services.AddScoped<AdminAuditLog>();
+        services.AddScoped<AdminAuditQueryService>();
+        services.AddScoped<UserAdministrationService>();
+        services.AddScoped<AuthService>();
+        services.AddScoped<PasswordResetService>();
+        services.AddHostedService<IdentityBootstrapHostedService>();
+        return services;
+    }
+}

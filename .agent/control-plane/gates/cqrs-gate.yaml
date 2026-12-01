@@ -1,0 +1,3 @@
+name: cqrs-gate
+validator: CQRS-VALIDATOR.md
+result: blocking

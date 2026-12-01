@@ -1,0 +1,18 @@
+**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/*.user
+.git/
+.agent/
+.agents/
+docs/
+openspec/
+tests/
+build/
+scripts/
+**/TestResults/
+# Uploaded documents from local runs must never be baked into an image.
+src/BoldIdp.Api/storage/
+# Development-only settings must not ship in the image.
+**/appsettings.Development.json

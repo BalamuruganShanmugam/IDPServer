@@ -1,0 +1,3 @@
+name: event-driven-gate
+validator: EVENT-DRIVEN-VALIDATOR.md
+result: blocking

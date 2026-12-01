@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BoldIdp.Application\BoldIdp.Application.csproj" />
+    <ProjectReference Include="..\BoldIdp.Infrastructure\BoldIdp.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

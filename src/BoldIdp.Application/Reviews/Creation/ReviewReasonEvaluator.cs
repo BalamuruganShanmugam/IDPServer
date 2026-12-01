@@ -1,0 +1,107 @@
+using System.Text.Json;
+using BoldIdp.Domain;
+using BoldIdp.Domain.Reviews;
+
+namespace BoldIdp.Application.Reviews.Creation;
+
+public sealed record ReviewCreationEvaluation(IReadOnlyList<ReviewReason> Reasons, IReadOnlyList<DocumentExtractionField> Fields)
+{
+    public bool RequiresReview => Reasons.Count > 0;
+}
+
+/// <summary>Required-field adapter over the extraction schema (S-004R §1.5, §1.7). The review module never defines which fields are required.</summary>
+public static class RequiredFieldResolver
+{
+    public static IReadOnlyList<FieldDefinition> RequiredFields(ExtractionSchema? schema) =>
+        schema is null ? Array.Empty<FieldDefinition>() : schema.Fields.Where(f => f.Required).ToList();
+
+    /// <summary>Creation-time unresolved test: null, empty or Missing (§1.5 outcomes).</summary>
+    public static bool IsUnresolvedAtCreation(DocumentExtractionField? field) =>
+        field is null
+        || string.IsNullOrEmpty(field.FieldValue)
+        || ReviewSummaryCalculator.ParseStatus(field.ValidationStatus) == FieldValidationStatus.Missing;
+}
+
+/// <summary>Evaluates the §1.4 reasons from the event, schema and tenant thresholds. Precedence is applied by <see cref="Review.Create"/>.</summary>
+public static class ReviewReasonEvaluator
+{
+    public static ReviewCreationEvaluation Evaluate(ExtractionCompletedEvent e, ExtractionSchema? schema, ReviewThresholds thresholds)
+    {
+        var fields = e.Fields.Select(f => new DocumentExtractionField
+        {
+            Id = f.FieldId == Guid.Empty ? Guid.NewGuid() : f.FieldId,
+            ExtractionId = e.ExtractionId,
+            FieldName = f.FieldName,
+            FieldValue = f.FieldValue ?? string.Empty,
+            Confidence = (decimal)f.Confidence,
+            PageNumber = f.PageNumber,
+            Source = f.Source,
+            ValidationStatus = f.ValidationStatus,
+            LocationMetadata = f.LocationMetadata is null ? null : JsonSerializer.Serialize(f.LocationMetadata)
+        }).ToList();
+
+        var reasons = new List<ReviewReason>();
+        var definitions = schema?.Fields ?? Array.Empty<FieldDefinition>();
+
+        // §1.5: unresolved required fields become Missing; absent required fields are added as empty Missing fields.
+        var missingRequired = false;
+        foreach (var required in RequiredFieldResolver.RequiredFields(schema))
+        {
+            var field = fields.FirstOrDefault(f => string.Equals(f.FieldName, required.Name, StringComparison.OrdinalIgnoreCase));
+            if (!RequiredFieldResolver.IsUnresolvedAtCreation(field))
+            {
+                continue;
+            }
+
+            missingRequired = true;
+            if (field is null)
+            {
+                fields.Add(new DocumentExtractionField { ExtractionId = e.ExtractionId, FieldName = required.Name, ValidationStatus = nameof(FieldValidationStatus.Missing) });
+            }
+            else
+            {
+                field.ValidationStatus = nameof(FieldValidationStatus.Missing);
+            }
+        }
+
+        if (e.ClassificationConfidence < thresholds.ClassificationThreshold)
+        {
+            reasons.Add(ReviewReason.ClassificationUncertain);
+        }
+
+        if (missingRequired)
+        {
+            reasons.Add(ReviewReason.MissingRequiredField);
+        }
+
+        if (e.ValidationErrors.Count > 0)
+        {
+            reasons.Add(ReviewReason.ValidationError);
+        }
+
+        var lowField = fields.Any(f =>
+            ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) != FieldValidationStatus.Missing
+            && !string.IsNullOrEmpty(f.FieldValue)
+            && f.Confidence < ThresholdFor(f, definitions, thresholds));
+        var lowOverall = fields.Any(f => !string.IsNullOrEmpty(f.FieldValue)
+                                         && ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) != FieldValidationStatus.Missing)
+                         && ReviewSummaryCalculator.Calculate(fields).OverallConfidence < thresholds.OverallConfidenceThreshold;
+        if (lowField || lowOverall)
+        {
+            reasons.Add(ReviewReason.LowConfidence);
+        }
+
+        if (e.ManualReviewRequired)
+        {
+            reasons.Add(ReviewReason.ManualReviewRequired);
+        }
+
+        return new ReviewCreationEvaluation(reasons, fields);
+    }
+
+    private static decimal ThresholdFor(DocumentExtractionField field, IReadOnlyCollection<FieldDefinition> definitions, ReviewThresholds thresholds)
+    {
+        var definition = definitions.FirstOrDefault(d => string.Equals(d.Name, field.FieldName, StringComparison.OrdinalIgnoreCase));
+        return definition is { ConfidenceThreshold: > 0 } ? definition.ConfidenceThreshold : thresholds.FieldConfidenceThreshold;
+    }
+}

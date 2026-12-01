@@ -1,0 +1,12 @@
+solution: BoldIdp.Server.sln
+projects:
+  - src/BoldIdp.Api/BoldIdp.Api.csproj
+  - src/BoldIdp.Application/BoldIdp.Application.csproj
+  - src/BoldIdp.Domain/BoldIdp.Domain.csproj
+  - src/BoldIdp.Infrastructure/BoldIdp.Infrastructure.csproj
+  - src/BoldIdp.Contracts/BoldIdp.Contracts.csproj
+  - src/BoldIdp.SharedKernel/BoldIdp.SharedKernel.csproj
+  - src/BoldIdp.BackgroundJobs/BoldIdp.BackgroundJobs.csproj
+  - tests/BoldIdp.UnitTests/BoldIdp.UnitTests.csproj
+  - tests/BoldIdp.IntegrationTests/BoldIdp.IntegrationTests.csproj
+  - tests/BoldIdp.ArchitectureTests/BoldIdp.ArchitectureTests.csproj

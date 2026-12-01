@@ -1,0 +1,3 @@
+name: roadmap-gate
+validator: ROADMAP-VALIDATOR.md
+result: blocking

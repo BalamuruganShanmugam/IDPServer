@@ -1,0 +1,56 @@
+harnessVersion: "1.0"
+project: "bold-idp-server"
+profile: "dotnet-common"
+overlays:
+  - syncfusion
+tier: "L0"
+
+loop:
+  maxActive: 1
+  maxVerifying: 2
+  reviewBlocksPick: true
+  requireEvidenceForDone: true
+  verifyRetryLimit: 3
+
+lanes:
+  inner:
+    budgetSeconds: 120
+  outer:
+    budgetSeconds: 7200
+
+gates:
+  - .agent/control-plane/gates/ownership-gate.yaml
+  - .agent/control-plane/gates/dependency-gate.yaml
+  - .agent/control-plane/gates/roadmap-gate.yaml
+  - .agent/control-plane/gates/architecture-gate.yaml
+  - .agent/control-plane/gates/duplication-gate.yaml
+  - .agent/control-plane/gates/layering-gate.yaml
+  - .agent/control-plane/gates/cqrs-gate.yaml
+  - .agent/control-plane/gates/efcore-gate.yaml
+  - .agent/control-plane/gates/openapi-gate.yaml
+  - .agent/control-plane/gates/documentation-gate.yaml
+  - .agent/control-plane/gates/event-driven-gate.yaml
+
+risk:
+  requiresHumanApproval:
+    - "**/Auth/**"
+    - "**/Authentication/**"
+    - "**/Identity/**"
+    - "**/SSO/**"
+    - "**/Tenant/**"
+    - "**/Organization/**"
+    - "**/RBAC/**"
+    - "**/Security/**"
+    - "**/Audit/**"
+    - "**/Migrations/**"
+    - "**/Workflow/**"
+    - "**/Ingestion/**"
+    - "**/Integration/**"
+    - "**/Export/**"
+    - "**/API/**"
+    - "**/*.csproj"
+
+flaky:
+  quarantine: []
+  retries: 2
+  expiresAfterDays: 30

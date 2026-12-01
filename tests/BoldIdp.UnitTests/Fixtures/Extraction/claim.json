@@ -1,0 +1,374 @@
+{
+ "Pages": [
+  {
+   "PageNumber": 1,
+   "Width": 595.0,
+   "Height": 842.0,
+   "PageObjects": [
+    {
+     "Type": "Text",
+     "Bounds": [
+      40.0,
+      12.53397,
+      501.06003,
+      50.966
+     ],
+     "Content": {
+      "Text": "INSURANCE CLAIM FORM",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 1,
+       "FontSize": 14.0,
+       "Superscript": false,
+       "Subscript": false
+      },
+      "words": [
+       {
+        "text": "INSURANCE CLAIM FORM",
+        "bounds": [
+         95.95966,
+         65.96077,
+         235.28778,
+         18.655579
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": true,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       },
+       {
+        "text": "",
+        "bounds": [
+         53.310925,
+         16.702036,
+         667.7993,
+         18.655584
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       }
+      ]
+     },
+     "Confidence": 0.5
+    },
+    {
+     "Type": "Table",
+     "Bounds": [
+      69.10103,
+      89.48932,
+      227.21463,
+      83.09853
+     ],
+     "TableFormat": {
+      "Score": 0.7,
+      "Label": "wireless_table"
+     },
+     "Confidence": 0.2,
+     "Rows": [
+      {
+       "Type": "tr",
+       "Rect": [
+        69.36123,
+        89.36334,
+        226.19376,
+        14.019394
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.36123,
+          89.36334,
+          128.95926,
+          14.019397
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Claim Number:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          197.83694,
+          89.36956,
+          97.71806,
+          13.9108925
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 1,
+         "Content": {
+          "Text": "CLM-7788",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.09027,
+        103.33477,
+        226.46472,
+        18.361832
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.09027,
+          103.38863,
+          128.78337,
+          18.307966
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Policy Number:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          197.32979,
+          103.33477,
+          98.22522,
+          18.249842
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 1,
+         "Content": {
+          "Text": "POL-4521",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.17005,
+        121.76554,
+        226.38495,
+        17.702736
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.17005,
+          121.76554,
+          128.65263,
+          17.689865
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Claimant Name:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          197.25298,
+          121.770065,
+          98.302025,
+          17.698215
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 1,
+         "Content": {
+          "Text": "Jane Doe",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.30013,
+        139.45541,
+        226.25485,
+        18.001114
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.30013,
+          139.45541,
+          128.71753,
+          18.00112
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Date of Loss:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          197.39189,
+          139.51077,
+          98.16311,
+          17.829433
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 1,
+         "Content": {
+          "Text": "2026-10-12",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.208626,
+        157.37364,
+        226.3464,
+        14.30275
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.208626,
+          157.41734,
+          128.8413,
+          14.259046
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 4,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Claim Amount:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          198.1321,
+          157.37364,
+          97.42292,
+          14.302756
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 4,
+         "ColStart": 1,
+         "Content": {
+          "Text": "12500.00",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "FormObjects": [
+    {
+     "X": 13.628292083740234,
+     "Y": 153.64590454101562,
+     "Width": 150.31314086914062,
+     "Height": 638.4490356445312,
+     "Type": 0,
+     "Confidence": 0.292
+    }
+   ]
+  }
+ ]
+}

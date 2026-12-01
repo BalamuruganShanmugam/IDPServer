@@ -1,0 +1,278 @@
+using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Exports.Connectors;
+using BoldIdp.Domain.Exports;
+using Microsoft.Extensions.Logging;
+
+namespace BoldIdp.Application.Exports;
+
+/// <summary>Scheduler settings (S-009A §31). Defaults: poll every 30 seconds, recover Exporting jobs after 15 minutes.</summary>
+public sealed class ExportSchedulerOptions
+{
+    public const string SectionName = "ExportScheduler";
+
+    public bool Enabled { get; set; } = true;
+    public double PollIntervalSeconds { get; set; } = 30;
+    public double StuckAfterMinutes { get; set; } = 15;
+}
+
+/// <summary>Result of one execution request.</summary>
+public enum ExportExecutionOutcome
+{
+    Skipped = 0,
+    Succeeded = 1,
+    Retrying = 2,
+    FailedPermanent = 3
+}
+
+/// <summary>
+/// Executes one queued ExportJob: lock, Queued to Exporting, deliver the stored payload snapshot through the connector, record the
+/// DeliveryRecord and an immutable DeliveryAttempt, then Exported, or Failed and requeued, or FailedPermanent after the third attempt
+/// (S-009A §8B, §9, §21, §25). The document is never touched (§22).
+/// </summary>
+public sealed class ExportExecutor
+{
+    private readonly IExportJobRepository _jobs;
+    private readonly IDeliveryRecordRepository _records;
+    private readonly IDeliveryAttemptRepository _attempts;
+    private readonly IExportEventRepository _events;
+    private readonly IExportExecutionLock _lock;
+    private readonly IExportMappingResolver _resolver;
+    private readonly IDestinationConnector _connector;
+    private readonly IConnectorCredentialProvider _credentials;
+    private readonly TimeProvider _time;
+    private readonly ILogger<ExportExecutor> _logger;
+    private readonly BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? _destinations;
+    private readonly BoldIdp.Application.Integrations.DestinationOperationsService? _operations;
+    private static readonly Guid DefaultTenantId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+
+    public ExportExecutor(IExportJobRepository jobs, IDeliveryRecordRepository records, IDeliveryAttemptRepository attempts, IExportEventRepository events, IExportExecutionLock executionLock, IExportMappingResolver resolver, IDestinationConnector connector, IConnectorCredentialProvider credentials, ILogger<ExportExecutor> logger, TimeProvider? time = null, BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? destinations = null, BoldIdp.Application.Integrations.DestinationOperationsService? operations = null)
+    {
+        _destinations = destinations;
+        _operations = operations;
+        _jobs = jobs;
+        _records = records;
+        _attempts = attempts;
+        _events = events;
+        _lock = executionLock;
+        _resolver = resolver;
+        _connector = connector;
+        _credentials = credentials;
+        _logger = logger;
+        _time = time ?? TimeProvider.System;
+    }
+
+    public async Task<ExportExecutionOutcome> ExecuteAsync(Guid exportJobId, CancellationToken cancellationToken = default)
+    {
+        using var held = _lock.TryAcquire(exportJobId);
+        if (held is null)
+        {
+            _logger.LogInformation("ExportJob {JobId} is already executing; skipped.", exportJobId);
+            return ExportExecutionOutcome.Skipped;
+        }
+
+        var job = await _jobs.GetAsync(exportJobId, cancellationToken);
+        if (job is null || job.Status != ExportStatus.Queued)
+        {
+            // Exported, FailedPermanent and in-flight jobs are never executed again automatically (AC-IDEM-001, AC-EXP-008).
+            return ExportExecutionOutcome.Skipped;
+        }
+
+        var manual = job.ManualRetryPending;
+        var started = _time.GetUtcNow();
+        var attemptNumber = job.StartExecution(started);
+        await _jobs.SaveAsync(job, cancellationToken);
+        await RecordAsync(job, manual ? ExportEventTypes.ManualRetryStarted : ExportEventTypes.Started, started, $"Attempt {attemptNumber}", cancellationToken);
+
+        var record = new DeliveryRecord(job.Id, job.DestinationId, attemptNumber, job.CorrelationId, started);
+        await _records.SaveAsync(record, cancellationToken);
+
+        var (result, requestPayload, failure) = await DeliverAsync(job, cancellationToken);
+        var completed = _time.GetUtcNow();
+        var success = result?.Success == true;
+        var failureCode = success ? null : result?.FailureCode ?? failure?.Code ?? ConnectorFailureCodes.ConnectorFailure;
+        var failureMessage = success ? null : result?.FailureReason ?? failure?.Message ?? "Delivery failed.";
+        var responseCode = result?.ResponseCode?.ToString() ?? (failureCode == ConnectorFailureCodes.Timeout ? "Timeout" : "None");
+
+        await _attempts.AddAsync(new DeliveryAttempt(Guid.NewGuid(), job.Id, record.Id, attemptNumber, job.CorrelationId, started, completed, completed - started,
+            requestPayload, result?.ResponsePayload ?? string.Empty, responseCode, success ? "Succeeded" : "Failed", failureMessage), cancellationToken);
+
+        if (success)
+        {
+            record.Succeed(completed);
+            job.MarkExported(completed);
+            await _records.SaveAsync(record, cancellationToken);
+            await _jobs.SaveAsync(job, cancellationToken);
+            await RecordAsync(job, ExportEventTypes.Succeeded, completed, null, cancellationToken);
+            return ExportExecutionOutcome.Succeeded;
+        }
+
+        var status = job.MarkFailed(completed, failureCode!);
+        var final = status == ExportStatus.FailedPermanent;
+        record.Fail(completed, failureCode!, failureMessage!, final);
+        await _records.SaveAsync(record, cancellationToken);
+        await RecordAsync(job, ExportEventTypes.Failed, completed, $"{failureCode}: {failureMessage}", cancellationToken);
+        if (final)
+        {
+            await _jobs.SaveAsync(job, cancellationToken);
+            await RecordAsync(job, ExportEventTypes.MarkedPermanentFailure, completed, null, cancellationToken);
+            return ExportExecutionOutcome.FailedPermanent;
+        }
+
+        job.Queue(completed);
+        await _jobs.SaveAsync(job, cancellationToken);
+        await RecordAsync(job, ExportEventTypes.Queued, completed, "Automatic retry", cancellationToken);
+        return ExportExecutionOutcome.Retrying;
+    }
+
+    private async Task<(ConnectorResult? Result, string RequestPayload, (string Code, string Message)? Failure)> DeliverAsync(ExportJob job, CancellationToken cancellationToken)
+    {
+        // A job whose destination is a saved REST, Database or SFTP destination goes through its dispatcher.
+        if (_destinations is not null && _operations is not null && Guid.TryParse(job.DestinationId, out var destinationGuid))
+        {
+            var saved = await _destinations.GetByIdAsync(destinationGuid, DefaultTenantId, cancellationToken);
+            if (saved is not null)
+            {
+                try
+                {
+                    var delivered = await _operations.DeliverAsync(DefaultTenantId, saved.DestinationType, saved.ConfigurationJson, job.PayloadSnapshot, job.Id, job.DocumentId, cancellationToken, job.SchemaId);
+                    var duration = TimeSpan.Zero;
+                    return delivered.Success
+                        ? (ConnectorResult.Ok(200, delivered.Message, duration), job.PayloadSnapshot, null)
+                        : (new ConnectorResult(false, null, ConnectorFailureCodes.ConnectorFailure, delivered.Message, true, string.Empty, duration), job.PayloadSnapshot, null);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Saved destination delivery threw for ExportJob {JobId} CorrelationId={CorrelationId}", job.Id, job.CorrelationId);
+                    return (null, job.PayloadSnapshot, (ConnectorFailureCodes.ConnectorFailure, ex.GetType().Name));
+                }
+            }
+        }
+
+        // The payload comes from the stored snapshot (AC-PAY-002); only the destination endpoint is read from the schema package.
+        var resolution = await _resolver.ResolveAsync(job.SchemaId, cancellationToken);
+        var api = resolution.Mapping?.ApiConfiguration;
+        if (api is null || !resolution.IsValid && resolution.Mapping is null)
+        {
+            return (null, job.PayloadSnapshot, (ExportMappingIssueCodes.DestinationMissing, "Destination configuration not found."));
+        }
+
+        var credentials = await _credentials.GetAsync(job.DestinationId, cancellationToken);
+        var context = new ConnectorContext(job.Id, job.CorrelationId, api.EndpointUrl, api.HttpMethod.ToString(), job.PayloadSnapshot, null, credentials);
+        var errors = _connector.ValidateConfiguration(context);
+        if (errors.Count > 0)
+        {
+            return (null, job.PayloadSnapshot, (ExportMappingIssueCodes.ConfigurationInvalid, string.Join(" ", errors)));
+        }
+
+        try
+        {
+            var request = _connector.BuildRequest(context);
+            var response = await _connector.ExecuteAsync(request, cancellationToken);
+            return (_connector.ParseResponse(response), request.Body, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Connector threw for ExportJob {JobId} CorrelationId={CorrelationId}", job.Id, job.CorrelationId);
+            return (null, job.PayloadSnapshot, (ConnectorFailureCodes.ConnectorFailure, ex.GetType().Name));
+        }
+    }
+
+    private Task RecordAsync(ExportJob job, string type, DateTimeOffset at, string? detail, CancellationToken cancellationToken) =>
+        _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, type, job.CorrelationId, at, detail), cancellationToken);
+}
+
+/// <summary>One scheduler pass (S-009A §31): recover stuck jobs, queue Pending jobs, execute Queued jobs.</summary>
+public sealed class ExportScheduler
+{
+    private readonly IExportJobRepository _jobs;
+    private readonly IExportEventRepository _events;
+    private readonly ExportExecutor _executor;
+    private readonly ExportSchedulerOptions _options;
+    private readonly TimeProvider _time;
+    private readonly ILogger<ExportScheduler> _logger;
+
+    public ExportScheduler(IExportJobRepository jobs, IExportEventRepository events, ExportExecutor executor, Microsoft.Extensions.Options.IOptions<ExportSchedulerOptions> options, ILogger<ExportScheduler> logger, TimeProvider? time = null)
+    {
+        _jobs = jobs;
+        _events = events;
+        _executor = executor;
+        _options = options.Value;
+        _logger = logger;
+        _time = time ?? TimeProvider.System;
+    }
+
+    public async Task<int> RunOnceAsync(CancellationToken cancellationToken = default)
+    {
+        await RecoverStuckAsync(cancellationToken);
+
+        var now = _time.GetUtcNow();
+        foreach (var job in await _jobs.GetByStatusAsync(ExportStatus.Pending, cancellationToken))
+        {
+            job.Queue(now);
+            await _jobs.SaveAsync(job, cancellationToken);
+            await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.Queued, job.CorrelationId, now), cancellationToken);
+        }
+
+        var executed = 0;
+        foreach (var job in await _jobs.GetByStatusAsync(ExportStatus.Queued, cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await _executor.ExecuteAsync(job.Id, cancellationToken) != ExportExecutionOutcome.Skipped) executed++;
+        }
+
+        return executed;
+    }
+
+    /// <summary>Resets jobs in Exporting for longer than the stuck threshold (AC-SCH-003).</summary>
+    public async Task<int> RecoverStuckAsync(CancellationToken cancellationToken = default)
+    {
+        var now = _time.GetUtcNow();
+        var threshold = TimeSpan.FromMinutes(_options.StuckAfterMinutes);
+        var recovered = 0;
+        foreach (var job in await _jobs.GetByStatusAsync(ExportStatus.Exporting, cancellationToken))
+        {
+            if (now - job.UpdatedOn <= threshold) continue;
+            var status = job.RecoverStuck(now);
+            await _jobs.SaveAsync(job, cancellationToken);
+            var type = status == ExportStatus.Queued ? ExportEventTypes.Queued : ExportEventTypes.MarkedPermanentFailure;
+            await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, type, job.CorrelationId, now, "Recovered from a stuck Exporting state"), cancellationToken);
+            _logger.LogWarning("ExportJob {JobId} was stuck in Exporting; now {Status}.", job.Id, status);
+            recovered++;
+        }
+
+        return recovered;
+    }
+}
+
+/// <summary>Outcome of a manual retry request.</summary>
+public sealed record ManualRetryResult(ExportStatus Status, int Attempt);
+
+public sealed class ExportNotFoundException(Guid id) : Exception($"Export {id} was not found.");
+
+/// <summary>Manual retry (S-009A §30): FailedPermanent to Queued only, never resets the job, appends audit events.</summary>
+public sealed class ManualRetryService
+{
+    private readonly IExportJobRepository _jobs;
+    private readonly IExportEventRepository _events;
+    private readonly TimeProvider _time;
+
+    public ManualRetryService(IExportJobRepository jobs, IExportEventRepository events, TimeProvider? time = null)
+    {
+        _jobs = jobs;
+        _events = events;
+        _time = time ?? TimeProvider.System;
+    }
+
+    /// <exception cref="ExportNotFoundException">The export does not exist.</exception>
+    /// <exception cref="ExportStateException">The export is not FailedPermanent (Exported jobs are rejected, AC-IDEM-002) or cannot be retried.</exception>
+    public async Task<ManualRetryResult> RetryAsync(Guid exportJobId, string? requestedBy, CancellationToken cancellationToken = default)
+    {
+        var job = await _jobs.GetAsync(exportJobId, cancellationToken) ?? throw new ExportNotFoundException(exportJobId);
+        var now = _time.GetUtcNow();
+        job.ManualRetry(now);
+        await _jobs.SaveAsync(job, cancellationToken);
+        await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.ManualRetryRequested, job.CorrelationId, now, requestedBy), cancellationToken);
+        await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.Queued, job.CorrelationId, now, "Manual retry"), cancellationToken);
+        return new ManualRetryResult(job.Status, job.Attempts + 1);
+    }
+}

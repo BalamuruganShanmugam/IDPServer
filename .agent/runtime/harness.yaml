@@ -1,0 +1,19 @@
+harnessVersion: "1.0"
+project: "bold-idp-server"
+status: draft
+profile: "dotnet-common"
+overlays:
+  - syncfusion
+runtime:
+  requireEvidenceForDone: true
+  maxActive: 1
+  maxVerifying: 2
+manifests:
+  project: PROJECT-MANIFEST.yaml
+  solution: SOLUTION-MANIFEST.yaml
+  governance: GOVERNANCE-MANIFEST.yaml
+  evidence: EVIDENCE-MANIFEST.yaml
+  state: RUNTIME-STATE.yaml
+controls:
+  gateDirectory: ../control-plane/gates
+  validatorsDirectory: ../control-plane

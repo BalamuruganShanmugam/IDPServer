@@ -1,0 +1,189 @@
+using System.Text.Json.Serialization;
+using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Reviews.Audit;
+using BoldIdp.Application.Reviews.Contracts;
+using BoldIdp.Application.Reviews.Creation;
+using BoldIdp.Application.Reviews.Drafts;
+using BoldIdp.Application.Reviews.Errors;
+using BoldIdp.Application.Reviews.Locking;
+using BoldIdp.Domain.Reviews;
+using FluentValidation;
+using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace BoldIdp.Application.Reviews.Decisions;
+
+public sealed record ApproveReviewResponse(
+    Guid ReviewId,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] ReviewStatus ReviewStatus,
+    Guid ApprovedBy,
+    DateTime ApprovedAt,
+    ReviewSummaryDto Summary,
+    string? DocumentStatus = null,
+    Guid? DocumentId = null);
+
+public sealed record RejectReviewResponse(
+    Guid ReviewId,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] ReviewStatus ReviewStatus,
+    Guid RejectedBy,
+    DateTime RejectedAt,
+    string Reason,
+    bool RequiresReExtraction,
+    string? DocumentStatus = null,
+    Guid? DocumentId = null);
+
+public sealed record ApproveReviewCommand(
+    Guid TenantId,
+    Guid UserId,
+    Guid ReviewId,
+    bool CanManage,
+    IReadOnlyList<ModifiedFieldDto>? ModifiedFields,
+    string? Notes,
+    string? RowVersion,
+    Guid? CorrelationId = null) : IRequest<ApproveReviewResponse>;
+
+public sealed record RejectReviewCommand(
+    Guid TenantId,
+    Guid UserId,
+    Guid ReviewId,
+    bool CanManage,
+    string? Reason,
+    string? Notes,
+    bool RequiresReExtraction,
+    string? RowVersion,
+    Guid? CorrelationId = null) : IRequest<RejectReviewResponse>;
+
+public sealed class ApproveReviewCommandValidator : AbstractValidator<ApproveReviewCommand>
+{
+    public ApproveReviewCommandValidator()
+    {
+        RuleFor(x => x.ReviewId).NotEmpty().OverridePropertyName("reviewId").WithErrorCode("Required");
+        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.ApproveReviewRequestValidator().Validate(new ApproveReviewRequest(x.ModifiedFields, x.Notes, x.RowVersion, x.CorrelationId)), ctx));
+    }
+}
+
+public sealed class RejectReviewCommandValidator : AbstractValidator<RejectReviewCommand>
+{
+    public RejectReviewCommandValidator()
+    {
+        RuleFor(x => x.ReviewId).NotEmpty().OverridePropertyName("reviewId").WithErrorCode("Required");
+        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.RejectReviewRequestValidator().Validate(new RejectReviewRequest(x.Reason, x.Notes, x.RequiresReExtraction, x.RowVersion, x.CorrelationId)), ctx));
+    }
+}
+
+public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewCommand, ApproveReviewResponse>
+{
+    private readonly ReviewLockService _locks;
+    private readonly IReviewRepository _reviews;
+    private readonly IReviewAuditRepository _audit;
+    private readonly ReviewEventDrain _drain;
+    private readonly IExtractionSchemaService _schemas;
+    private readonly BoldIdp.Domain.IDocumentRepository? _documents;
+    private readonly ILogger<ApproveReviewCommandHandler> _logger;
+
+    public ApproveReviewCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, IExtractionSchemaService schemas, BoldIdp.Domain.IDocumentRepository? documents = null, ILogger<ApproveReviewCommandHandler>? logger = null)
+    {
+        _logger = logger ?? NullLogger<ApproveReviewCommandHandler>.Instance;
+        _documents = documents;
+        _locks = locks;
+        _reviews = reviews;
+        _audit = audit;
+        _drain = drain;
+        _schemas = schemas;
+    }
+
+    public Task<ApproveReviewResponse> Handle(ApproveReviewCommand request, CancellationToken cancellationToken) =>
+        _locks.RunExclusiveAsync(request.TenantId, request.ReviewId, async (review, now) =>
+        {
+            // Recovery: events left by an earlier attempt whose audit write failed are drained first, so a retry replays instead of 409 (D-S004R-08-03).
+            await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
+            var previous = await ReviewMutationRunner.FindPreviousAsync(_audit, review, request.UserId, nameof(ReviewApproved), request.CorrelationId, cancellationToken);
+            if (previous is not null)
+            {
+                return await ResponseAsync(review, previous.OccurredAt, cancellationToken);
+            }
+
+            ReviewConcurrencyGuard.EnsureRowVersion(review, request.RowVersion);
+            review.EnsureCanWrite(request.UserId, now, requireInReview: true, "approve", request.CanManage);
+
+            // S-004R §1.10: final schema verification at approval re-resolves required fields from the schema service.
+            var schema = await _schemas.GetSchemaAsync(review.DocumentType, cancellationToken);
+            var required = RequiredFieldResolver.RequiredFields(schema).Select(f => f.Name).ToList();
+            var changes = ReviewFieldChangeMapper.ToChanges(request.ModifiedFields);
+
+            review.Approve(request.UserId, changes, request.Notes, required, now, request.CanManage);
+            await _reviews.UpdateAsync(review, cancellationToken);
+            await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
+            _logger.LogInformation(
+                "Review approved ReviewId={ReviewId} DocumentId={DocumentId} UserId={UserId} ModifiedFieldCount={ModifiedFieldCount}",
+                review.Id, review.DocumentId, request.UserId, request.ModifiedFields?.Count ?? 0);
+            return await ResponseAsync(review, now, cancellationToken);
+        }, cancellationToken);
+
+    private async Task<ApproveReviewResponse> ResponseAsync(Review review, DateTime approvedAt, CancellationToken ct) =>
+        new(review.Id, review.ReviewStatus, review.CompletedBy ?? Guid.Empty, DateTime.SpecifyKind(review.CompletedAt ?? approvedAt, DateTimeKind.Utc),
+            ReviewSummaryDto.From(ReviewSummaryCalculator.Calculate(review.GetEffectiveFields())),
+            await DocumentStatusReader.ReadAsync(_documents, review, ct), review.DocumentId);
+}
+
+public sealed class RejectReviewCommandHandler : IRequestHandler<RejectReviewCommand, RejectReviewResponse>
+{
+    private readonly ReviewLockService _locks;
+    private readonly IReviewRepository _reviews;
+    private readonly IReviewAuditRepository _audit;
+    private readonly ReviewEventDrain _drain;
+    private readonly BoldIdp.Domain.IDocumentRepository? _documents;
+    private readonly ILogger<RejectReviewCommandHandler> _logger;
+
+    public RejectReviewCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, BoldIdp.Domain.IDocumentRepository? documents = null, ILogger<RejectReviewCommandHandler>? logger = null)
+    {
+        _logger = logger ?? NullLogger<RejectReviewCommandHandler>.Instance;
+        _documents = documents;
+        _locks = locks;
+        _reviews = reviews;
+        _audit = audit;
+        _drain = drain;
+    }
+
+    public Task<RejectReviewResponse> Handle(RejectReviewCommand request, CancellationToken cancellationToken) =>
+        _locks.RunExclusiveAsync(request.TenantId, request.ReviewId, async (review, now) =>
+        {
+            // Recovery: events left by an earlier attempt whose audit write failed are drained first, so a retry replays instead of 409 (D-S004R-08-03).
+            await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
+            var previous = await ReviewMutationRunner.FindPreviousAsync(_audit, review, request.UserId, nameof(ReviewRejected), request.CorrelationId, cancellationToken);
+            if (previous is not null)
+            {
+                return await ResponseAsync(review, cancellationToken);
+            }
+
+            ReviewConcurrencyGuard.EnsureRowVersion(review, request.RowVersion);
+            review.Reject(request.UserId, request.Reason!, request.RequiresReExtraction, request.Notes!, now, request.CanManage);
+            await _reviews.UpdateAsync(review, cancellationToken);
+            await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
+            _logger.LogInformation(
+                "Review rejected ReviewId={ReviewId} DocumentId={DocumentId} UserId={UserId} Reason={Reason} RequiresReExtraction={RequiresReExtraction}",
+                review.Id, review.DocumentId, request.UserId, request.Reason, request.RequiresReExtraction);
+            return await ResponseAsync(review, cancellationToken);
+        }, cancellationToken);
+
+    private async Task<RejectReviewResponse> ResponseAsync(Review review, CancellationToken ct) =>
+        new(review.Id, review.ReviewStatus, review.CompletedBy ?? Guid.Empty, DateTime.SpecifyKind(review.CompletedAt ?? DateTime.UtcNow, DateTimeKind.Utc),
+            review.RejectionReason ?? string.Empty, review.RequiresReExtraction,
+            await DocumentStatusReader.ReadAsync(_documents, review, ct), review.DocumentId);
+}
+
+/// <summary>Reads the canonical document status (updated by the event drain) so a decision response reports it.</summary>
+internal static class DocumentStatusReader
+{
+    public static async Task<string?> ReadAsync(BoldIdp.Domain.IDocumentRepository? documents, Review review, CancellationToken ct)
+    {
+        if (documents is null)
+        {
+            return null;
+        }
+
+        var document = await documents.GetByIdAsync(review.DocumentId, ct);
+        return document?.Status.ToString();
+    }
+}

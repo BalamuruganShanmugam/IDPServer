@@ -1,0 +1,178 @@
+using BoldIdp.Domain.Identity;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace BoldIdp.Application.Identity;
+
+/// <summary>
+/// Built-in sign-in: email + password, opaque bearer sessions (only the token hash is stored), logout,
+/// and the public invitation inspect/accept steps.
+/// </summary>
+public sealed class AuthService
+{
+    private readonly ITenantUserRepository _users;
+    private readonly IAuthSessionStore _sessions;
+    private readonly IUserPasswordHasher _hasher;
+    private readonly ISecureTokenService _tokens;
+    private readonly AdminAuditLog _audit;
+    private readonly UserMutationGate _gate;
+    private readonly ITenantProvider _tenant;
+    private readonly IOptions<IdentitySettings> _settings;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<AuthService> _logger;
+
+    public AuthService(
+        ITenantUserRepository users,
+        IAuthSessionStore sessions,
+        IUserPasswordHasher hasher,
+        ISecureTokenService tokens,
+        AdminAuditLog audit,
+        UserMutationGate gate,
+        ITenantProvider tenant,
+        IOptions<IdentitySettings> settings,
+        TimeProvider clock,
+        ILogger<AuthService> logger)
+    {
+        _users = users;
+        _sessions = sessions;
+        _hasher = hasher;
+        _tokens = tokens;
+        _audit = audit;
+        _gate = gate;
+        _tenant = tenant;
+        _settings = settings;
+        _clock = clock;
+        _logger = logger;
+    }
+
+    private Guid TenantId => _tenant.GetTenantId();
+
+    private TenantDto Tenant => new(TenantId.ToString(), TenantDto.DefaultTenantName);
+
+    public async Task<LoginResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+        {
+            throw new UserValidationException(new[] { new UserValidationError("general", UserMessages.LoginFailed) });
+        }
+
+        using var _ = await _gate.EnterAsync(cancellationToken);
+        var now = _clock.GetUtcNow();
+        var user = await _users.FindByEmailAsync(TenantId, UserRules.NormalizeEmail(request.Email), cancellationToken);
+        if (user is null)
+        {
+            await _audit.WriteAsync(AdminAuditActions.LoginFailure, new AdminActor(null, "Unknown user"), AuditTarget.None, "Unknown email", cancellationToken);
+            throw new LoginFailedException();
+        }
+
+        var actor = new AdminActor(user.Id, user.Name);
+        if (!user.CanSignIn)
+        {
+            await _audit.WriteAsync(AdminAuditActions.LoginFailure, actor, AuditTarget.ForUser(user), "Account not active", cancellationToken);
+            throw new LoginFailedException();
+        }
+
+        if (!_hasher.Verify(request.Password, user.PasswordHash!))
+        {
+            await _audit.WriteAsync(AdminAuditActions.LoginFailure, actor, AuditTarget.ForUser(user), "Incorrect password", cancellationToken);
+            throw new LoginFailedException();
+        }
+
+        user.RecordSuccessfulLogin(now);
+        await _users.SaveAsync(user, cancellationToken);
+
+        var token = _tokens.Create();
+        var session = new AuthSession(Guid.NewGuid(), TenantId, user.Id, token.Hash, now, now.AddHours(Math.Max(1, _settings.Value.SessionLifetimeHours)), false);
+        await _sessions.SaveAsync(session, cancellationToken);
+        await _audit.WriteAsync(AdminAuditActions.LoginSuccess, actor, AuditTarget.ForUser(user), null, cancellationToken);
+        _logger.LogInformation("User {UserId} signed in.", user.Id);
+
+        return new LoginResponse(token.Token, session.ExpiresOn, SessionUserDto.From(user), Tenant);
+    }
+
+    public Task LogoutAsync(Guid sessionId, CancellationToken cancellationToken = default) =>
+        _sessions.RevokeAsync(sessionId, cancellationToken);
+
+    public async Task<SessionResponse> GetSessionAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var user = await _users.GetAsync(TenantId, userId, cancellationToken) ?? throw new UserNotFoundException();
+        return new SessionResponse(SessionUserDto.From(user), Tenant);
+    }
+
+    /// <summary>Called for every request that carries a bearer token. Null when the token, session or user is not valid.</summary>
+    public async Task<(TenantUser User, AuthSession Session)?> AuthenticateAsync(string token, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return null;
+        }
+
+        var session = await _sessions.FindByTokenHashAsync(_tokens.Hash(token), cancellationToken);
+        if (session is null || session.Revoked || _clock.GetUtcNow() > session.ExpiresOn)
+        {
+            return null;
+        }
+
+        var user = await _users.GetAsync(session.TenantId, session.UserId, cancellationToken);
+        if (user is null || user.Status != UserStatus.Active)
+        {
+            return null;
+        }
+
+        return (user, session);
+    }
+
+    public async Task<InvitationInfoDto> InspectInvitationAsync(string? token, CancellationToken cancellationToken = default)
+    {
+        var invalid = new InvitationInfoDto("Invalid", null, null, null);
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return invalid;
+        }
+
+        var user = await _users.FindByInvitationTokenHashAsync(_tokens.Hash(token), cancellationToken);
+        if (user is null || user.Status != UserStatus.Invited)
+        {
+            return invalid;
+        }
+
+        return _clock.GetUtcNow() > user.InvitationExpiresOn
+            ? new InvitationInfoDto("Expired", user.Name, user.Email, user.InvitationExpiresOn)
+            : new InvitationInfoDto("Valid", user.Name, user.Email, user.InvitationExpiresOn);
+    }
+
+    public async Task<AcceptInvitationResponse> AcceptInvitationAsync(AcceptInvitationRequest request, CancellationToken cancellationToken = default)
+    {
+        using var _ = await _gate.EnterAsync(cancellationToken);
+        var now = _clock.GetUtcNow();
+
+        var user = string.IsNullOrWhiteSpace(request.Token)
+            ? null
+            : await _users.FindByInvitationTokenHashAsync(_tokens.Hash(request.Token), cancellationToken);
+        if (user is null || user.Status != UserStatus.Invited || user.InvitationExpiresOn is null || now > user.InvitationExpiresOn.Value)
+        {
+            throw new UserValidationException(new[] { new UserValidationError("token", UserMessages.InvitationInvalid) });
+        }
+
+        var errors = new List<UserValidationError>();
+        if (!UserRules.IsValidPassword(request.Password))
+        {
+            errors.Add(new UserValidationError("password", UserMessages.PasswordPolicy));
+        }
+
+        if (!string.Equals(request.ConfirmPassword, request.Password, StringComparison.Ordinal))
+        {
+            errors.Add(new UserValidationError("confirmPassword", UserMessages.PasswordsDoNotMatch));
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new UserValidationException(errors);
+        }
+
+        user.AcceptInvitation(_hasher.Hash(request.Password), now);
+        await _users.SaveAsync(user, cancellationToken);
+        _logger.LogInformation("User {UserId} accepted the invitation.", user.Id);
+        return new AcceptInvitationResponse(user.Email);
+    }
+}

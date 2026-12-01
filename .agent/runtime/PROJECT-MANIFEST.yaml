@@ -1,0 +1,12 @@
+project: bold-idp-server
+modules:
+  - BoldIdp.Api
+  - BoldIdp.Application
+  - BoldIdp.Domain
+  - BoldIdp.Infrastructure
+  - BoldIdp.Contracts
+  - BoldIdp.SharedKernel
+  - BoldIdp.BackgroundJobs
+  - BoldIdp.UnitTests
+  - BoldIdp.IntegrationTests
+  - BoldIdp.ArchitectureTests

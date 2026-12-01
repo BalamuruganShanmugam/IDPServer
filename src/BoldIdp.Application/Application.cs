@@ -1,0 +1,112 @@
+using FluentValidation;
+using MediatR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using BoldIdp.Application.Documents;
+using BoldIdp.Application.Processing;
+
+namespace BoldIdp.Application;
+
+public sealed class AssemblyReference
+{
+}
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddApplication(this IServiceCollection services)
+    {
+        services.AddMediatR(typeof(AssemblyReference).Assembly);
+        services.AddValidatorsFromAssemblyContaining<AssemblyReference>();
+        services.AddOptions<BoldIdp.Application.SchemaPackages.SchemaPackageValidationOptions>().BindConfiguration(BoldIdp.Application.SchemaPackages.SchemaPackageValidationOptions.SectionName);
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageSource, BoldIdp.Application.SchemaPackages.SystemSchemaPackageLibrary>();
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageValidator, BoldIdp.Application.SchemaPackages.SchemaPackageValidator>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddOptions<BoldIdp.Application.Monitoring.MonitoringOptions>().BindConfiguration(BoldIdp.Application.Monitoring.MonitoringOptions.SectionName);
+        services.TryAddSingleton<BoldIdp.Application.Monitoring.IMonitoringReadStore, BoldIdp.Application.Monitoring.RepositoryMonitoringReadStore>();
+        services.AddOptions<BoldIdp.Application.Processing.ClassificationOptions>().BindConfiguration(BoldIdp.Application.Processing.ClassificationOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Processing.ClassificationOptions>, BoldIdp.Application.Processing.ClassificationOptionsValidator>();
+        services.AddSingleton<BoldIdp.Application.Processing.IClassificationEngine, BoldIdp.Application.Processing.RuleBasedClassificationEngine>();
+        services.AddSingleton<BoldIdp.Application.Processing.ISchemaMatchEngine, BoldIdp.Application.Processing.StaticSchemaMatchEngine>();
+        services.AddSingleton<BoldIdp.Application.Processing.ISchemaResolver, BoldIdp.Application.Processing.DocumentSchemaResolver>();
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.IPackageIdGenerator, BoldIdp.Application.SchemaPackages.GuidPackageIdGenerator>();
+        services.TryAddSingleton<BoldIdp.Application.SchemaPackages.Catalog.ISchemaAdministrationState, BoldIdp.Application.SchemaPackages.Catalog.SchemaAdministrationState>();
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageFactory, BoldIdp.Application.SchemaPackages.SchemaPackageFactory>();
+        services.AddSingleton<BoldIdp.Application.ITenantProvider, BoldIdp.Application.DefaultTenantProvider>();
+        services.AddScoped<BoldIdp.Application.Reviews.Authorization.ReviewTenantGuard>();
+        services.AddSingleton<BoldIdp.Application.Reviews.Locking.ReviewLockOptions>();
+        services.AddOptions<BoldIdp.Application.Reviews.Audit.AuditRetentionOptions>().BindConfiguration(BoldIdp.Application.Reviews.Audit.AuditRetentionOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Reviews.Audit.AuditRetentionOptions>, BoldIdp.Application.Reviews.Audit.AuditRetentionOptionsValidator>();
+        services.AddOptions<BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions>().BindConfiguration(BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions>, BoldIdp.Application.Reviews.Audit.AuditIntegrityOptionsValidator>();
+        services.AddOptions<BoldIdp.Application.MetadataBackfillOptions>().BindConfiguration(BoldIdp.Application.MetadataBackfillOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<BoldIdp.Application.Reviews.Audit.IAuditRetentionPolicy, BoldIdp.Application.Reviews.Audit.AuditRetentionPolicy>();
+        services.AddSingleton<BoldIdp.Application.Reviews.Audit.IAuditIntegrityService, BoldIdp.Application.Reviews.Audit.AuditIntegrityService>();
+        services.AddScoped<BoldIdp.Application.Reviews.Audit.ReviewEventDrain>();
+        services.AddScoped<BoldIdp.Application.Reviews.Locking.ReviewLockService>();
+        services.AddSingleton<BoldIdp.Application.Reviews.Authorization.IReviewPrincipalResolver, BoldIdp.Application.Reviews.Authorization.ReviewPrincipalResolver>();
+        services.AddTransient<IReviewWorkspaceService, ReviewWorkspaceService>();
+        services.AddScoped<BoldIdp.Application.Exports.IExportMappingResolver, BoldIdp.Application.Exports.ExportMappingResolver>();
+        services.AddSingleton<BoldIdp.Application.Exports.IPayloadBuilder, BoldIdp.Application.Exports.PayloadBuilder>();
+        services.AddScoped<BoldIdp.Application.Exports.CreateExportJobHandler>();
+        services.AddOptions<BoldIdp.Application.Exports.ExportSchedulerOptions>().BindConfiguration(BoldIdp.Application.Exports.ExportSchedulerOptions.SectionName);
+        services.AddScoped<BoldIdp.Application.Exports.ExportExecutor>();
+        services.AddScoped<BoldIdp.Application.Exports.ExportScheduler>();
+        services.AddScoped<BoldIdp.Application.Exports.ManualRetryService>();
+        services.AddScoped<BoldIdp.Application.Exports.ExportQueryService>();
+        services.AddScoped<BoldIdp.Application.Exports.ExportMonitor>();
+        services.AddHostedService<BoldIdp.Application.Exports.ExportSchedulerHostedService>();
+        services.AddScoped<BoldIdp.Application.Reviews.Audit.ReviewEventProcessor>();
+        services.AddSingleton<BoldIdp.Application.Reviews.Audit.IReviewEventRetryPolicy, BoldIdp.Application.Reviews.Audit.DefaultReviewEventRetryPolicy>();
+        services.AddSingleton<BoldIdp.Application.Reviews.Audit.ReviewEventRetryOptions>();
+        services.AddScoped<BoldIdp.Application.Reviews.Audit.ReviewFailedEventRetrier>();
+        services.AddHostedService<BoldIdp.Application.Reviews.Audit.ReviewFailedEventRetryHostedService>();
+        services.AddHostedService<BoldIdp.Application.Reviews.Audit.ReviewEventConsumerHostedService>();
+        services.AddSingleton<BoldIdp.Application.Reviews.Creation.IReviewRecordService, BoldIdp.Application.Reviews.Creation.ReviewRecordService>();
+        services.AddScoped<BoldIdp.Application.Reviews.Creation.ReviewBackfillService>();
+        services.AddHostedService<BoldIdp.Application.Reviews.Creation.ReviewBackfillHostedService>();
+        services.AddScoped<BoldIdp.Application.MetadataBackfillService>();
+        services.AddHostedService<BoldIdp.Application.MetadataBackfillHostedService>();
+        services.AddSingleton<BoldIdp.Application.Processing.ProcessingWorkerState>();
+        services.AddHostedService<BackgroundDocumentProcessor>();
+        services.AddOptions<BoldIdp.Application.EmailIntake.EmailIntakeOptions>().BindConfiguration(BoldIdp.Application.EmailIntake.EmailIntakeOptions.SectionName);
+        services.AddScoped<BoldIdp.Application.EmailIntake.IEmailAttachmentImporter, BoldIdp.Application.EmailIntake.MediatorEmailAttachmentImporter>();
+        services.AddScoped<BoldIdp.Application.EmailIntake.IEmailIntakeService, BoldIdp.Application.EmailIntake.EmailIntakeService>();
+        services.AddHostedService<BoldIdp.Application.EmailIntake.EmailIntakeHostedService>();
+        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+        BoldIdp.Application.Identity.IdentityApplicationRegistration.AddIdentityApplication(services);
+        BoldIdp.Application.EmailIntake.EmailIntakeApplicationRegistration.AddEmailIntakeApplication(services);
+        BoldIdp.Application.ApiIntake.ApiIntakeApplicationRegistration.AddApiIntakeApplication(services);
+        return services;
+    }
+}
+
+public sealed class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+    where TRequest : IRequest<TResponse>
+{
+    private readonly IEnumerable<IValidator<TRequest>> _validators;
+
+    public ValidationBehavior(IEnumerable<IValidator<TRequest>> validators)
+    {
+        _validators = validators;
+    }
+
+    public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+    {
+        if (!_validators.Any())
+        {
+            return await next();
+        }
+
+        var context = new ValidationContext<TRequest>(request);
+        var validationResults = _validators.Select(x => x.Validate(context)).ToArray();
+        var failures = validationResults.SelectMany(x => x.Errors).Where(x => x is not null).ToArray();
+
+        if (failures.Length > 0)
+        {
+            throw new ValidationException(failures);
+        }
+
+        return await next();
+    }
+}

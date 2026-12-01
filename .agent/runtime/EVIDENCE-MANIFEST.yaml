@@ -1,0 +1,6 @@
+evidence:
+  requiredForDone: true
+  requiredArtifacts:
+    - gate-summary.json
+    - validation-report.json
+    - reviewer-notes.md

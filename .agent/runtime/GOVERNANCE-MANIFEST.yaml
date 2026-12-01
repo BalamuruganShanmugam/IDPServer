@@ -1,0 +1,11 @@
+governance:
+  - .agent/governance/ARCHITECTURE-INDEX.md
+  - .agent/governance/MODULE-OWNERSHIP.md
+  - .agent/governance/SPECIFICATION-OWNERSHIP.md
+  - .agent/governance/HARNESS-GUIDELINES.md
+  - .agent/governance/IMPLEMENTATION-ROADMAP.md
+  - .agent/governance/ARCHITECTURE-BOUNDARIES.md
+  - .agent/governance/LAYERING-RULES.md
+  - .agent/governance/DUPLICATE-SPECIFICATION-REPORT.md
+  - .agent/governance/MIGRATION-PLAN.md
+  - .agent/governance/HARNESS-READINESS-REPORT.md

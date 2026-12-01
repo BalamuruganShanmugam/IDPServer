@@ -1,0 +1,52 @@
+{
+ "Pages": [
+  {
+   "PageNumber": 1,
+   "Width": 595.0,
+   "Height": 842.0,
+   "PageObjects": [
+    {
+     "Type": "Text",
+     "Bounds": [
+      298.02258,
+      89.82104,
+      55.174526,
+      10.727166
+     ],
+     "Content": {
+      "Text": "Fresh Mart",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.7
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      69.59974,
+      90.03506,
+      48.22945,
+      10.002514
+     ],
+     "Content": {
+      "Text": "Merchant",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.7
+    }
+   ],
+   "FormObjects": []
+  }
+ ]
+}

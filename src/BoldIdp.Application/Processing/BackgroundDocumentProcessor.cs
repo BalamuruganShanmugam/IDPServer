@@ -1,0 +1,668 @@
+using System.Text;
+using BoldIdp.Application.Abstractions.Repositories;
+using Bold.IDP.Application.Abstractions.Queue;
+using Bold.IDP.Application.Abstractions.Storage;
+using BoldIdp.Domain;
+using BoldIdp.Domain.Documents;
+using BoldIdp.Domain.Processing;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ApplicationBackgroundJobQueue = Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue;
+using ApplicationDocumentRepository = BoldIdp.Application.Abstractions.Repositories.IDocumentRepository;
+using ApplicationDocumentStorageService = Bold.IDP.Application.Abstractions.Storage.IDocumentStorageService;
+using ApplicationProcessingJobRepository = BoldIdp.Application.Abstractions.Repositories.IProcessingJobRepository;
+using LegacyDocumentRepository = BoldIdp.Domain.IDocumentRepository;
+using LegacyExtractionStorageService = BoldIdp.Domain.IExtractionStorageService;
+using LegacyExtractionProvider = BoldIdp.Domain.IExtractionProvider;
+using LegacyOcrProvider = BoldIdp.Domain.IOcrProvider;
+
+namespace BoldIdp.Application.Processing;
+
+public sealed class BackgroundDocumentProcessor : BackgroundService
+{
+    private const string DocumentStatusProcessing = "Processing";
+    private const string DocumentStatusReviewRequired = "ReviewRequired";
+    private const string DocumentStatusCompleted = "Completed";
+    private const string DocumentStatusFailed = "Failed";
+
+    private const string StageQueued = "Queued";
+    private const string StageOcrProcessing = "OCRProcessing";
+    private const string StageClassificationProcessing = "ClassificationProcessing";
+    private const string StageExtractionProcessing = "ExtractionProcessing";
+    private const string StageExtractionCompleted = "ExtractionCompleted";
+    private const string StageCompleted = "Completed";
+    private const string StageFailed = "Failed";
+
+    private readonly ApplicationDocumentRepository _documentRepository;
+    private readonly ApplicationProcessingJobRepository _processingJobRepository;
+    private readonly ApplicationDocumentStorageService _documentStorageService;
+    private readonly ApplicationBackgroundJobQueue _backgroundJobQueue;
+    private readonly LegacyDocumentRepository _legacyDocumentRepository;
+    private readonly LegacyOcrProvider _ocrProvider;
+    private readonly LegacyExtractionProvider _extractionProvider;
+    private readonly LegacyExtractionStorageService _extractionStorageService;
+    private readonly IClassificationEngine _classificationEngine;
+    private readonly ILogger<BackgroundDocumentProcessor> _logger;
+    private readonly BoldIdp.Application.Reviews.Creation.IReviewRecordService? _reviewRecords;
+
+    private readonly ISchemaResolver _schemaResolver;
+    private readonly ProcessingWorkerState _workerState;
+
+    public BackgroundDocumentProcessor(
+        ApplicationDocumentRepository documentRepository,
+        ApplicationProcessingJobRepository processingJobRepository,
+        ApplicationDocumentStorageService documentStorageService,
+        ApplicationBackgroundJobQueue backgroundJobQueue,
+        LegacyDocumentRepository legacyDocumentRepository,
+        LegacyOcrProvider ocrProvider,
+        LegacyExtractionProvider extractionProvider,
+        LegacyExtractionStorageService extractionStorageService,
+        IClassificationEngine classificationEngine,
+        ISchemaResolver schemaResolver,
+        ILogger<BackgroundDocumentProcessor> logger,
+        BoldIdp.Application.Reviews.Creation.IReviewRecordService? reviewRecords = null,
+        ProcessingWorkerState? workerState = null)
+    {
+        _workerState = workerState ?? new ProcessingWorkerState();
+        _reviewRecords = reviewRecords;
+        _documentRepository = documentRepository;
+        _processingJobRepository = processingJobRepository;
+        _documentStorageService = documentStorageService;
+        _backgroundJobQueue = backgroundJobQueue;
+        _legacyDocumentRepository = legacyDocumentRepository;
+        _ocrProvider = ocrProvider;
+        _extractionProvider = extractionProvider;
+        _extractionStorageService = extractionStorageService;
+        _classificationEngine = classificationEngine;
+        _schemaResolver = schemaResolver;
+        _logger = logger;
+    }
+
+    public async Task ProcessJobAsync(Guid jobId, CancellationToken cancellationToken = default)
+    {
+        var job = await _processingJobRepository.GetAsync(jobId, cancellationToken);
+        if (job is null)
+        {
+            _logger.LogWarning("Processing job {JobId} was not found.", jobId);
+            return;
+        }
+
+        if (string.Equals(job.Status, DocumentStatusCompleted, StringComparison.OrdinalIgnoreCase) || string.Equals(job.Status, DocumentStatusFailed, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogInformation("Processing job {JobId} is already {Status}; skipped.", jobId, job.Status);
+            return;
+        }
+
+        var document = await _documentRepository.GetAsync(job.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            _logger.LogWarning("Document {DocumentId} for job {JobId} was not found.", job.DocumentId, jobId);
+            job.Status = DocumentStatusFailed;
+            job.CurrentStage = StageFailed;
+            await _processingJobRepository.UpdateAsync(job, cancellationToken);
+            return;
+        }
+
+        var legacyDocument = await ResolveLegacyDocumentAsync(document, cancellationToken);
+        if (legacyDocument.Status == DocumentStatus.Archived)
+        {
+            _logger.LogWarning("Processing job {JobId} rejected: document {DocumentId} is Archived and read-only.", jobId, document.Id);
+            job.Status = DocumentStatusFailed;
+            job.CurrentStage = StageFailed;
+            job.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await _processingJobRepository.UpdateAsync(job, cancellationToken); // finished, so a shared queue never hands it out again
+            return;
+        }
+
+        // One correlation id for the whole processing flow (reuse the upload's id so upload -> approval share it).
+        BoldIdp.SharedKernel.CorrelationContext.Current = string.IsNullOrWhiteSpace(legacyDocument.CorrelationId) ? Guid.NewGuid().ToString("N") : legacyDocument.CorrelationId;
+        legacyDocument.TenantId = BoldIdp.Application.TenantGuard.EnsureTenant(legacyDocument.TenantId);
+
+        try
+        {
+            await ProcessDocumentAsync(document, job, legacyDocument, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await MarkFailedAsync(document, job, legacyDocument, ex, cancellationToken);
+        }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _workerState.MarkStarted();
+        try
+        {
+            await RecoverUnfinishedJobsSafelyAsync(stoppingToken);
+            await RunLoopAsync(stoppingToken);
+        }
+        finally
+        {
+            _workerState.MarkStopped();
+        }
+    }
+
+    private async Task RunLoopAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            Guid jobId;
+            try
+            {
+                jobId = await _backgroundJobQueue.DequeueAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            await ProcessJobSafelyAsync(jobId, stoppingToken);
+        }
+    }
+
+    /// <summary>
+    /// IDP-BG-001: one bad job must never stop the worker. <see cref="ProcessJobAsync"/> already turns a processing failure into a Failed document, but
+    /// that failure handler can itself throw (a repository error while marking the job failed), and any other unexpected error would otherwise end
+    /// the hosted service, after which no queued job is ever processed again. Everything except shutdown is logged and the loop continues.
+    /// </summary>
+    private async Task ProcessJobSafelyAsync(Guid jobId, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await ProcessJobAsync(jobId, stoppingToken);
+            _workerState.RecordJobHandled();
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _workerState.RecordUnexpectedFailure(ex);
+            _logger.LogError(ex, "Processing job {JobId} failed unexpectedly and could not be recorded; the worker continues with the next job.", jobId);
+        }
+    }
+
+    private async Task RecoverUnfinishedJobsSafelyAsync(CancellationToken cancellationToken)
+    {
+        if (_backgroundJobQueue.ReclaimsUnfinishedJobs)
+        {
+            return; // The shared queue hands unfinished jobs out again once their lease runs out; resetting them here could take a job from a running server.
+        }
+
+        try
+        {
+            await RecoverUnfinishedJobsAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Startup recovery of unfinished processing jobs failed; the worker starts without it.");
+        }
+    }
+
+    /// <summary>
+    /// IDP-OP-001: puts unfinished jobs back on the queue when the worker starts. A job still <c>Queued</c> may never have been enqueued (the upload saves
+    /// the job first and enqueues second), and a job still <c>Processing</c> was interrupted, because at startup no other run can own it. Interrupted
+    /// jobs go back to <c>Queued</c> before they are enqueued. Finished jobs are left alone, and a job that is also already waiting in the queue is
+    /// harmless: the second pick-up finds it finished and skips it. Returns how many jobs were put back on the queue.
+    /// <para>
+    /// Limit: the job store and the queue are in memory, so a full process restart loses both and there is nothing to recover. This covers a worker
+    /// restart or a failed enqueue inside a running process, and becomes restart recovery once the job store is durable.
+    /// </para>
+    /// </summary>
+    public async Task<int> RecoverUnfinishedJobsAsync(CancellationToken cancellationToken = default)
+    {
+        var recovered = 0;
+        var jobs = (await _processingJobRepository.GetAllAsync(cancellationToken))
+            .Where(job => string.Equals(job.Status, StageQueued, StringComparison.OrdinalIgnoreCase) || string.Equals(job.Status, DocumentStatusProcessing, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(job => job.CreatedAtUtc)
+            .ToList();
+
+        foreach (var job in jobs)
+        {
+            if (string.Equals(job.Status, DocumentStatusProcessing, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("Processing job {JobId} for DocumentId={DocumentId} was interrupted at {Stage}; re-queuing it.", job.JobId, job.DocumentId, job.CurrentStage);
+                job.Status = StageQueued;
+                job.CurrentStage = StageQueued;
+                job.Progress = 0;
+                job.UpdatedAtUtc = DateTimeOffset.UtcNow;
+                await _processingJobRepository.UpdateAsync(job, cancellationToken);
+            }
+            else
+            {
+                _logger.LogInformation("Re-queuing unfinished processing job {JobId} for DocumentId={DocumentId}.", job.JobId, job.DocumentId);
+            }
+
+            await _backgroundJobQueue.QueueAsync(job.JobId, cancellationToken);
+            recovered++;
+        }
+
+        _workerState.RecordRecovery(recovered);
+        _logger.LogInformation("Startup recovery re-queued {RecoveredJobs} unfinished processing job(s).", recovered);
+        return recovered;
+    }
+
+    private async Task ProcessDocumentAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation(
+            "Processing started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageQueued);
+
+        legacyDocument.AddAudit(HistoryEventTypes.ProcessingQueued);
+        legacyDocument.AddAudit(HistoryEventTypes.ProcessingStarted);
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageQueued, 0, DocumentStatusProcessing, StageQueued, 0, DocumentStatus.Processing, ProcessingStage.Queued, 0, cancellationToken);
+
+        var fileBytes = await ReadStorageBytesAsync(document.StoragePath, cancellationToken);
+        legacyDocument.ContentBytes = fileBytes;
+        legacyDocument.ContentLength = fileBytes.LongLength;
+        legacyDocument.FileSize = fileBytes.LongLength;
+        legacyDocument.ContentType = document.ContentType;
+        legacyDocument.FileName = document.FileName;
+        legacyDocument.DisplayFileName = document.FileName;
+        legacyDocument.StoragePath = document.StoragePath;
+        legacyDocument.UpdatedAtUtc = DateTimeOffset.UtcNow;
+
+        _logger.LogInformation(
+            "OCR started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageOcrProcessing);
+
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageOcrProcessing, 25, DocumentStatusProcessing, StageOcrProcessing, 25, DocumentStatus.Processing, ProcessingStage.OCRProcessing, 25, cancellationToken);
+        legacyDocument.AddAudit(HistoryEventTypes.OcrStarted);
+        try
+        {
+            legacyDocument.OcrResult = await _ocrProvider.ProcessAsync(legacyDocument, cancellationToken);
+            legacyDocument.AddAudit(HistoryEventTypes.OcrCompleted);
+            _logger.LogInformation(
+                "OCR completed for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+                job.JobId,
+                document.Id,
+                StageOcrProcessing);
+        }
+        catch (OcrUnavailableException ex)
+        {
+            // IDP-EX-002: no OCR result is invented. The standalone OCR stage is not an input to extraction (the data extractor runs its own OCR on
+            // scans), so the document continues, but the missing OCR is recorded explicitly instead of looking like a success.
+            legacyDocument.OcrResult = null;
+            legacyDocument.AddAudit(HistoryEventTypes.OcrFailed, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [HistoryEventTypes.ErrorMetadata.ErrorCode] = ex.GetType().Name,
+                [HistoryEventTypes.ErrorMetadata.ErrorSource] = nameof(ProcessingStage.OCRProcessing),
+                [HistoryEventTypes.ErrorMetadata.Message] = ex.Message
+            });
+            _logger.LogWarning(
+                ex,
+                "OCR unavailable for JobId={JobId} DocumentId={DocumentId} Stage={Stage}; continuing with the data extractor. Reason={Reason}",
+                job.JobId,
+                document.Id,
+                StageOcrProcessing,
+                ex.Message);
+        }
+
+        _logger.LogInformation(
+            "Extraction started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageExtractionProcessing);
+
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatus.Processing, ProcessingStage.ExtractionProcessing, 50, cancellationToken);
+
+        // Single extraction call per run (FR-4); an exception here is fatal and no classification runs.
+        legacyDocument.AddAudit(HistoryEventTypes.ExtractionStarted);
+        legacyDocument.ExtractionResult = await _extractionProvider.ProcessAsync(legacyDocument, cancellationToken);
+        legacyDocument.AddAudit(HistoryEventTypes.ExtractionCompleted, metadata: new Dictionary<string, string> { ["confidence"] = (legacyDocument.ExtractionResult?.OverallConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture), ["fieldCount"] = (legacyDocument.ExtractionResult?.DetailedFields.Count ?? 0).ToString() });
+        RecordExtractionQuality(legacyDocument, job);
+
+        var normalized = legacyDocument.ExtractionResult?.Normalized;
+
+        _logger.LogInformation(
+            "Classification started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageClassificationProcessing);
+
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageClassificationProcessing, 75, DocumentStatusProcessing, StageClassificationProcessing, 75, DocumentStatus.Processing, ProcessingStage.ClassificationProcessing, 75, cancellationToken);
+
+        // Classification runs once over the same normalized extraction instance; file name, extension, MIME type and upload hint are never inputs.
+        legacyDocument.AddAudit(HistoryEventTypes.ClassificationStarted);
+        var classificationSucceeded = false;
+        try
+        {
+            var classification = _classificationEngine.Classify(normalized);
+            classification.DocumentId = legacyDocument.Id;
+            legacyDocument.ClassificationResult = classification;
+            classificationSucceeded = true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Classification failed for DocumentId={DocumentId}; continuing as Unknown.", document.Id);
+            legacyDocument.ClassificationResult = new ClassificationResult(
+                legacyDocument.Id, "Unknown", 0m, "Bold-IDP-RuleBased", "1.0", "Failed", new[] { "Unknown" })
+            {
+                ClassifiedAtUtc = DateTimeOffset.UtcNow
+            };
+            legacyDocument.AddAudit(HistoryEventTypes.ClassificationFailed, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [HistoryEventTypes.ErrorMetadata.ErrorCode] = ex.GetType().Name,
+                [HistoryEventTypes.ErrorMetadata.ErrorSource] = nameof(ProcessingStage.ClassificationProcessing),
+                [HistoryEventTypes.ErrorMetadata.Message] = ex.Message
+            });
+        }
+
+        // Classify once, persist once: copy the engine result onto the document so every reader uses stored values.
+        var classified = legacyDocument.ClassificationResult!;
+        legacyDocument.DocumentType = classified.DocumentType;
+        legacyDocument.ClassificationConfidence = classified.ClassificationConfidence;
+        legacyDocument.ClassificationSource = classified.ClassificationSource.ToString();
+        legacyDocument.ClassificationTimestamp = classified.ClassifiedAtUtc;
+        legacyDocument.MatchedSchema = classified.MatchedSchema;
+        if (classificationSucceeded)
+        {
+            legacyDocument.AddAudit(HistoryEventTypes.ClassificationCompleted, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["documentType"] = legacyDocument.DocumentType ?? string.Empty,
+                ["classificationConfidence"] = (legacyDocument.ClassificationConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["classificationSource"] = legacyDocument.ClassificationSource ?? string.Empty
+            });
+        }
+
+        // Resolve once, persist once: schema metadata comes from the persisted type via the single resolver call.
+        var schema = _schemaResolver.Resolve(legacyDocument.DocumentType);
+        legacyDocument.SchemaName = schema.SchemaName;
+        legacyDocument.SchemaVersion = schema.SchemaVersion.ToString();
+        legacyDocument.SchemaSource = schema.SchemaSource.ToString();
+        legacyDocument.AddAudit(HistoryEventTypes.SchemaAssigned, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["schemaName"] = legacyDocument.SchemaName,
+            ["schemaVersion"] = legacyDocument.SchemaVersion,
+            ["documentType"] = legacyDocument.DocumentType ?? string.Empty,
+            ["source"] = legacyDocument.SchemaSource
+        });
+
+        _logger.LogInformation(
+            "Classification completed for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageClassificationProcessing);
+
+        var persistedExtraction = await _extractionStorageService.SaveExtractionAsync(
+            ExtractionPersistenceMapper.ToDocumentExtraction(legacyDocument),
+            cancellationToken);
+
+        legacyDocument.ExtractionResult = ExtractionPersistenceMapper.ToExtractionResult(persistedExtraction);
+        if (normalized is not null && legacyDocument.ExtractionResult is not null)
+        {
+            // The normalized result is not persisted; carry the same instance forward for downstream consumers.
+            legacyDocument.ExtractionResult.Normalized = normalized;
+        }
+        legacyDocument.AddAudit("PersistenceCompleted");
+
+        _logger.LogInformation(
+            "Extraction and persistence completed for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageExtractionCompleted);
+
+        // Review record first: if creation fails the job is marked Failed, so a ReviewRequired document never exists without a Review.
+        // V1: no straight-through processing. Every successfully processed document gets a Review record and enters the queue,
+        // so the pipeline never assigns Ready (the status stays in the enum for existing data).
+        var reviewNeeded = true;
+        if (_reviewRecords is not null)
+        {
+            reviewNeeded = await _reviewRecords.EnsureReviewAsync(legacyDocument, true, cancellationToken) != BoldIdp.Application.Reviews.Creation.ReviewRecordOutcome.NotRequired;
+        }
+
+        if (!reviewNeeded)
+        {
+            legacyDocument.TransitionTo(DocumentStatus.Ready);
+            legacyDocument.CurrentStage = ProcessingStage.ExtractionCompleted;
+            legacyDocument.Progress = 100;
+            legacyDocument.AddAudit(HistoryEventTypes.ProcessingCompleted);
+            await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+            await UpdateStateAsync(document, job, legacyDocument, DocumentStatusCompleted, StageCompleted, 100, DocumentStatusCompleted, StageCompleted, 100, DocumentStatus.Ready, ProcessingStage.ExtractionCompleted, 100, cancellationToken);
+            return;
+        }
+
+        legacyDocument.TransitionTo(DocumentStatus.ReviewRequired);
+        legacyDocument.CurrentStage = ProcessingStage.ExtractionCompleted;
+        legacyDocument.Progress = 100;
+        legacyDocument.AddAudit(HistoryEventTypes.ProcessingCompleted);
+        legacyDocument.AddAudit(HistoryEventTypes.ReviewRequired, metadata: new Dictionary<string, string> { ["confidence"] = (legacyDocument.ExtractionResult?.OverallConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+
+        _logger.LogInformation(
+            "ReviewRequired Entered for DocumentId={DocumentId} Status={Status} CurrentStage={CurrentStage}",
+            document.Id,
+            DocumentStatusReviewRequired,
+            StageExtractionCompleted);
+
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusReviewRequired, StageExtractionCompleted, 100, DocumentStatusCompleted, StageCompleted, 100, DocumentStatus.ReviewRequired, ProcessingStage.ExtractionCompleted, 100, cancellationToken);
+
+        _logger.LogInformation(
+            "Review required for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageExtractionCompleted);
+    }
+
+    // IDP-EX-003: the processor tells a real extraction from a fallback or an empty one and records it. The document still goes to review
+    // (a person decides), but the audit trail and the log now say that the extractor did not produce these fields.
+    private void RecordExtractionQuality(DocumentContext legacyDocument, DocumentProcessingJob job)
+    {
+        var extraction = legacyDocument.ExtractionResult;
+        var outcome = extraction?.Outcome ?? ExtractionOutcome.Empty;
+        var metadata = extraction?.Metadata ?? ExtractionResultMetadata.Real;
+        var fieldCount = extraction?.DetailedFields.Count ?? 0;
+
+        _logger.LogInformation(
+            "Extraction completed for JobId={JobId} DocumentId={DocumentId} Outcome={Outcome} ExtractionSource={ExtractionSource} FieldCount={FieldCount}",
+            job.JobId, legacyDocument.Id, outcome, metadata.Source, fieldCount);
+
+        if (outcome == ExtractionOutcome.Real)
+        {
+            return;
+        }
+
+        var detail = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["outcome"] = outcome.ToString(),
+            ["extractionSource"] = metadata.Source.ToString(),
+            ["isFallback"] = metadata.IsFallback.ToString(),
+            ["failureReason"] = metadata.FailureReason ?? string.Empty,
+            ["fieldCount"] = fieldCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+        if (metadata.ErrorType is not null)
+        {
+            detail[HistoryEventTypes.ErrorMetadata.ErrorCode] = metadata.ErrorType;
+        }
+
+        if (metadata.StackTraceId is not null)
+        {
+            detail[HistoryEventTypes.ErrorMetadata.StackTraceId] = metadata.StackTraceId;
+        }
+
+        if (metadata.IsFallback)
+        {
+            _logger.LogWarning(
+                "Extraction fallback used for JobId={JobId} DocumentId={DocumentId} ExtractionSource={ExtractionSource} FailureReason={FailureReason}",
+                job.JobId, legacyDocument.Id, metadata.Source, metadata.FailureReason);
+            legacyDocument.AddAudit(HistoryEventTypes.ExtractionFallbackUsed, metadata: detail);
+        }
+
+        if (outcome == ExtractionOutcome.Empty)
+        {
+            _logger.LogWarning(
+                "Extraction empty for JobId={JobId} DocumentId={DocumentId}: no business field was produced.",
+                job.JobId, legacyDocument.Id);
+            legacyDocument.AddAudit(HistoryEventTypes.ExtractionEmpty, metadata: detail);
+        }
+    }
+
+    private async Task<DocumentContext> ResolveLegacyDocumentAsync(Document document, CancellationToken cancellationToken)
+    {
+        var legacyDocument = await _legacyDocumentRepository.GetByIdAsync(document.Id, cancellationToken);
+        if (legacyDocument is not null)
+        {
+            return legacyDocument;
+        }
+
+        legacyDocument = new DocumentContext
+        {
+            Id = document.Id,
+            TenantId = BoldIdp.Application.DefaultTenant.Id, // TEMPORARY: remove when SDK-015 is implemented
+            OriginalFileName = document.FileName,
+            FileName = document.FileName,
+            DisplayFileName = document.FileName,
+            ContentType = document.ContentType,
+            ContentLength = document.FileSize,
+            StoragePath = document.StoragePath,
+            FileSize = document.FileSize,
+            FileHash = string.Empty,
+            UploadedAtUtc = document.CreatedAtUtc,
+            UploadedAt = document.CreatedAtUtc,
+            UpdatedAtUtc = document.CreatedAtUtc,
+            CreatedBy = "System",
+            CreatedAt = document.CreatedAtUtc.UtcDateTime,
+            CurrentStage = ProcessingStage.Queued,
+            Progress = 0,
+            ContentBytes = Array.Empty<byte>()
+        };
+        legacyDocument.TransitionTo(DocumentStatus.Processing);
+
+        await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+        return legacyDocument;
+    }
+
+    private async Task<byte[]> ReadStorageBytesAsync(string storagePath, CancellationToken cancellationToken)
+    {
+        await using var stream = await _documentStorageService.OpenReadAsync(storagePath, cancellationToken);
+        await using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer, cancellationToken);
+        return buffer.ToArray();
+    }
+
+    private async Task UpdateStateAsync(
+        Document document,
+        DocumentProcessingJob job,
+        DocumentContext legacyDocument,
+        string documentStatus,
+        string documentStage,
+        int documentProgress,
+        string jobStatus,
+        string jobStage,
+        int jobProgress,
+        DocumentStatus legacyStatus,
+        ProcessingStage legacyStage,
+        int legacyProgress,
+        CancellationToken cancellationToken)
+    {
+        document.Status = documentStatus;
+        document.CurrentStage = documentStage;
+        document.Progress = documentProgress;
+        document.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await _documentRepository.UpdateAsync(document, cancellationToken);
+
+        job.Status = jobStatus;
+        job.CurrentStage = jobStage;
+        job.Progress = jobProgress;
+        job.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await _processingJobRepository.UpdateAsync(job, cancellationToken);
+
+        if (legacyDocument.Status != legacyStatus)
+        {
+            legacyDocument.TransitionTo(legacyStatus);
+        }
+
+        legacyDocument.CurrentStage = legacyStage;
+        legacyDocument.Progress = legacyProgress;
+        legacyDocument.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+
+        _logger.LogInformation(
+            "Lifecycle State Changed for DocumentId={DocumentId} Status={Status} CurrentStage={CurrentStage} Progress={Progress}",
+            document.Id,
+            document.Status,
+            document.CurrentStage,
+            document.Progress);
+
+        _logger.LogInformation(
+            "Repository Status Updated for DocumentId={DocumentId} Status={Status} CurrentStage={CurrentStage}",
+            document.Id,
+            document.Status,
+            document.CurrentStage);
+    }
+
+    private async Task MarkFailedAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, Exception exception, CancellationToken cancellationToken)
+    {
+        _logger.LogError(
+            exception,
+            "Processing failed for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            document.CurrentStage);
+
+        document.Status = DocumentStatusFailed;
+        document.CurrentStage = StageFailed;
+        document.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await _documentRepository.UpdateAsync(document, cancellationToken);
+
+        job.Status = DocumentStatusFailed;
+        job.CurrentStage = StageFailed;
+        job.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await _processingJobRepository.UpdateAsync(job, cancellationToken);
+
+        var failedStage = legacyDocument.CurrentStage;
+        if (legacyDocument.Status != DocumentStatus.Failed)
+        {
+            if (legacyDocument.CanTransitionTo(DocumentStatus.Failed))
+            {
+                legacyDocument.TransitionTo(DocumentStatus.Failed);
+            }
+            else
+            {
+                _logger.LogWarning("Document {DocumentId} stays {Status}: transition to Failed is not allowed.", legacyDocument.Id, legacyDocument.Status);
+            }
+        }
+
+        legacyDocument.CurrentStage = ProcessingStage.Failed;
+        legacyDocument.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        var failureEvent = failedStage switch
+        {
+            ProcessingStage.OCRProcessing or ProcessingStage.OCRCompleted => HistoryEventTypes.OcrFailed,
+            ProcessingStage.ClassificationProcessing or ProcessingStage.ClassificationCompleted => HistoryEventTypes.ClassificationFailed,
+            ProcessingStage.ExtractionProcessing => HistoryEventTypes.ExtractionFailed,
+            _ => HistoryEventTypes.ProcessingFailed
+        };
+        if (exception is DocumentLifecycleException { MetadataNotReady: true })
+        {
+            failureEvent = HistoryEventTypes.WorkflowFailed;
+        }
+
+        var errorMetadata = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [HistoryEventTypes.ErrorMetadata.ErrorCode] = exception.GetType().Name,
+            [HistoryEventTypes.ErrorMetadata.ErrorSource] = failedStage.ToString(),
+            [HistoryEventTypes.ErrorMetadata.Message] = exception.Message,
+            [HistoryEventTypes.ErrorMetadata.StackTraceId] = Guid.NewGuid().ToString("N")
+        };
+        legacyDocument.AddAudit(failureEvent, metadata: errorMetadata);
+        if (failureEvent != HistoryEventTypes.ProcessingFailed)
+        {
+            legacyDocument.AddAudit(HistoryEventTypes.ProcessingFailed, metadata: errorMetadata);
+        }
+
+        await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+    }
+}

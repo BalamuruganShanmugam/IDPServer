@@ -1,0 +1,24 @@
+# Focus scopes — narrow agent reads to one slice of the source tree.
+#   python .agent/tools/ctx.py focus <scope>
+# Each scope is a list of glob patterns relative to repo root.
+api:
+  - src/BoldIdp.Api/**/*.cs
+  - src/BoldIdp.Contracts/**/*.cs
+  - src/BoldIdp.Application/**/*.cs
+core:
+  - src/BoldIdp.Domain/**/*.cs
+  - src/BoldIdp.Infrastructure/**/*.cs
+  - src/BoldIdp.Application/**/*.cs
+  - src/BoldIdp.SharedKernel/**/*.cs
+jobs:
+  - src/BoldIdp.BackgroundJobs/**/*.cs
+  - src/BoldIdp.Application/**/*.cs
+tests:
+  - tests/**/*.cs
+  - src/**/*.cs
+contract:
+  - src/BoldIdp.Contracts/**/*.cs
+  - src/BoldIdp.Application/**/*.cs
+migrations:
+  - src/BoldIdp.Infrastructure/Persistence/Migrations/**/*.cs
+  - src/BoldIdp.Infrastructure/Persistence/Configurations/**/*.cs

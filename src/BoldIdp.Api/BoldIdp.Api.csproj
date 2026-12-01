@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UserSecretsId>boldidp-api-9f67b8a9-5d8e-4c25-8de1-3c0f8dfe0001</UserSecretsId>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BoldIdp.Application\BoldIdp.Application.csproj" />
+    <ProjectReference Include="..\BoldIdp.Contracts\BoldIdp.Contracts.csproj" />
+    <ProjectReference Include="..\BoldIdp.Infrastructure\BoldIdp.Infrastructure.csproj" />
+    <ProjectReference Include="..\BoldIdp.SharedKernel\BoldIdp.SharedKernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Asp.Versioning.Mvc" Version="8.1.0" />
+    <!-- Design-time only: "dotnet ef" uses this project as its startup project. Not part of the published application. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.*">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Asp.Versioning.Mvc.ApiExplorer" Version="8.1.0" />
+    <PackageReference Include="Serilog.AspNetCore" Version="8.0.1" />
+    <PackageReference Include="Serilog.Settings.Configuration" Version="8.0.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.0" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.7" />
+    <PackageReference Include="Microsoft.OpenApi" Version="2.7.5" />
+  </ItemGroup>
+
+  <!-- OpenTelemetry package references are deferred for now and can be added
+       back later if the specification or harness setup requires them. -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BoldIdp.UnitTests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,1426 @@
+using BoldIdp.Application.MappingProfiles;
+using BoldIdp.Contracts.Common;
+using BoldIdp.Contracts.Documents;
+using BoldIdp.Domain;
+using BoldIdp.Domain.Documents;
+using BoldIdp.Domain.Processing;
+using FluentValidation;
+using MediatR;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using BoldIdp.SharedKernel;
+using ApplicationBackgroundJobQueue = Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue;
+using ApplicationDocumentRepository = BoldIdp.Application.Abstractions.Repositories.IDocumentRepository;
+using ApplicationDocumentStorageService = Bold.IDP.Application.Abstractions.Storage.IDocumentStorageService;
+using ApplicationProcessingJobRepository = BoldIdp.Application.Abstractions.Repositories.IProcessingJobRepository;
+
+namespace BoldIdp.Application.Documents;
+
+public sealed record UploadDocumentCommand(UploadDocumentRequest Request) : IRequest<UploadDocumentResponse>;
+
+public sealed record GetDocumentsQuery(
+    string? Status = null,
+    string? Type = null,
+    string? AssignedTo = null,
+    double? Confidence = null,
+    string? Source = null,
+    string? Search = null,
+    Guid? TenantId = null,
+    string? Schema = null,
+    int? Page = null,
+    int? PageSize = null,
+    string? Stage = null,
+    DateTimeOffset? From = null,
+    DateTimeOffset? To = null) : IRequest<ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>>;
+
+public sealed record GetDocumentRepositoryQuery(Guid? TenantId = null) : IRequest<ApiResponse<DocumentRepositoryViewDto>>;
+
+public sealed record GetRecentDocumentsQuery(Guid? TenantId = null, int Limit = 5) : IRequest<ApiResponse<DocumentRepositoryViewDto>>;
+
+public sealed record GetDocumentDetailQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<ApiResponse<DocumentRepositoryDto>>;
+
+public sealed record GetDocumentStatusQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentStatusDto?>;
+
+public sealed record GetDocumentClassificationQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentClassificationDto?>;
+
+public sealed record OverrideDocumentClassificationCommand(Guid DocumentId, string DocumentType, string Reason, Guid? TenantId = null) : IRequest<DocumentClassificationDto?>;
+
+public sealed record GetDocumentOcrQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<ApiResponse<OcrResultResponse>>;
+
+public sealed record GetDocumentExtractionQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null) : IRequest<DocumentExtractionDto?>;
+
+public sealed record GetDocumentContentQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool Download = false) : IRequest<DocumentViewerContentResult?>;
+
+public sealed record GetDocumentContentInfoQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentContentInfoDto>>;
+
+public sealed record GetDocumentViewerMetadataQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentViewerMetadataDto>>;
+
+public sealed record GetDocumentViewerWorkspaceQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentViewerWorkspaceDto>>;
+
+public sealed record GetDocumentReviewQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+
+public sealed record UpdateDocumentReviewFieldsCommand(Guid DocumentId, IReadOnlyCollection<ReviewFieldUpdateRequest> Fields, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+
+public sealed record SaveDocumentReviewDraftCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+
+public sealed record ApproveDocumentReviewCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+
+public sealed record RejectDocumentReviewCommand(Guid DocumentId, string Reason, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+
+public sealed record GetDashboardQuery() : IRequest<ApiResponse<DashboardResponse>>;
+
+public sealed record GetDocumentDashboardSummaryQuery(Guid? TenantId = null) : IRequest<ApiResponse<DocumentDashboardSummaryDto>>;
+
+public sealed class UploadDocumentCommandValidator : AbstractValidator<UploadDocumentCommand>
+{
+    private static readonly HashSet<string> SupportedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pdf",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".tif",
+        ".tiff",
+        ".doc",
+        ".docx"
+    };
+
+    private static readonly HashSet<string> SupportedContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        "image/tiff",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    };
+
+    public UploadDocumentCommandValidator()
+    {
+        RuleFor(x => x.Request).NotNull();
+        RuleFor(x => x.Request.FileName).NotEmpty().MaximumLength(256);
+        RuleFor(x => x.Request.FileName)
+            .Must(HasSupportedExtension)
+            .WithMessage("Only PDF, PNG, JPEG, TIFF, DOCX, and DOC files are supported.");
+        RuleFor(x => x.Request.ContentType)
+            .NotEmpty()
+            .MaximumLength(128)
+            .Must(HasSupportedContentType)
+            .WithMessage("The uploaded file type is not supported.");
+        RuleFor(x => x.Request.ContentBytes).NotNull();
+        RuleFor(x => x.Request.ContentBytes.Length).GreaterThan(0);
+    }
+
+    private static bool HasSupportedExtension(string fileName)
+    {
+        var extension = Path.GetExtension(fileName);
+        return !string.IsNullOrWhiteSpace(extension) && SupportedExtensions.Contains(extension);
+    }
+
+    private static bool HasSupportedContentType(string? contentType)
+    {
+        return !string.IsNullOrWhiteSpace(contentType) && SupportedContentTypes.Contains(contentType);
+    }
+}
+
+public sealed class GetDocumentStatusQueryValidator : AbstractValidator<GetDocumentStatusQuery>
+{
+    public GetDocumentStatusQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentClassificationQueryValidator : AbstractValidator<GetDocumentClassificationQuery>
+{
+    public GetDocumentClassificationQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class OverrideDocumentClassificationCommandValidator : AbstractValidator<OverrideDocumentClassificationCommand>
+{
+    public OverrideDocumentClassificationCommandValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+        RuleFor(x => x.DocumentType).NotEmpty().MaximumLength(128);
+        RuleFor(x => x.Reason).NotEmpty().MaximumLength(512);
+    }
+}
+
+public sealed class GetDocumentDetailQueryValidator : AbstractValidator<GetDocumentDetailQuery>
+{
+    public GetDocumentDetailQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentsQueryValidator : AbstractValidator<GetDocumentsQuery>
+{
+    public GetDocumentsQueryValidator()
+    {
+        RuleFor(x => x.Status).MaximumLength(128).When(x => x.Status is not null);
+        RuleFor(x => x.Type).MaximumLength(128).When(x => x.Type is not null);
+        RuleFor(x => x.AssignedTo).MaximumLength(256).When(x => x.AssignedTo is not null);
+        RuleFor(x => x.Source).MaximumLength(128).When(x => x.Source is not null);
+        RuleFor(x => x.Search).MaximumLength(256).When(x => x.Search is not null);
+        RuleFor(x => x.Confidence).InclusiveBetween(0, 100).When(x => x.Confidence.HasValue);
+    }
+}
+
+public sealed class GetDocumentReviewWorkspaceQueryValidator : AbstractValidator<GetDocumentReviewWorkspaceQuery>
+{
+    public GetDocumentReviewWorkspaceQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentDashboardSummaryQueryValidator : AbstractValidator<GetDocumentDashboardSummaryQuery>
+{
+    public GetDocumentDashboardSummaryQueryValidator()
+    {
+    }
+}
+
+public sealed class GetDocumentOcrQueryValidator : AbstractValidator<GetDocumentOcrQuery>
+{
+    public GetDocumentOcrQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentExtractionQueryValidator : AbstractValidator<GetDocumentExtractionQuery>
+{
+    public GetDocumentExtractionQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentContentQueryValidator : AbstractValidator<GetDocumentContentQuery>
+{
+    public GetDocumentContentQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentContentInfoQueryValidator : AbstractValidator<GetDocumentContentInfoQuery>
+{
+    public GetDocumentContentInfoQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentViewerMetadataQueryValidator : AbstractValidator<GetDocumentViewerMetadataQuery>
+{
+    public GetDocumentViewerMetadataQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentViewerWorkspaceQueryValidator : AbstractValidator<GetDocumentViewerWorkspaceQuery>
+{
+    public GetDocumentViewerWorkspaceQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentReviewQueryValidator : AbstractValidator<GetDocumentReviewQuery>
+{
+    public GetDocumentReviewQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class UpdateDocumentReviewFieldsCommandValidator : AbstractValidator<UpdateDocumentReviewFieldsCommand>
+{
+    public UpdateDocumentReviewFieldsCommandValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+        RuleFor(x => x.Fields).NotNull();
+        RuleForEach(x => x.Fields).ChildRules(field =>
+        {
+            field.RuleFor(x => x.FieldName).NotEmpty().MaximumLength(256);
+            field.RuleFor(x => x.CurrentValue).MaximumLength(4000);
+            field.RuleFor(x => x.ValidationStatus).MaximumLength(64);
+            field.RuleFor(x => x.ValidationMessage).MaximumLength(512);
+        });
+    }
+}
+
+public sealed class SaveDocumentReviewDraftCommandValidator : AbstractValidator<SaveDocumentReviewDraftCommand>
+{
+    public SaveDocumentReviewDraftCommandValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+        RuleFor(x => x.Comments).MaximumLength(2000).When(x => x.Comments is not null);
+    }
+}
+
+public sealed class ApproveDocumentReviewCommandValidator : AbstractValidator<ApproveDocumentReviewCommand>
+{
+    public ApproveDocumentReviewCommandValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+        RuleFor(x => x.Comments).MaximumLength(2000).When(x => x.Comments is not null);
+    }
+}
+
+public sealed class RejectDocumentReviewCommandValidator : AbstractValidator<RejectDocumentReviewCommand>
+{
+    public RejectDocumentReviewCommandValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+        RuleFor(x => x.Reason).NotEmpty().MaximumLength(2000);
+        RuleFor(x => x.Comments).MaximumLength(2000).When(x => x.Comments is not null);
+    }
+}
+
+public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumentCommand, UploadDocumentResponse>
+{
+    private readonly ApplicationDocumentRepository _documentRepository;
+    private readonly ApplicationProcessingJobRepository _processingJobRepository;
+    private readonly ApplicationBackgroundJobQueue _backgroundJobQueue;
+    private readonly ApplicationDocumentStorageService _documentStorageService;
+    private readonly IDocumentRepository _legacyDocumentRepository;
+    private readonly ITenantProvider _tenantProvider;
+    private readonly ILogger<UploadDocumentCommandHandler> _logger;
+
+    public UploadDocumentCommandHandler(
+        ApplicationDocumentRepository documentRepository,
+        ApplicationProcessingJobRepository processingJobRepository,
+        ApplicationBackgroundJobQueue backgroundJobQueue,
+        ApplicationDocumentStorageService documentStorageService,
+        IDocumentRepository legacyDocumentRepository,
+        ITenantProvider tenantProvider,
+        ILogger<UploadDocumentCommandHandler>? logger = null)
+    {
+        _logger = logger ?? NullLogger<UploadDocumentCommandHandler>.Instance;
+        _tenantProvider = tenantProvider;
+        _documentRepository = documentRepository;
+        _processingJobRepository = processingJobRepository;
+        _backgroundJobQueue = backgroundJobQueue;
+        _documentStorageService = documentStorageService;
+        _legacyDocumentRepository = legacyDocumentRepository;
+    }
+
+    public async Task<UploadDocumentResponse> Handle(UploadDocumentCommand request, CancellationToken cancellationToken)
+    {
+        var originalFileName = Path.GetFileName(request.Request.FileName);
+        var fileSize = request.Request.ContentBytes.LongLength;
+        var storageDocumentId = Guid.NewGuid();
+        _logger.LogInformation(
+            "Upload started DocumentId={DocumentId} FileName={FileName} FileType={FileType} FileSize={FileSize}",
+            storageDocumentId, originalFileName, request.Request.ContentType, fileSize);
+
+        await using var uploadStream = new MemoryStream(request.Request.ContentBytes, writable: false);
+        var uploadFile = new FormFile(uploadStream, 0, uploadStream.Length, "Document", originalFileName)
+        {
+            Headers = new HeaderDictionary(),
+            ContentType = request.Request.ContentType
+        };
+
+        var storagePath = await _documentStorageService.SaveAsync(uploadFile, cancellationToken);
+
+        var document = new BoldIdp.Domain.Documents.Document
+        {
+            Id = storageDocumentId,
+            FileName = originalFileName,
+            StoragePath = storagePath,
+            ContentType = request.Request.ContentType,
+            FileSize = fileSize,
+            Status = "Processing",
+            CurrentStage = "Queued",
+            Progress = 0,
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+
+        await _documentRepository.SaveAsync(document, cancellationToken);
+
+        var job = new DocumentProcessingJob
+        {
+            JobId = Guid.NewGuid(),
+            DocumentId = document.Id,
+            Status = "Queued",
+            CurrentStage = "Queued",
+            Progress = 0,
+            CreatedAtUtc = DateTimeOffset.UtcNow,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+
+        await _processingJobRepository.SaveAsync(job, cancellationToken);
+
+        // TEMPORARY: incoming tenant ignored. Remove when SDK-015 Multi-Tenant Framework is implemented.
+        var legacyDocument = new DocumentContext(
+            _tenantProvider.GetTenantId(),
+            originalFileName,
+            request.Request.ContentType,
+            fileSize,
+            request.Request.SourceSystem,
+            request.Request.SourceDocumentType,
+            DocumentRegistrationNamingStrategy.ResolveCreatedBy(request.Request),
+            originalFileName,
+            1,
+            ProcessingStage.Queued)
+        {
+            Id = document.Id,
+            UserId = request.Request.UserId,
+            CorrelationId = BoldIdp.SharedKernel.CorrelationContext.Current,
+            StoragePath = storagePath,
+            ContentBytes = Array.Empty<byte>(),
+            CurrentStage = ProcessingStage.Queued,
+            Progress = 0,
+            FileSize = fileSize,
+            UploadedAtUtc = document.CreatedAtUtc,
+            UploadedAt = document.CreatedAtUtc,
+            UpdatedAtUtc = document.CreatedAtUtc
+        };
+
+        legacyDocument.AddAudit(HistoryEventTypes.DocumentUploaded, request.Request.UserId?.ToString());
+        legacyDocument.AddAudit(HistoryEventTypes.DocumentRegistered, request.Request.UserId?.ToString());
+        legacyDocument.TransitionTo(DocumentStatus.Processing);
+        await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+
+        // Queue last: the processor must find the registered document (with its creator and timestamps), never build its own.
+        await _backgroundJobQueue.QueueAsync(job.JobId, cancellationToken);
+
+        _logger.LogInformation(
+            "Upload completed DocumentId={DocumentId} JobId={JobId} FileName={FileName} FileSize={FileSize}",
+            document.Id, job.JobId, originalFileName, fileSize);
+
+        return new UploadDocumentResponse
+        {
+            DocumentId = document.Id,
+            DocumentStatus = "Queued",
+            CurrentStage = "Queued",
+            Progress = 0,
+            Message = "Document uploaded and queued successfully."
+        };
+    }
+}
+
+public sealed class GetDocumentStatusQueryHandler : IRequestHandler<GetDocumentStatusQuery, DocumentStatusDto?>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentStatusQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentStatusDto?> Handle(GetDocumentStatusQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return null;
+        }
+
+        return DocumentMappingProfile.ToStatusDto(document);
+    }
+}
+
+public sealed class GetDocumentClassificationQueryHandler : IRequestHandler<GetDocumentClassificationQuery, DocumentClassificationDto?>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentClassificationQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentClassificationDto?> Handle(GetDocumentClassificationQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return null;
+        }
+
+        return DocumentMappingProfile.ToClassificationDto(document);
+    }
+}
+
+public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandler<OverrideDocumentClassificationCommand, DocumentClassificationDto?>
+{
+    private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Processing.ISchemaResolver _schemaResolver;
+
+    public OverrideDocumentClassificationCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Processing.ISchemaResolver schemaResolver)
+    {
+        _documentRepository = documentRepository;
+        _schemaResolver = schemaResolver;
+    }
+
+    public async Task<DocumentClassificationDto?> Handle(OverrideDocumentClassificationCommand request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return null;
+        }
+
+        document.EnsureNotArchived();
+        var overriddenAtUtc = DateTimeOffset.UtcNow;
+        var oldDocumentType = document.DocumentType ?? string.Empty;
+        var oldSchemaName = document.SchemaName ?? string.Empty;
+        document.DocumentType = request.DocumentType;
+        document.ClassificationConfidence = 1.0m;
+        document.ClassificationSource = nameof(ClassificationSource.ManualOverride);
+        document.ClassificationTimestamp = overriddenAtUtc;
+        var schema = _schemaResolver.Resolve(request.DocumentType);
+        document.SchemaName = schema.SchemaName;
+        document.SchemaVersion = schema.SchemaVersion.ToString();
+        document.SchemaSource = schema.SchemaSource.ToString();
+
+        var candidateClasses = DocumentMappingProfile.ResolveCandidateClassificationTypes(document).ToArray();
+        var confidence = DocumentMappingProfile.ResolveClassificationConfidence(document);
+
+        document.ClassificationResult = new ClassificationResult(
+            document.Id,
+            request.DocumentType,
+            confidence,
+            DocumentMappingProfile.ResolveClassificationModel(document),
+            DocumentMappingProfile.ResolveClassificationVersion(document),
+            "Overridden",
+            candidateClasses)
+        {
+            ClassifiedAtUtc = overriddenAtUtc,
+            AllowOverride = true,
+            ClassificationConfidence = 1.0m,
+            ClassificationSource = ClassificationSource.ManualOverride
+        };
+        if (document.Status != DocumentStatus.Processing && document.CanTransitionTo(DocumentStatus.Processing))
+        {
+            document.TransitionTo(DocumentStatus.Processing);
+        }
+
+        document.CurrentStage = ProcessingStage.ClassificationCompleted;
+        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
+        document.AddAudit(HistoryEventTypes.ClassificationOverridden, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["reason"] = request.Reason,
+            ["oldDocumentType"] = oldDocumentType,
+            ["newDocumentType"] = document.DocumentType ?? string.Empty,
+            ["oldSchemaName"] = oldSchemaName,
+            ["newSchemaName"] = document.SchemaName ?? string.Empty
+        });
+
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        return DocumentMappingProfile.ToClassificationDto(document);
+    }
+}
+
+public sealed class GetDocumentDetailQueryHandler : IRequestHandler<GetDocumentDetailQuery, ApiResponse<DocumentRepositoryDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
+
+    public GetDocumentDetailQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository)
+    {
+        _documentRepository = documentRepository;
+        _reviewRepository = reviewRepository;
+    }
+
+    public async Task<ApiResponse<DocumentRepositoryDto>> Handle(GetDocumentDetailQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null || !DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return ApiResponse<DocumentRepositoryDto>.Failure($"Document '{request.DocumentId}' was not found.");
+        }
+
+        var review = await RepositoryInvestigation.FindReviewAsync(_reviewRepository, document, cancellationToken);
+        var dto = DocumentMappingProfile.ToRepositoryDto(document) with { HasReview = review is not null, ReviewId = review?.Id };
+        return ApiResponse<DocumentRepositoryDto>.Success(dto);
+    }
+}
+
+public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery, ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentsQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>> Handle(GetDocumentsQuery request, CancellationToken cancellationToken)
+    {
+        var documents = (await _documentRepository.GetAllAsync(cancellationToken))
+            .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+            .Where(document => DocumentInboxSearch.MatchesStatus(document, request.Status))
+            .Where(document => string.IsNullOrWhiteSpace(request.Schema) || DocumentInboxSearch.Contains(DocumentMappingProfile.ToRepositoryDto(document).Schema, request.Schema.Trim()))
+            .Where(document => string.IsNullOrWhiteSpace(request.Type) || DocumentInboxSearch.Contains(DocumentMappingProfile.ToInboxItemDto(document).DocumentType, request.Type))
+            .Where(document => string.IsNullOrWhiteSpace(request.AssignedTo) || string.Equals(document.ReviewAssignment?.AssignedUserId, request.AssignedTo, StringComparison.OrdinalIgnoreCase))
+            .Where(document => !request.Confidence.HasValue || DocumentMappingProfile.ToInboxItemDto(document).ExtractionConfidence >= request.Confidence.Value)
+            .Where(document => string.IsNullOrWhiteSpace(request.Source) || DocumentInboxSearch.Contains(DocumentMappingProfile.ToInboxItemDto(document).SourceSystem, request.Source))
+            .Where(document => string.IsNullOrWhiteSpace(request.Search) || DocumentInboxSearch.MatchesSearch(document, request.Search))
+            .Where(document => string.IsNullOrWhiteSpace(request.Stage) || DocumentInboxSearch.MatchesStage(document, request.Stage))
+            .Where(document => request.From is null || document.UploadedAtUtc >= request.From)
+            .Where(document => request.To is null || document.UploadedAtUtc <= request.To)
+            .OrderByDescending(x => x.UploadedAtUtc)
+            .Select(DocumentMappingProfile.ToInboxItemDto)
+            .AsEnumerable();
+
+        if (request.Page is > 0 && request.PageSize is > 0)
+        {
+            documents = documents.Skip((request.Page.Value - 1) * request.PageSize.Value).Take(Math.Min(request.PageSize.Value, 200));
+        }
+
+        return ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>.Success(documents.ToArray());
+    }
+}
+
+public sealed class GetDocumentRepositoryQueryHandler : IRequestHandler<GetDocumentRepositoryQuery, ApiResponse<DocumentRepositoryViewDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
+
+    public GetDocumentRepositoryQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository)
+    {
+        _documentRepository = documentRepository;
+        _reviewRepository = reviewRepository;
+    }
+
+    public async Task<ApiResponse<DocumentRepositoryViewDto>> Handle(GetDocumentRepositoryQuery request, CancellationToken cancellationToken)
+    {
+        var allDocuments = (await _documentRepository.GetAllAsync(cancellationToken))
+            .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+            .ToArray();
+
+        var reviews = await RepositoryInvestigation.ReviewIdsByDocumentAsync(_reviewRepository, allDocuments, cancellationToken);
+        var documents = allDocuments
+            .OrderByDescending(document => document.CreatedAt)
+            .Select(document => RepositoryInvestigation.WithReview(DocumentMappingProfile.ToRepositoryDto(document), reviews))
+            .ToArray();
+
+        var response = new DocumentRepositoryViewDto
+        {
+            Items = documents,
+            TotalCount = documents.Length,
+            LastUpdated = allDocuments.Length == 0
+                ? null
+                : allDocuments.MaxBy(document => document.UpdatedAtUtc)?.UpdatedAtUtc
+        };
+
+        return ApiResponse<DocumentRepositoryViewDto>.Success(response);
+    }
+}
+
+public sealed class GetRecentDocumentsQueryHandler : IRequestHandler<GetRecentDocumentsQuery, ApiResponse<DocumentRepositoryViewDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
+
+    public GetRecentDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository)
+    {
+        _documentRepository = documentRepository;
+        _reviewRepository = reviewRepository;
+    }
+
+    public async Task<ApiResponse<DocumentRepositoryViewDto>> Handle(GetRecentDocumentsQuery request, CancellationToken cancellationToken)
+    {
+        var allDocuments = (await _documentRepository.GetAllAsync(cancellationToken))
+            .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+            .OrderByDescending(document => document.CreatedAt)
+            .ToArray();
+
+        var recent = allDocuments.Take(Math.Max(request.Limit, 0)).ToArray();
+        var reviews = await RepositoryInvestigation.ReviewIdsByDocumentAsync(_reviewRepository, recent, cancellationToken);
+        var documents = recent
+            .Select(document => RepositoryInvestigation.WithReview(DocumentMappingProfile.ToRepositoryDto(document), reviews))
+            .ToArray();
+
+        var response = new DocumentRepositoryViewDto
+        {
+            Items = documents,
+            TotalCount = allDocuments.Length,
+            LastUpdated = allDocuments.Length == 0
+                ? null
+                : allDocuments.MaxBy(document => document.UpdatedAtUtc)?.UpdatedAtUtc
+        };
+
+        return ApiResponse<DocumentRepositoryViewDto>.Success(response);
+    }
+}
+
+public sealed class GetDocumentOcrQueryHandler : IRequestHandler<GetDocumentOcrQuery, ApiResponse<OcrResultResponse>>
+{
+    private readonly IDocumentRepository _documentRepository;
+    private readonly IOcrProvider _ocrProvider;
+
+    public GetDocumentOcrQueryHandler(IDocumentRepository documentRepository, IOcrProvider ocrProvider)
+    {
+        _documentRepository = documentRepository;
+        _ocrProvider = ocrProvider;
+    }
+
+    public async Task<ApiResponse<OcrResultResponse>> Handle(GetDocumentOcrQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return ApiResponse<OcrResultResponse>.Failure($"Document '{request.DocumentId}' was not found.");
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return ApiResponse<OcrResultResponse>.Failure($"Document '{request.DocumentId}' was not found.");
+        }
+
+        document.EnsureNotArchived();
+        if (document.Status != DocumentStatus.Processing && document.CanTransitionTo(DocumentStatus.Processing))
+        {
+            document.TransitionTo(DocumentStatus.Processing);
+        }
+
+        document.CurrentStage = ProcessingStage.OCRProcessing;
+        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
+        document.AddAudit(HistoryEventTypes.OcrRequested);
+
+        try
+        {
+            document.OcrResult ??= await _ocrProvider.ProcessAsync(document, cancellationToken);
+        }
+        catch (OcrUnavailableException ex)
+        {
+            document.AddAudit(HistoryEventTypes.OcrFailed, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [HistoryEventTypes.ErrorMetadata.ErrorCode] = ex.GetType().Name,
+                [HistoryEventTypes.ErrorMetadata.Message] = ex.Message
+            });
+            await _documentRepository.UpsertAsync(document, cancellationToken);
+            return ApiResponse<OcrResultResponse>.Failure("OCR is not available for this document.", ex.Message);
+        }
+
+        document.CurrentStage = ProcessingStage.OCRCompleted;
+        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
+        document.AddAudit(HistoryEventTypes.OcrCompleted);
+
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        return ApiResponse<OcrResultResponse>.Success(DocumentMappingProfile.ToOcrResponse(document.OcrResult));
+    }
+}
+
+public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocumentExtractionQuery, DocumentExtractionDto?>
+{
+    private readonly IDocumentRepository _documentRepository;
+    private readonly IDocumentExtractionRepository _extractionRepository;
+
+    public GetDocumentExtractionQueryHandler(IDocumentRepository documentRepository, IDocumentExtractionRepository extractionRepository)
+    {
+        _documentRepository = documentRepository;
+        _extractionRepository = extractionRepository;
+    }
+
+    public async Task<DocumentExtractionDto?> Handle(GetDocumentExtractionQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return null;
+        }
+
+        var extraction = await _extractionRepository.GetByDocumentIdAsync(document.Id, cancellationToken);
+        if (extraction is null)
+        {
+            return document.ExtractionResult is null
+                ? null
+                : DocumentMappingProfile.ToExtractionDto(document);
+        }
+
+        document.ExtractionResult ??= ExtractionPersistenceMapper.ToExtractionResult(extraction);
+        document.AddAudit(HistoryEventTypes.ExtractionViewed, request.ViewerId);
+
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        return DocumentMappingProfile.ToExtractionDto(document, extraction);
+    }
+}
+
+public sealed record DocumentViewerContentResult
+{
+    public bool Found { get; init; }
+
+    public bool Forbidden { get; init; }
+
+    public Stream ContentStream { get; init; } = Stream.Null;
+
+    public string ContentType { get; init; } = "application/octet-stream";
+
+    public string FileName { get; init; } = string.Empty;
+
+    public string AuditAction { get; init; } = string.Empty;
+}
+
+public sealed record DocumentViewerAccessResult<T>
+{
+    public bool Found { get; init; }
+
+    public bool Forbidden { get; init; }
+
+    public bool Conflict { get; init; }
+
+    public T? Data { get; init; }
+}
+
+public sealed class GetDocumentContentQueryHandler : IRequestHandler<GetDocumentContentQuery, DocumentViewerContentResult?>
+{
+    private readonly IDocumentRepository _documentRepository;
+    private readonly IDocumentStorageService _documentStorageService;
+    private readonly BoldIdp.Application.Abstractions.Viewer.IViewerPdfConverter? _viewerPdfConverter;
+
+    public GetDocumentContentQueryHandler(
+        IDocumentRepository documentRepository,
+        IDocumentStorageService documentStorageService,
+        BoldIdp.Application.Abstractions.Viewer.IViewerPdfConverter? viewerPdfConverter = null)
+    {
+        _documentRepository = documentRepository;
+        _documentStorageService = documentStorageService;
+        _viewerPdfConverter = viewerPdfConverter;
+    }
+
+    public async Task<DocumentViewerContentResult?> Handle(GetDocumentContentQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerContentResult { Found = true, Forbidden = true };
+        }
+
+        if (string.IsNullOrWhiteSpace(document.StoragePath) && document.ContentBytes.Length == 0)
+        {
+            return null;
+        }
+
+        var auditAction = request.Download ? "DocumentDownloaded" : "DocumentViewed";
+        document.AddAudit(auditAction, request.ViewerId);
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        var fileStream = await _documentStorageService.OpenReadAsync(document.Id, cancellationToken)
+            ?? new MemoryStream(document.ContentBytes, writable: false);
+
+        // The viewer only renders PDF bytes. For viewing (not download) an image is served as a converted PDF from this same
+        // endpoint; the original stays available through download. If conversion is not possible the original is served.
+        if (!request.Download
+            && _viewerPdfConverter is not null
+            && BoldIdp.Application.Abstractions.Viewer.ViewerPdfContent.RequiresConversion(document.ContentType))
+        {
+            using var buffer = new MemoryStream();
+            await using (fileStream)
+            {
+                // Not tied to the request token: if the viewer aborts its first request, finishing the copy and conversion
+                // still warms the converter cache so the viewer's immediate retry is served instantly.
+                await fileStream.CopyToAsync(buffer, CancellationToken.None);
+            }
+
+            var bytes = buffer.ToArray();
+            var pdf = _viewerPdfConverter.TryConvert(document.Id, bytes, document.ContentType);
+            if (pdf is not null)
+            {
+                return new DocumentViewerContentResult
+                {
+                    Found = true,
+                    ContentStream = new MemoryStream(pdf.PdfBytes, writable: false),
+                    ContentType = "application/pdf",
+                    FileName = Path.ChangeExtension(document.DisplayFileName, ".pdf"),
+                    AuditAction = auditAction
+                };
+            }
+
+            fileStream = new MemoryStream(bytes, writable: false);
+        }
+
+        return new DocumentViewerContentResult
+        {
+            Found = true,
+            ContentStream = fileStream,
+            ContentType = string.IsNullOrWhiteSpace(document.ContentType) ? "application/octet-stream" : document.ContentType,
+            FileName = request.Download ? document.OriginalFileName : document.DisplayFileName,
+            AuditAction = auditAction
+        };
+    }
+}
+
+public sealed class GetDocumentContentInfoQueryHandler : IRequestHandler<GetDocumentContentInfoQuery, DocumentViewerAccessResult<DocumentContentInfoDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentContentInfoQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentContentInfoDto>> Handle(GetDocumentContentInfoQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentContentInfoDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentContentInfoDto> { Found = true, Forbidden = true };
+        }
+
+        return new DocumentViewerAccessResult<DocumentContentInfoDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToContentInfoDto(document, request.CanDownload)
+        };
+    }
+}
+
+public sealed class GetDocumentViewerMetadataQueryHandler : IRequestHandler<GetDocumentViewerMetadataQuery, DocumentViewerAccessResult<DocumentViewerMetadataDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentViewerMetadataQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentViewerMetadataDto>> Handle(GetDocumentViewerMetadataQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentViewerMetadataDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentViewerMetadataDto> { Found = true, Forbidden = true };
+        }
+
+        return new DocumentViewerAccessResult<DocumentViewerMetadataDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToViewerMetadataDto(document, request.CanDownload)
+        };
+    }
+}
+
+public sealed class GetDocumentViewerWorkspaceQueryHandler : IRequestHandler<GetDocumentViewerWorkspaceQuery, DocumentViewerAccessResult<DocumentViewerWorkspaceDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentViewerWorkspaceQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentViewerWorkspaceDto>> Handle(GetDocumentViewerWorkspaceQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentViewerWorkspaceDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentViewerWorkspaceDto> { Found = true, Forbidden = true };
+        }
+
+        return new DocumentViewerAccessResult<DocumentViewerWorkspaceDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToViewerWorkspaceDto(document, request.CanDownload)
+        };
+    }
+}
+
+public sealed class GetDocumentReviewQueryHandler : IRequestHandler<GetDocumentReviewQuery, DocumentViewerAccessResult<DocumentReviewDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentReviewQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(GetDocumentReviewQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
+        }
+
+        if (document.Status != DocumentStatus.Archived)
+        {
+            DocumentReviewWorkflow.PrepareWorkspace(document, request.ViewerId);
+            document.AddAudit(HistoryEventTypes.DocumentReviewOpened, request.ViewerId);
+            await _documentRepository.UpsertAsync(document, cancellationToken);
+        }
+
+        return new DocumentViewerAccessResult<DocumentReviewDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToReviewDto(document)
+        };
+    }
+}
+
+public sealed class GetDocumentReviewWorkspaceQueryHandler : IRequestHandler<GetDocumentReviewWorkspaceQuery, DocumentViewerAccessResult<DocumentReviewWorkspaceDto>>
+{
+    private readonly IReviewWorkspaceService _reviewWorkspaceService;
+
+    public GetDocumentReviewWorkspaceQueryHandler(IReviewWorkspaceService reviewWorkspaceService)
+    {
+        _reviewWorkspaceService = reviewWorkspaceService;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentReviewWorkspaceDto>> Handle(GetDocumentReviewWorkspaceQuery request, CancellationToken cancellationToken)
+    {
+        return await _reviewWorkspaceService.BuildAsync(request, cancellationToken);
+    }
+}
+
+public sealed class UpdateDocumentReviewFieldsCommandHandler : IRequestHandler<UpdateDocumentReviewFieldsCommand, DocumentViewerAccessResult<DocumentReviewDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public UpdateDocumentReviewFieldsCommandHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(UpdateDocumentReviewFieldsCommand request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
+        }
+
+        DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
+        DocumentReviewWorkflow.ApplyFieldUpdates(document, request.Fields);
+        document.ReviewAssignment!.ReviewStatus = ReviewStatus.InReview;
+        document.ReviewSavedAtUtc = DateTimeOffset.UtcNow;
+        document.AddAudit(HistoryEventTypes.ReviewFieldsUpdated, request.ReviewerId);
+
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        return new DocumentViewerAccessResult<DocumentReviewDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToReviewDto(document)
+        };
+    }
+}
+
+public sealed class SaveDocumentReviewDraftCommandHandler : IRequestHandler<SaveDocumentReviewDraftCommand, DocumentViewerAccessResult<DocumentReviewDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public SaveDocumentReviewDraftCommandHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(SaveDocumentReviewDraftCommand request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
+        }
+
+        DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
+        DocumentReviewWorkflow.AppendComments(document, request.Comments);
+        document.ReviewAssignment!.ReviewStatus = ReviewStatus.Saved;
+        document.ReviewSavedAtUtc = DateTimeOffset.UtcNow;
+        document.AddAudit(HistoryEventTypes.ReviewDraftSaved, request.ReviewerId);
+
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        return new DocumentViewerAccessResult<DocumentReviewDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToReviewDto(document)
+        };
+    }
+}
+
+public sealed class ApproveDocumentReviewCommandHandler : IRequestHandler<ApproveDocumentReviewCommand, DocumentViewerAccessResult<DocumentReviewDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public ApproveDocumentReviewCommandHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(ApproveDocumentReviewCommand request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
+        }
+
+        DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
+        DocumentReviewWorkflow.AppendComments(document, request.Comments);
+        document.ReviewAssignment!.ReviewStatus = ReviewStatus.Approved;
+        document.ReviewCompletedAtUtc = DateTimeOffset.UtcNow;
+        document.TransitionTo(DocumentStatus.Completed);
+        document.CurrentStage = ProcessingStage.Approved;
+        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
+        document.AddAudit(HistoryEventTypes.ReviewApproved, request.ReviewerId);
+
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        return new DocumentViewerAccessResult<DocumentReviewDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToReviewDto(document)
+        };
+    }
+}
+
+public sealed class RejectDocumentReviewCommandHandler : IRequestHandler<RejectDocumentReviewCommand, DocumentViewerAccessResult<DocumentReviewDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public RejectDocumentReviewCommandHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(RejectDocumentReviewCommand request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto>();
+        }
+
+        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        {
+            return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
+        }
+
+        DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
+        DocumentReviewWorkflow.AppendComments(document, request.Comments);
+        document.ReviewAssignment!.ReviewStatus = ReviewStatus.Rejected;
+        document.ReviewCompletedAtUtc = DateTimeOffset.UtcNow;
+        document.RejectionReason = request.Reason;
+        if (document.CanTransitionTo(DocumentStatus.Rejected))
+        {
+            document.TransitionTo(DocumentStatus.Rejected);
+        }
+
+        document.CurrentStage = ProcessingStage.Rejected;
+        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
+        document.AddAudit(HistoryEventTypes.ReviewRejected, request.ReviewerId, metadata: new Dictionary<string, string> { ["reason"] = request.Reason ?? string.Empty });
+
+        await _documentRepository.UpsertAsync(document, cancellationToken);
+
+        return new DocumentViewerAccessResult<DocumentReviewDto>
+        {
+            Found = true,
+            Data = DocumentMappingProfile.ToReviewDto(document)
+        };
+    }
+}
+
+public sealed class GetDashboardQueryHandler : IRequestHandler<GetDashboardQuery, ApiResponse<DashboardResponse>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDashboardQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<ApiResponse<DashboardResponse>> Handle(GetDashboardQuery request, CancellationToken cancellationToken)
+    {
+        var counts = await _documentRepository.CountAsync(cancellationToken);
+        var recent = await _documentRepository.GetRecentAsync(10, cancellationToken);
+
+        var dashboard = new DashboardResponse
+        {
+            TotalDocuments = counts.Total,
+            UploadedDocuments = counts.Status(DocumentStatus.Uploaded),
+            OcrCompletedDocuments = counts.Stage(ProcessingStage.OCRCompleted),
+            ExtractionCompletedDocuments = counts.Stage(ProcessingStage.ExtractionCompleted),
+            FailedDocuments = counts.Status(DocumentStatus.Failed),
+            RecentDocuments = recent.Select(DocumentMappingProfile.ToSummaryDto).ToArray()
+        };
+
+        return ApiResponse<DashboardResponse>.Success(dashboard);
+    }
+}
+
+public sealed class GetDocumentDashboardSummaryQueryHandler : IRequestHandler<GetDocumentDashboardSummaryQuery, ApiResponse<DocumentDashboardSummaryDto>>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentDashboardSummaryQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<ApiResponse<DocumentDashboardSummaryDto>> Handle(GetDocumentDashboardSummaryQuery request, CancellationToken cancellationToken)
+    {
+        // TEMPORARY: single-tenant mode, so every document counts (DocumentViewerSecurity.HasTenantAccess is always true).
+        // Remove when SDK-015 Multi-Tenant Framework is implemented: counts must then be scoped to request.TenantId.
+        var counts = await _documentRepository.CountAsync(cancellationToken);
+
+        // Business status buckets, as DocumentMappingProfile.ResolveBusinessStatus defines them (Uploaded and Processing are both "Processing").
+        var summary = new DocumentDashboardSummaryDto
+        {
+            Total = counts.Total,
+            Processing = counts.Status(DocumentStatus.Uploaded) + counts.Status(DocumentStatus.Processing),
+            NeedsReview = counts.Status(DocumentStatus.ReviewRequired),
+            ReviewRequired = counts.Status(DocumentStatus.ReviewRequired),
+            Ready = counts.Status(DocumentStatus.Ready),
+            Completed = counts.Status(DocumentStatus.Completed),
+            Failed = counts.Status(DocumentStatus.Failed),
+            Archived = counts.Status(DocumentStatus.Archived),
+            Rejected = counts.Status(DocumentStatus.Rejected)
+        };
+
+        // S-00DS Phase 12: the buckets partition all documents; a mismatch signals a status outside the canonical set.
+        if (summary.Processing + summary.NeedsReview + summary.Ready + summary.Completed + summary.Failed + summary.Archived + summary.Rejected != summary.Total)
+        {
+            System.Diagnostics.Trace.TraceWarning("Repository count mismatch: buckets do not sum to Total={0}", summary.Total);
+        }
+
+        return ApiResponse<DocumentDashboardSummaryDto>.Success(summary);
+    }
+}
+
+internal static class DocumentRegistrationNamingStrategy
+{
+    public static string BuildDisplayFileName(string originalFileName, int version)
+    {
+        if (version <= 1)
+        {
+            return originalFileName;
+        }
+
+        var extension = Path.GetExtension(originalFileName);
+        var nameWithoutExtension = Path.GetFileNameWithoutExtension(originalFileName);
+        return $"{nameWithoutExtension} ({version}){extension}";
+    }
+
+    public static string ResolveCreatedBy(UploadDocumentRequest request)
+    {
+        if (request.UserId.HasValue)
+        {
+            return request.UserId.Value.ToString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.SourceSystem))
+        {
+            return request.SourceSystem;
+        }
+
+        return "System";
+    }
+}
+
+internal static class DocumentViewerSecurity
+{
+    public static bool HasTenantAccess(DocumentContext document, Guid? tenantId)
+    {
+        // TEMPORARY: single-tenant mode, every document belongs to the default tenant. Remove when SDK-015 Multi-Tenant Framework is implemented.
+        return true;
+    }
+}
+
+internal static class DocumentReviewWorkflow
+{
+    public static void PrepareWorkspace(DocumentContext document, string? reviewerId)
+    {
+        document.EnsureNotArchived();
+        // Review state and CurrentStage never write Document.Status (S005R FR-2, FR-3).
+        document.CurrentStage = ProcessingStage.InReview;
+        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
+        document.ReviewFields = DocumentMappingProfile.BuildReviewFieldEntities(document);
+        document.ReviewAssignment ??= new DocumentReviewAssignment
+        {
+            DocumentId = document.Id,
+            AssignedUserId = reviewerId ?? document.CreatedBy,
+            AssignedDate = DateTimeOffset.UtcNow,
+            DueDate = DateTimeOffset.UtcNow.AddDays(3),
+            Priority = 1,
+            ReviewStatus = ReviewStatus.Pending
+        };
+
+        if (string.IsNullOrWhiteSpace(document.ReviewAssignment.AssignedUserId))
+        {
+            document.ReviewAssignment.AssignedUserId = reviewerId ?? document.CreatedBy;
+        }
+
+        document.ReviewAssignment.ReviewStatus = ReviewStatus.InReview;
+        document.ReviewStartedAtUtc ??= DateTimeOffset.UtcNow;
+        document.ReviewAssignment.AssignedDate = document.ReviewAssignment.AssignedDate == default
+            ? DateTimeOffset.UtcNow
+            : document.ReviewAssignment.AssignedDate;
+    }
+
+    public static void ApplyFieldUpdates(DocumentContext document, IReadOnlyCollection<ReviewFieldUpdateRequest> updates)
+    {
+        var fields = document.ReviewFields.Count > 0
+            ? document.ReviewFields
+            : DocumentMappingProfile.BuildReviewFieldEntities(document);
+
+        foreach (var update in updates)
+        {
+            var existing = fields.FirstOrDefault(field => string.Equals(field.FieldName, update.FieldName, StringComparison.OrdinalIgnoreCase));
+            if (existing is null)
+            {
+                existing = new ReviewField
+                {
+                    FieldName = update.FieldName,
+                    OriginalValue = string.Empty,
+                    CurrentValue = update.CurrentValue,
+                    Confidence = 0m,
+                    IsModified = true,
+                    ValidationStatus = update.ValidationStatus ?? "Updated",
+                    ValidationMessage = update.ValidationMessage ?? "Field updated during review"
+                };
+                fields.Add(existing);
+                continue;
+            }
+
+            existing.CurrentValue = update.CurrentValue;
+            existing.IsModified = !string.Equals(existing.OriginalValue, update.CurrentValue, StringComparison.Ordinal);
+            existing.ValidationStatus = update.ValidationStatus ?? existing.ValidationStatus;
+            existing.ValidationMessage = update.ValidationMessage ?? existing.ValidationMessage;
+        }
+
+        document.ReviewFields = fields;
+    }
+
+    public static void AppendComments(DocumentContext document, string? comments)
+    {
+        if (string.IsNullOrWhiteSpace(comments))
+        {
+            return;
+        }
+
+        document.ReviewComments = string.IsNullOrWhiteSpace(document.ReviewComments)
+            ? comments.Trim()
+            : $"{document.ReviewComments}{Environment.NewLine}{comments.Trim()}";
+    }
+}
+
+internal static class DocumentInboxSearch
+{
+    public static bool MatchesStatus(DocumentContext document, string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return true;
+        }
+
+        var wanted = status.Trim().Replace(" ", string.Empty);
+        return wanted.ToLowerInvariant() switch
+        {
+            "reviewrequired" or "needsreview" => document.Status == DocumentStatus.ReviewRequired,
+            "ready" => document.Status == DocumentStatus.Ready,
+            "completed" or "approved" => document.Status == DocumentStatus.Completed,
+            "failed" => document.Status == DocumentStatus.Failed,
+            "archived" => document.Status == DocumentStatus.Archived,
+            "rejected" => document.Status == DocumentStatus.Rejected,
+            "processing" => document.Status is DocumentStatus.Processing or DocumentStatus.Uploaded,
+            _ => string.Equals(document.Status.ToString(), wanted, StringComparison.OrdinalIgnoreCase)
+        };
+    }
+
+    /// <summary>The Home/Monitor pipeline stage (Ingest, Classify, Extract, Validate, Review), ST-011.</summary>
+    public static bool MatchesStage(DocumentContext document, string stage) =>
+        BoldIdp.Application.Monitoring.MetricDefinitions.StageOf(document.Status, document.CurrentStage) is { } current
+        && string.Equals(current.ToString(), stage.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    public static bool MatchesSearch(DocumentContext document, string searchTerm)
+    {
+        if (string.IsNullOrWhiteSpace(searchTerm))
+        {
+            return true;
+        }
+
+        var normalized = searchTerm.Trim();
+        var inboxItem = DocumentMappingProfile.ToInboxItemDto(document);
+
+        return Contains(document.Id.ToString(), normalized)
+            || Contains(document.DisplayFileName, normalized)
+            || Contains(document.OriginalFileName, normalized)
+            || Contains(inboxItem.DocumentType, normalized)
+            || Contains(inboxItem.BusinessStatus, normalized)
+            || Contains(inboxItem.SourceSystem, normalized)
+            || Contains(document.CreatedBy, normalized)
+            || Contains(document.ReviewAssignment?.AssignedUserId, normalized);
+    }
+
+    public static bool Contains(string? value, string searchTerm)
+    {
+        return !string.IsNullOrWhiteSpace(value)
+            && value.Contains(searchTerm, StringComparison.OrdinalIgnoreCase);
+    }
+}

@@ -1,0 +1,398 @@
+{
+ "Pages": [
+  {
+   "PageNumber": 1,
+   "Width": 595.0,
+   "Height": 842.0,
+   "PageObjects": [
+    {
+     "Type": "Text",
+     "Bounds": [
+      40.0,
+      12.53397,
+      501.06003,
+      50.966
+     ],
+     "Content": {
+      "Text": "STORE RECEIPT",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 1,
+       "FontSize": 14.0,
+       "Superscript": false,
+       "Subscript": false
+      },
+      "words": [
+       {
+        "text": "STORE RECEIPT",
+        "bounds": [
+         95.95966,
+         65.96077,
+         150.33414,
+         18.655579
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": true,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       },
+       {
+        "text": "",
+        "bounds": [
+         53.310925,
+         16.702036,
+         667.7993,
+         18.655584
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       }
+      ]
+     },
+     "Confidence": 0.6
+    },
+    {
+     "Type": "Table",
+     "Bounds": [
+      68.99714,
+      89.138275,
+      227.6828,
+      83.49368
+     ],
+     "TableFormat": {
+      "Score": 0.6,
+      "Label": "wireless_table"
+     },
+     "Confidence": 0.4,
+     "Rows": [
+      {
+       "Type": "tr",
+       "Rect": [
+        69.15381,
+        89.39919,
+        226.68118,
+        14.624496
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.15381,
+          89.43371,
+          162.04828,
+          14.589984
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Merchant",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          231.58429,
+          89.39919,
+          64.250694,
+          14.588804
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 1,
+         "Content": {
+          "Text": "Fresh Mart",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.166115,
+        103.988594,
+        226.66888,
+        18.348358
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.166115,
+          104.0807,
+          161.07195,
+          17.998234
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Date",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          230.4635,
+          103.988594,
+          65.3715,
+          18.348356
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 1,
+         "Content": {
+          "Text": "2026-11-03",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.46457,
+        122.02456,
+        226.37042,
+        18.21537
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.46457,
+          122.02456,
+          159.92818,
+          18.12664
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Subtotal",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          229.54561,
+          122.17455,
+          66.289375,
+          18.065374
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 1,
+         "Content": {
+          "Text": "40.00",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.139336,
+        140.08401,
+        226.69565,
+        18.44249
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.139336,
+          140.14378,
+          159.44258,
+          18.149702
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Tax",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          229.23509,
+          140.08401,
+          66.5999,
+          18.44249
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 1,
+         "Content": {
+          "Text": "3.20",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        68.901146,
+        158.26544,
+        226.9338,
+        13.875244
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          68.901146,
+          158.26544,
+          159.56743,
+          13.875241
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 4,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Total",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          228.89262,
+          158.49971,
+          66.942345,
+          13.640978
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 4,
+         "ColStart": 1,
+         "Content": {
+          "Text": "43.20",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "FormObjects": [
+    {
+     "X": 92.44044494628906,
+     "Y": 140.23272705078125,
+     "Width": 123.42418670654297,
+     "Height": 18.163124084472656,
+     "Type": 0,
+     "Confidence": 0.518
+    },
+    {
+     "X": 99.59147644042969,
+     "Y": 155.548583984375,
+     "Width": 127.22250366210938,
+     "Height": 18.309368133544922,
+     "Type": 0,
+     "Confidence": 0.387
+    },
+    {
+     "X": 14.051128387451172,
+     "Y": 143.72146606445312,
+     "Width": 128.09234619140625,
+     "Height": 620.8564453125,
+     "Type": 0,
+     "Confidence": 0.367
+    },
+    {
+     "X": 108.05087280273438,
+     "Y": 118.06489562988281,
+     "Width": 125.36318969726562,
+     "Height": 19.564979553222656,
+     "Type": 0,
+     "Confidence": 0.276
+    }
+   ]
+  }
+ ]
+}

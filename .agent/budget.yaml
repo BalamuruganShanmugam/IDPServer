@@ -1,0 +1,5 @@
+# Per-task token-budget caps for the agent harness.
+# Use:  python .agent/tools/ctx.py budget note --task T-xxx --bytes N --msg "..."
+max_retries: 3
+max_context_mb: 3
+warn_pct: 70

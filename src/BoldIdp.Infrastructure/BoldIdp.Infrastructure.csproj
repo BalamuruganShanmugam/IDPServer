@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BoldIdp.Application\BoldIdp.Application.csproj" />
+    <ProjectReference Include="..\BoldIdp.Domain\BoldIdp.Domain.csproj" />
+    <ProjectReference Include="..\BoldIdp.SharedKernel\BoldIdp.SharedKernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Apis.Gmail.v1" Version="1.78.0.4327" />
+    <!-- IMAP email sources (Outlook / Gmail over IMAP with OAuth 2.0). MailKit is MIT licensed. Pinned to 4.x: 5.0 changed the folder API. -->
+    <PackageReference Include="MailKit" Version="4.18.1" />
+    <!-- S-009F SFTP sources. SSH.NET is MIT licensed; reads OpenSSH, PEM, PKCS#8 and PuTTY keys; 2025.1.0 has the Terrapin mitigation. -->
+    <PackageReference Include="SSH.NET" Version="2025.1.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.*" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.*" />
+    <PackageReference Include="SSH.NET" Version="2026.0.1" />
+    <PackageReference Include="Syncfusion.Pdf.Imaging.Net.Core" Version="35.1.43" />
+    <PackageReference Include="Syncfusion.Pdf.Net.Core" Version="35.1.43" />
+    <PackageReference Include="Syncfusion.PDF.OCR.Net.Core" Version="35.1.43" />
+    <PackageReference Include="Syncfusion.SmartDataExtractor.Net.Core" Version="35.1.43" />
+    <!-- Syncfusion 35.1.43 depends on SkiaSharp 4.150.1 but ships no Linux native library; without it extraction fails in Linux containers. Keep this version equal to SkiaSharp's. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.150.1" />
+    <!-- Persistence: one EF Core model, two providers selected by configuration (Database:Provider). -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.*" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.*" />
+    <!-- Design-time only: lets "dotnet ef" create migrations and SQL scripts. Not part of the published application. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.*">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.*" />
+    <!-- File storage providers selected by configuration (Storage:Provider). -->
+    <PackageReference Include="AWSSDK.S3" Version="3.7.*" />
+    <PackageReference Include="Azure.Storage.Blobs" Version="12.*" />
+    <PackageReference Include="Google.Cloud.Storage.V1" Version="4.*" />
+  </ItemGroup>
+
+</Project>

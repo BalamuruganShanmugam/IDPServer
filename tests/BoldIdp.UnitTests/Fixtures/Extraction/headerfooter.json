@@ -1,0 +1,264 @@
+{
+ "Pages": [
+  {
+   "PageNumber": 1,
+   "Width": 595.0,
+   "Height": 842.0,
+   "PageObjects": [
+    {
+     "Type": "Text",
+     "Bounds": [
+      40.0,
+      12.53397,
+      501.06003,
+      14.000002
+     ],
+     "Content": {
+      "Text": "Policy Number: POL-9",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 10.0,
+       "Superscript": false,
+       "Subscript": false
+      },
+      "words": [
+       {
+        "text": "Policy Number: POL-9",
+        "bounds": [
+         95.95966,
+         21.986895,
+         132.57095,
+         13.325415
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 10.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       },
+       {
+        "text": "",
+        "bounds": [
+         53.310925,
+         16.702036,
+         667.7993,
+         18.655584
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       }
+      ]
+     },
+     "Confidence": 0.9
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      72.0,
+      141.74997,
+      85.60202,
+      11.000001
+     ],
+     "Content": {
+      "Text": "Date: 2026-11-01",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.7
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      72.0,
+      161.74997,
+      74.58,
+      11.000001
+     ],
+     "Content": {
+      "Text": "Reference: R-1",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.7
+    },
+    {
+     "Type": "Footer",
+     "Bounds": [
+      70.37729,
+      806.1127,
+      57.065994,
+      9.558838
+     ],
+     "Content": {
+      "Text": "Confidential",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 10.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.7
+    },
+    {
+     "Type": "Number",
+     "Bounds": [
+      131.76549,
+      806.2699,
+      51.09346,
+      10.527033
+     ],
+     "Content": {
+      "Text": "page 1 of 2",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 10.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.7
+    }
+   ],
+   "FormObjects": []
+  },
+  {
+   "PageNumber": 2,
+   "Width": 595.0,
+   "Height": 842.0,
+   "PageObjects": [
+    {
+     "Type": "Text",
+     "Bounds": [
+      69.9875,
+      14.91783,
+      101.295,
+      9.8859825
+     ],
+     "Content": {
+      "Text": "Policy Number: POL-9",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 10.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.7
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      72.0,
+      141.74997,
+      85.60202,
+      11.000001
+     ],
+     "Content": {
+      "Text": "Date: 2026-11-02",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.8
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      72.0,
+      161.74997,
+      74.58,
+      11.000001
+     ],
+     "Content": {
+      "Text": "Reference: R-2",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      }
+     },
+     "Confidence": 0.8
+    },
+    {
+     "Type": "Footer",
+     "Bounds": [
+      40.0,
+      802.166,
+      501.06003,
+      15.334026
+     ],
+     "Content": {
+      "Text": "Confidential - page 2 of 2",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 0,
+       "FontSize": 10.0,
+       "Superscript": false,
+       "Subscript": false
+      },
+      "words": [
+       {
+        "text": "Confidential - page 2 of 2",
+        "bounds": [
+         95.95966,
+         1076.0273,
+         148.91074,
+         13.325439
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 10.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       },
+       {
+        "text": "",
+        "bounds": [
+         53.310925,
+         1068.9196,
+         667.7993,
+         18.65564
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       }
+      ]
+     },
+     "Confidence": 0.4
+    }
+   ],
+   "FormObjects": []
+  }
+ ]
+}

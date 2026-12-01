@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "skills": {
+    "syncfusion-dotnet-calculate": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-calculate/SKILL.md",
+      "computedHash": "d0793b981bb276f87954513a5ede47a64c2e8a0f57cd172555261b48764b36df"
+    },
+    "syncfusion-dotnet-document-chunking": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-document-chunking/SKILL.md",
+      "computedHash": "7c4804bd24dab2786d36a5ec174229be6e9ec89ed37806172cf48f42c401e9d3"
+    },
+    "syncfusion-dotnet-excel": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-excel/SKILL.md",
+      "computedHash": "c2e09d8bfbe902103b803370d710ce000e3cb6b7c93f9e7d0a3230f69bfeac2c"
+    },
+    "syncfusion-dotnet-markdown": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-markdown/SKILL.md",
+      "computedHash": "73acfc7645632feab3ca5b817b92df0a0819b7c7c6326f28f6324c89e156f679"
+    },
+    "syncfusion-dotnet-pdf": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-pdf/SKILL.md",
+      "computedHash": "f8511387b6aed1d1b9b7df77495e685c8aee8fc57f94ca1748a3b2503df9aec9"
+    },
+    "syncfusion-dotnet-pdf-to-image": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-pdf-to-image/SKILL.md",
+      "computedHash": "1340705018ade5ed42094e00d54a2b97925fe2d6c9280699eae844882640b2e6"
+    },
+    "syncfusion-dotnet-powerpoint": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-powerpoint/SKILL.md",
+      "computedHash": "4274cf98ff1f89a4055da2ab486f3263b76220b53fa721921e7027b6f1372588"
+    },
+    "syncfusion-dotnet-smart-data-extraction": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-smart-data-extraction/SKILL.md",
+      "computedHash": "652a34de5ed9feca8a5b4851d19d762b1a0702a7e0fbde94d01cdd5ffc90ed3b"
+    },
+    "syncfusion-dotnet-word": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-dotnet-word/SKILL.md",
+      "computedHash": "dcf5af177f31b4985c6cfa3c34b8317e4a85e2cd96935cbda92b612e775e9077"
+    },
+    "syncfusion-flutter-excel": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-flutter-excel/SKILL.md",
+      "computedHash": "db116ecc4d686c838d532ea8f6d8388e5ab7c479917d4c334223a2e8fe7c9fc0"
+    },
+    "syncfusion-flutter-pdf": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-flutter-pdf/SKILL.md",
+      "computedHash": "fe461f68f747712ff20647137b1a5012948a387d2b663119c1fdd59f65990912"
+    },
+    "syncfusion-java-word": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-java-word/SKILL.md",
+      "computedHash": "a5b292463214bbdd868890a48e812968e573c953c4d0b3ccc7e83b7a8e003da4"
+    },
+    "syncfusion-javascript-docx": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-javascript-word/SKILL.md",
+      "computedHash": "61d5987660f9e88f222135b84296f20e068e121bd0f7d62b09075b2982380027"
+    },
+    "syncfusion-javascript-excel": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-javascript-excel/SKILL.md",
+      "computedHash": "38f4976d526443ed05030cf04a96484cb06c0c93d17912632f9fbde052b6fb0e"
+    },
+    "syncfusion-javascript-pdf": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-javascript-pdf/SKILL.md",
+      "computedHash": "c0879d4eccf5b183ad95d2745f71a093ca5bf687496d5200f01555116819b4e6"
+    },
+    "syncfusion-javascript-powerpoint": {
+      "source": "syncfusion/document-sdk-skills",
+      "sourceType": "github",
+      "skillPath": "skills/syncfusion-javascript-powerpoint/SKILL.md",
+      "computedHash": "670cb97a03255d045c53e4115704e22966b3c3b27a321d6290217a5fbf555060"
+    }
+  }
+}

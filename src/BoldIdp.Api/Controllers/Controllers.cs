@@ -1,0 +1,571 @@
+using Asp.Versioning;
+using BoldIdp.Application.MappingProfiles;
+using BoldIdp.Application.Documents;
+using BoldIdp.Contracts.Common;
+using BoldIdp.Contracts.Documents;
+using BoldIdp.Api.Services;
+using MediatR;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace BoldIdp.Api.Controllers;
+
+/// <summary>
+/// Exposes document repository, content, and review-related endpoints.
+/// </summary>
+[ApiController]
+[Authorize]
+[ApiVersion("1.0")]
+[Route("api/v{version:apiVersion}/documents")]
+public sealed class DocumentsController : ControllerBase
+{
+    private readonly IMediator _mediator;
+    private readonly IViewerContextResolver _viewerContextResolver;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DocumentsController"/> class.
+    /// </summary>
+    /// <param name="mediator">The mediator used to dispatch queries and commands.</param>
+    /// <param name="viewerContextResolver">The viewer context resolver.</param>
+    public DocumentsController(IMediator mediator, IViewerContextResolver viewerContextResolver)
+    {
+        _mediator = mediator;
+        _viewerContextResolver = viewerContextResolver;
+    }
+
+    /// <summary>
+    /// Gets the current inbox view for the active tenant.
+    /// </summary>
+    /// <param name="status">Optional status filter.</param>
+    /// <param name="documentType">Optional document type filter.</param>
+    /// <param name="assignedTo">Optional assignee filter.</param>
+    /// <param name="confidence">Optional confidence filter.</param>
+    /// <param name="source">Optional source filter.</param>
+    /// <param name="search">Optional search term.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="stage">Optional pipeline stage: Ingest, Classify, Extract, Validate or Review.</param>
+    /// <param name="from">Optional earliest upload time.</param>
+    /// <param name="to">Optional latest upload time.</param>
+    /// <returns>The current inbox view.</returns>
+    [HttpGet]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>>> GetDocuments(
+        [FromQuery] string? status,
+        [FromQuery(Name = "type")] string? documentType,
+        [FromQuery] string? assignedTo,
+        [FromQuery] double? confidence,
+        [FromQuery] string? source,
+        [FromQuery] string? search,
+        CancellationToken cancellationToken,
+        [FromQuery] string? schema = null,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
+        [FromQuery] string? stage = null,
+        [FromQuery] DateTimeOffset? from = null,
+        [FromQuery] DateTimeOffset? to = null)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentsQuery(status, documentType, assignedTo, confidence, source, search, viewerContext.TenantId, schema, page, pageSize, stage, from, to), cancellationToken);
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Gets the repository detail for a document.
+    /// </summary>
+    /// <param name="documentId">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The document repository detail.</returns>
+    [HttpGet("{documentId}")]
+    [ProducesResponseType(typeof(ApiResponse<DocumentRepositoryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<DocumentRepositoryDto>>> GetDocumentDetail([FromRoute] Guid documentId, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentDetailQuery(documentId, viewerContext.TenantId), cancellationToken);
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Gets the current document repository view.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The current document repository view.</returns>
+    [HttpGet("repository")]
+    [ProducesResponseType(typeof(ApiResponse<DocumentRepositoryViewDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<DocumentRepositoryViewDto>>> GetRepository(CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentRepositoryQuery(viewerContext.TenantId), cancellationToken);
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Gets the recent documents view.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The recent documents view.</returns>
+    [HttpGet("recent")]
+    [ProducesResponseType(typeof(ApiResponse<DocumentRepositoryViewDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<DocumentRepositoryViewDto>>> GetRecent(CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetRecentDocumentsQuery(viewerContext.TenantId), cancellationToken);
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Uploads a new document for processing.
+    /// </summary>
+    /// <param name="form">The upload form payload.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The upload response.</returns>
+    [HttpPost("upload")]
+    [Consumes("multipart/form-data")]
+    [ProducesResponseType(typeof(UploadDocumentResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<UploadDocumentResponse>> Upload([FromForm] UploadDocumentForm form, CancellationToken cancellationToken)
+    {
+        if (form.Document is null || form.Document.Length == 0)
+        {
+            return BadRequest("A document file is required.");
+        }
+
+        await using var memory = new MemoryStream();
+        await form.Document.CopyToAsync(memory, cancellationToken);
+
+        var request = new UploadDocumentRequest
+        {
+            // TEMPORARY: incoming tenant ignored, the upload handler assigns the default tenant. Remove when SDK-015 Multi-Tenant Framework is implemented.
+            TenantId = BoldIdp.Application.DefaultTenant.Id,
+            UserId = form.UserId,
+            FileName = form.Document.FileName,
+            ContentType = string.IsNullOrWhiteSpace(form.Document.ContentType)
+                ? "application/octet-stream"
+                : form.Document.ContentType,
+            ContentBytes = memory.ToArray(),
+            SourceSystem = form.SourceSystem,
+            SourceDocumentType = form.SourceDocumentType
+        };
+
+        var response = await _mediator.Send(new UploadDocumentCommand(request), cancellationToken);
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Gets the document classification.
+    /// </summary>
+    /// <param name="documentId">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The document classification.</returns>
+    [HttpGet("{documentId}/classification")]
+    [ProducesResponseType(typeof(DocumentClassificationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentClassificationDto>> GetClassification([FromRoute] Guid documentId, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentClassificationQuery(documentId, viewerContext.TenantId), cancellationToken);
+
+        if (response is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Overrides the classification for a document.
+    /// </summary>
+    /// <param name="documentId">The document identifier.</param>
+    /// <param name="request">The override request payload.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The updated document classification.</returns>
+    [HttpPost("{documentId}/classification/override")]
+    [ProducesResponseType(typeof(DocumentClassificationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentClassificationDto>> OverrideClassification(
+        [FromRoute] Guid documentId,
+        [FromBody] DocumentClassificationOverrideRequest request,
+        CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new OverrideDocumentClassificationCommand(documentId, request.DocumentType, request.Reason, viewerContext.TenantId), cancellationToken);
+
+        if (response is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Gets the OCR result for a document.
+    /// </summary>
+    /// <param name="id">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The OCR result.</returns>
+    [HttpGet("{id:guid}/ocr")]
+    [ProducesResponseType(typeof(ApiResponse<OcrResultResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<OcrResultResponse>>> GetOcr([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentOcrQuery(id, viewerContext.TenantId), cancellationToken);
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Gets the extraction result for a document.
+    /// </summary>
+    /// <param name="id">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The extraction result.</returns>
+    [HttpGet("{id:guid}/extraction")]
+    [ProducesResponseType(typeof(DocumentExtractionDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentExtractionDto>> GetExtraction([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+
+        var response = await _mediator.Send(new GetDocumentExtractionQuery(id, viewerContext.ViewerId, viewerContext.TenantId), cancellationToken);
+
+        if (response is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Gets the document content metadata for viewing.
+    /// </summary>
+    /// <param name="id">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The document content metadata.</returns>
+    [HttpGet("{id:guid}/content")]
+    [ProducesResponseType(typeof(DocumentContentInfoDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentContentInfoDto>> GetContent([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+
+        var response = await _mediator.Send(new GetDocumentContentInfoQuery(id, viewerContext.ViewerId, viewerContext.TenantId, viewerContext.CanDownload), cancellationToken);
+
+        if (response is null || !response.Found)
+        {
+            return NotFound();
+        }
+
+        if (response.Forbidden)
+        {
+            return Forbid();
+        }
+
+        return Ok(response.Data);
+    }
+
+    /// <summary>
+    /// Streams the document file.
+    /// </summary>
+    /// <param name="id">The document identifier.</param>
+    /// <param name="download">A value indicating whether the file is requested as a download.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The streamed document file or viewable content.</returns>
+    [HttpGet("{id:guid}/file")]
+    [HttpGet("{id:guid}/download", Name = "DownloadDocument")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetFile([FromRoute] Guid id, [FromQuery] bool download, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+
+        if (download && !viewerContext.CanDownload)
+        {
+            return Forbid();
+        }
+
+        DocumentViewerContentResult? response;
+        try
+        {
+            response = await _mediator.Send(new GetDocumentContentQuery(id, viewerContext.ViewerId, viewerContext.TenantId, download), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The client (viewer) aborted the request; it is not a server fault.
+            return new StatusCodeResult(499);
+        }
+
+        if (response is null || !response.Found)
+        {
+            return NotFound();
+        }
+
+        if (response.Forbidden)
+        {
+            return Forbid();
+        }
+
+        return download
+            ? File(response.ContentStream, response.ContentType, response.FileName, enableRangeProcessing: true)
+            : File(response.ContentStream, response.ContentType, enableRangeProcessing: true);
+    }
+
+    /// <summary>Gets the aggregated Repository investigation payload (document, summary, lifecycle, permissions, review info).</summary>
+    [HttpGet("{id:guid}/details")]
+    [ProducesResponseType(typeof(DocumentInvestigationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentInvestigationDto>> GetInvestigationDetails([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentInvestigationQuery(id, viewerContext.CanDownload, viewerContext.TenantId), cancellationToken);
+        return response is null ? NotFound() : Ok(response);
+    }
+
+    /// <summary>Gets extraction summary metrics.</summary>
+    [HttpGet("{id:guid}/summary")]
+    [ProducesResponseType(typeof(RepositorySummaryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<RepositorySummaryDto>> GetSummary([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentSummaryQuery(id, viewerContext.TenantId), cancellationToken);
+        return response is null ? NotFound() : Ok(response);
+    }
+
+    /// <summary>Gets extracted fields with page numbers and bounding boxes.</summary>
+    [HttpGet("{id:guid}/fields")]
+    [ProducesResponseType(typeof(IReadOnlyList<RepositoryFieldDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<RepositoryFieldDto>>> GetFields([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentFieldsQuery(id, viewerContext.TenantId), cancellationToken);
+        return response is null ? NotFound() : Ok(response);
+    }
+
+    /// <summary>Gets the document history, newest first.</summary>
+    [HttpGet("{id:guid}/history")]
+    [ProducesResponseType(typeof(IReadOnlyList<DocumentHistoryEventDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<DocumentHistoryEventDto>>> GetHistory(
+        [FromRoute] Guid id,
+        [FromQuery] string? category,
+        [FromQuery] string? performedBy,
+        [FromQuery] string? eventType,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentHistoryQuery(id, viewerContext.TenantId, category, performedBy, eventType, from, to), cancellationToken);
+        return response is null ? NotFound() : Ok(response);
+    }
+
+    /// <summary>Exports the document history as CSV or JSON.</summary>
+    [HttpGet("{id:guid}/history/export/{format}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExportHistory(
+        [FromRoute] Guid id,
+        [FromRoute] string format,
+        [FromQuery] string? category,
+        [FromQuery] string? performedBy,
+        [FromQuery] string? eventType,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        if (!viewerContext.CanDownload)
+        {
+            return Forbid();
+        }
+
+        var isCsv = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
+        if (!isCsv && !string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+        {
+            return NotFound();
+        }
+
+        var events = await _mediator.Send(new GetDocumentHistoryQuery(id, viewerContext.TenantId, category, performedBy, eventType, from, to), cancellationToken);
+        if (events is null)
+        {
+            return NotFound();
+        }
+
+        // The file content above is the history as it was requested; the export itself is recorded afterwards, so it never appears inside its own file.
+        await _mediator.Send(new RecordExportGeneratedCommand(id, viewerContext.TenantId, ExportAuditRecorder.DocumentHistoryExport, isCsv ? "csv" : "json", viewerContext.ViewerId), cancellationToken);
+
+        if (!isCsv)
+        {
+            return File(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(events, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)), "application/json", $"document-{id}-history.json");
+        }
+
+        static string Csv(string? v)
+        {
+            v ??= string.Empty;
+            if (v.Length > 0 && "=+-@\t\r".Contains(v[0]))
+            {
+                v = "'" + v;
+            }
+
+            return "\"" + v.Replace("\"", "\"\"") + "\"";
+        }
+
+        var sb = new System.Text.StringBuilder("Timestamp,Category,Source,EventType,Description,PerformedBy,CorrelationId,DocumentId,ReviewId,Metadata\n");
+        foreach (var e in events)
+        {
+            sb.Append(string.Join(',', Csv(e.Timestamp.ToString("o")), Csv(e.Category), Csv(e.Source), Csv(e.EventType), Csv(e.Description), Csv(e.User), Csv(e.CorrelationId), Csv(e.DocumentId.ToString()), Csv(e.ReviewId?.ToString()), Csv(System.Text.Json.JsonSerializer.Serialize(e.AdditionalMetadata)))).Append('\n');
+        }
+
+        return File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", $"document-{id}-history.csv");
+    }
+
+    /// <summary>
+    /// Gets metadata required by the document viewer.
+    /// </summary>
+    /// <param name="id">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The viewer metadata.</returns>
+    [HttpGet("{id:guid}/viewer-metadata")]
+    [ProducesResponseType(typeof(DocumentViewerMetadataDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentViewerMetadataDto>> GetViewerMetadata([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentViewerMetadataQuery(id, viewerContext.ViewerId, viewerContext.TenantId, viewerContext.CanDownload), cancellationToken);
+
+        if (response.Forbidden)
+        {
+            return Forbid();
+        }
+
+        if (!response.Found || response.Data is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(response.Data);
+    }
+
+    /// <summary>
+    /// Gets the document viewer workspace.
+    /// </summary>
+    /// <param name="id">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The viewer workspace.</returns>
+    [HttpGet("{id:guid}/workspace")]
+    [ProducesResponseType(typeof(DocumentViewerWorkspaceDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentViewerWorkspaceDto>> GetWorkspace([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentViewerWorkspaceQuery(id, viewerContext.ViewerId, viewerContext.TenantId, viewerContext.CanDownload), cancellationToken);
+
+        if (response.Forbidden)
+        {
+            return Forbid();
+        }
+
+        if (!response.Found || response.Data is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(response.Data);
+    }
+
+    /// <summary>
+    /// Gets the document review workspace.
+    /// </summary>
+    /// <param name="id">The document identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The review workspace.</returns>
+    [HttpGet("{id:guid}/review-workspace")]
+    [ProducesResponseType(typeof(DocumentReviewWorkspaceDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentReviewWorkspaceDto>> GetReviewWorkspace([FromRoute] Guid id, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentReviewWorkspaceQuery(
+            id,
+            viewerContext.ViewerId,
+            viewerContext.TenantId,
+            viewerContext.CanViewReviewWorkspace,
+            viewerContext.CanDownload,
+            viewerContext.CanReview,
+            viewerContext.CanApprove,
+            viewerContext.CanReject,
+            viewerContext.CanEditFields), cancellationToken);
+
+        if (response.Forbidden)
+        {
+            return Forbid();
+        }
+
+        if (response.Conflict)
+        {
+            return Conflict();
+        }
+
+        if (!response.Found || response.Data is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(response.Data);
+    }
+
+    /// <summary>
+    /// Gets the dashboard summary for the active tenant.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The dashboard summary.</returns>
+    [HttpGet("dashboard-summary")]
+    [ProducesResponseType(typeof(ApiResponse<DocumentDashboardSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<DocumentDashboardSummaryDto>>> GetDashboardSummary(CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var response = await _mediator.Send(new GetDocumentDashboardSummaryQuery(viewerContext.TenantId), cancellationToken);
+        return Ok(response);
+    }
+}
+
+/// <summary>
+/// Exposes dashboard summary endpoints.
+/// </summary>
+[ApiController]
+[Authorize]
+[ApiVersion("1.0")]
+[Route("api/v{version:apiVersion}/dashboard")]
+public sealed class DashboardController : ControllerBase
+{
+    private readonly IMediator _mediator;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DashboardController"/> class.
+    /// </summary>
+    /// <param name="mediator">The mediator used to dispatch dashboard queries.</param>
+    public DashboardController(IMediator mediator)
+    {
+        _mediator = mediator;
+    }
+
+    /// <summary>
+    /// Gets the top-level dashboard summary.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The dashboard summary.</returns>
+    [HttpGet]
+    [ProducesResponseType(typeof(ApiResponse<DashboardResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<DashboardResponse>>> GetDashboard(CancellationToken cancellationToken)
+    {
+        var response = await _mediator.Send(new GetDashboardQuery(), cancellationToken);
+        return Ok(response);
+    }
+}

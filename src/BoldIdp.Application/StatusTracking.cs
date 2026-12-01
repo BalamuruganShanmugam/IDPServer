@@ -1,0 +1,96 @@
+using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.DTOs;
+using BoldIdp.Domain.Documents;
+using BoldIdp.Domain.Processing;
+using FluentValidation;
+using MediatR;
+
+namespace BoldIdp.Application.StatusTracking;
+
+public sealed record GetDocumentStatusTrackingQuery(Guid DocumentId) : IRequest<DocumentStatusDto?>;
+
+public sealed record GetProcessingJobProgressQuery(Guid JobId) : IRequest<ProcessingJobProgressDto?>;
+
+public sealed class GetDocumentStatusTrackingQueryValidator : AbstractValidator<GetDocumentStatusTrackingQuery>
+{
+    public GetDocumentStatusTrackingQueryValidator()
+    {
+        RuleFor(x => x.DocumentId).NotEmpty();
+    }
+}
+
+public sealed class GetProcessingJobProgressQueryValidator : AbstractValidator<GetProcessingJobProgressQuery>
+{
+    public GetProcessingJobProgressQueryValidator()
+    {
+        RuleFor(x => x.JobId).NotEmpty();
+    }
+}
+
+public sealed class GetDocumentStatusTrackingQueryHandler : IRequestHandler<GetDocumentStatusTrackingQuery, DocumentStatusDto?>
+{
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetDocumentStatusTrackingQueryHandler(IDocumentRepository documentRepository)
+    {
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<DocumentStatusDto?> Handle(GetDocumentStatusTrackingQuery request, CancellationToken cancellationToken)
+    {
+        var document = await _documentRepository.GetAsync(request.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        return new DocumentStatusDto
+        {
+            DocumentId = document.Id,
+            Status = document.Status,
+            CurrentStage = document.CurrentStage,
+            Progress = document.Progress,
+            LastUpdated = document.UpdatedAtUtc
+        };
+    }
+}
+
+public sealed class GetProcessingJobProgressQueryHandler : IRequestHandler<GetProcessingJobProgressQuery, ProcessingJobProgressDto?>
+{
+    private readonly IProcessingJobRepository _processingJobRepository;
+    private readonly IDocumentRepository _documentRepository;
+
+    public GetProcessingJobProgressQueryHandler(
+        IProcessingJobRepository processingJobRepository,
+        IDocumentRepository documentRepository)
+    {
+        _processingJobRepository = processingJobRepository;
+        _documentRepository = documentRepository;
+    }
+
+    public async Task<ProcessingJobProgressDto?> Handle(GetProcessingJobProgressQuery request, CancellationToken cancellationToken)
+    {
+        var job = await _processingJobRepository.GetAsync(request.JobId, cancellationToken);
+        if (job is null)
+        {
+            return null;
+        }
+
+        var document = await _documentRepository.GetAsync(job.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        return new ProcessingJobProgressDto
+        {
+            JobId = job.JobId,
+            DocumentId = job.DocumentId,
+            Status = job.Status,
+            CurrentStage = job.CurrentStage,
+            Progress = job.Progress,
+            CreatedAtUtc = job.CreatedAtUtc,
+            LastUpdatedUtc = document.UpdatedAtUtc
+        };
+    }
+}

@@ -1,0 +1,3 @@
+name: documentation-gate
+validator: OPENAPI-VALIDATOR.md
+result: blocking

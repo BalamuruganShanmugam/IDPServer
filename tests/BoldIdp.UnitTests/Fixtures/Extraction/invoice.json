@@ -1,0 +1,731 @@
+{
+ "Pages": [
+  {
+   "PageNumber": 1,
+   "Width": 595.0,
+   "Height": 842.0,
+   "PageObjects": [
+    {
+     "Type": "Text",
+     "Bounds": [
+      40.0,
+      12.53397,
+      501.06003,
+      50.966
+     ],
+     "Content": {
+      "Text": "ACME Corporation - INVOICE",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 1,
+       "FontSize": 14.0,
+       "Superscript": false,
+       "Subscript": false
+      },
+      "words": [
+       {
+        "text": "ACME Corporation - INVOICE",
+        "bounds": [
+         95.95966,
+         65.96077,
+         260.1973,
+         18.655579
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": true,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       },
+       {
+        "text": "",
+        "bounds": [
+         53.310925,
+         16.702036,
+         667.7993,
+         18.655584
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 14.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       }
+      ]
+     },
+     "Confidence": 0.4
+    },
+    {
+     "Type": "Table",
+     "Bounds": [
+      69.05945,
+      89.61179,
+      230.86903,
+      47.01338
+     ],
+     "TableFormat": {
+      "Score": 0.7,
+      "Label": "wireless_table"
+     },
+     "Confidence": 0.2,
+     "Rows": [
+      {
+       "Type": "tr",
+       "Rect": [
+        69.02029,
+        89.175766,
+        230.11945,
+        14.21563
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.02029,
+          89.201584,
+          134.37068,
+          14.189812
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Invoice Number:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          202.27417,
+          89.175766,
+          96.86556,
+          14.064833
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 1,
+         "Content": {
+          "Text": "INV-1001",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.1587,
+        103.37659,
+        229.98105,
+        17.87275
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.1587,
+          103.37659,
+          133.35323,
+          17.85942
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Invoice Date:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          202.26294,
+          103.41566,
+          96.87681,
+          17.833681
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 1,
+         "Content": {
+          "Text": "2026-11-01",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.21733,
+        121.22407,
+        229.92241,
+        14.206093
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.21733,
+          121.22407,
+          133.56421,
+          14.206094
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Vendor Name:",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          204.13568,
+          121.36573,
+          95.00405,
+          14.064423
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 1,
+         "Content": {
+          "Text": "Contoso Ltd",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "Type": "Table",
+     "Bounds": [
+      69.07286,
+      178.89221,
+      424.05127,
+      68.97284
+     ],
+     "TableFormat": {
+      "Score": 0.6,
+      "Label": "wireless_table"
+     },
+     "Confidence": 0.7,
+     "Rows": [
+      {
+       "Type": "tr",
+       "Rect": [
+        69.12197,
+        180.78687,
+        423.30075,
+        15.21843
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.12197,
+          180.82164,
+          124.648964,
+          15.183654
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Description",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          192.9359,
+          180.84618,
+          115.352455,
+          15.153631
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 1,
+         "Content": {
+          "Text": "Qty",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          307.72806,
+          180.79399,
+          112.35621,
+          15.191207
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 2,
+         "Content": {
+          "Text": "Unit Price",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          419.4504,
+          180.78687,
+          72.97232,
+          15.057781
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 0,
+         "ColStart": 3,
+         "Content": {
+          "Text": "Amount",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 1,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.21223,
+        195.96216,
+        423.2105,
+        19.439285
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.21223,
+          196.00157,
+          126.487564,
+          19.370455
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Widget A",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          195.46867,
+          196.05272,
+          112.97597,
+          19.296165
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 1,
+         "Content": {
+          "Text": "2",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          308.12424,
+          195.96216,
+          111.55405,
+          19.358189
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 2,
+         "Content": {
+          "Text": "10.00",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          419.6616,
+          195.96625,
+          72.76114,
+          19.435192
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 1,
+         "ColStart": 3,
+         "Content": {
+          "Text": "20.00",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.12197,
+        215.35184,
+        423.30075,
+        18.154129
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.12197,
+          215.35184,
+          125.71077,
+          18.113497
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Widget B",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          194.73883,
+          215.4112,
+          113.678314,
+          18.094778
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 1,
+         "Content": {
+          "Text": "1",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          307.64474,
+          215.36963,
+          111.688614,
+          18.067726
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 2,
+         "Content": {
+          "Text": "15.50",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          419.03732,
+          215.4871,
+          73.38542,
+          17.986534
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 2,
+         "ColStart": 3,
+         "Content": {
+          "Text": "15.50",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      },
+      {
+       "Type": "tr",
+       "Rect": [
+        69.12197,
+        233.45073,
+        423.30075,
+        15.551041
+       ],
+       "Cells": [
+        {
+         "Type": "td",
+         "Rect": [
+          69.12197,
+          233.58969,
+          125.31733,
+          15.412077
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 0,
+         "Content": {
+          "Text": "Widget A",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          196.94597,
+          233.5244,
+          111.57038,
+          15.477363
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 1,
+         "Content": {
+          "Text": "3",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          307.8967,
+          233.45073,
+          111.02216,
+          15.551045
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 2,
+         "Content": {
+          "Text": "10.00",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        },
+        {
+         "Type": "td",
+         "Rect": [
+          418.9276,
+          233.4602,
+          73.49511,
+          15.541556
+         ],
+         "RowSpan": 1,
+         "ColSpan": 1,
+         "RowStart": 3,
+         "ColStart": 3,
+         "Content": {
+          "Text": "30.00",
+          "Style": {
+           "FontName": "Helvetica",
+           "FontStyle": 0,
+           "FontSize": 11.0,
+           "Superscript": false,
+           "Subscript": false
+          }
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "Type": "Text",
+     "Bounds": [
+      69.460434,
+      290.13513,
+      198.9156,
+      10.733813
+     ],
+     "Content": {
+      "Text": "Total Amount: 65.50",
+      "Style": {
+       "FontName": "Helvetica",
+       "FontStyle": 1,
+       "FontSize": 11.0,
+       "Superscript": false,
+       "Subscript": false
+      },
+      "words": [
+       {
+        "text": "Total Amount:",
+        "bounds": [
+         95.95966,
+         388.76898,
+         99.35424,
+         14.657959
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 11.0,
+        "bold": true,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       },
+       {
+        "text": "65.50",
+        "bounds": [
+         319.86554,
+         388.76898,
+         36.680588,
+         14.657957
+        ],
+        "fontName": "Helvetica",
+        "fontSize": 11.0,
+        "bold": false,
+        "italic": false,
+        "superscript": false,
+        "subscript": false
+       }
+      ]
+     },
+     "Confidence": 0.5
+    }
+   ],
+   "FormObjects": []
+  }
+ ]
+}
