@@ -57,14 +57,17 @@ public sealed class CreateReviewCommandHandler : IRequestHandler<CreateReviewCom
     private readonly ITenantReviewConfigurationProvider _configuration;
     private readonly DuplicateActiveReviewGuard _guard;
     private readonly BoldIdp.Application.Reviews.Audit.ReviewEventDrain? _drain;
+    private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
 
     public CreateReviewCommandHandler(
         IReviewRepository reviews,
         IDocumentRepository documents,
         IExtractionSchemaService schemas,
         ITenantReviewConfigurationProvider configuration,
-        BoldIdp.Application.Reviews.Audit.ReviewEventDrain? drain = null)
+        BoldIdp.Application.Reviews.Audit.ReviewEventDrain? drain = null,
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
     {
+        _packages = packages;
         _drain = drain;
         _reviews = reviews;
         _documents = documents;
@@ -78,7 +81,9 @@ public sealed class CreateReviewCommandHandler : IRequestHandler<CreateReviewCom
         var e = request.Event with { TenantId = TenantGuard.EnsureTenant(request.Event.TenantId) };
         var schema = await _schemas.GetSchemaAsync(e.DocumentType, cancellationToken);
         var thresholds = await _configuration.GetAsync(e.TenantId, cancellationToken);
-        var evaluation = ReviewReasonEvaluator.Evaluate(e, schema, thresholds);
+        // FR-7D.4: required fields come from the event's schema package, matched by placement rather than by name.
+        var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, e.SchemaName, cancellationToken);
+        var evaluation = ReviewReasonEvaluator.Evaluate(e, schema, thresholds, package);
         if (!evaluation.RequiresReview)
         {
             return new CreateReviewResult(CreateReviewOutcome.NoReviewRequired, null);
@@ -97,8 +102,9 @@ public sealed class CreateReviewCommandHandler : IRequestHandler<CreateReviewCom
                 return new CreateReviewResult(CreateReviewOutcome.DuplicateActiveReview, null);
             }
 
+            var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, evaluation.Fields, evaluation.Fields);
             var review = Review.Create(e.TenantId, e.DocumentId, e.ExtractionId, documentName, e.DocumentType, e.SchemaName, e.SchemaVersion,
-                evaluation.Reasons, evaluation.Fields, DateTime.UtcNow);
+                evaluation.Reasons, evaluation.Fields, DateTime.UtcNow, scope: scope);
             try
             {
                 await _reviews.SaveAsync(review, cancellationToken);

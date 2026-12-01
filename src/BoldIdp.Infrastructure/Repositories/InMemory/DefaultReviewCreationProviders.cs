@@ -9,7 +9,8 @@ public sealed class PlaceholderExtractionSchemaService : IExtractionSchemaServic
 {
     public string Name => "PlaceholderExtractionSchemaService";
 
-    public string Description => "Placeholder Extraction Schema Service Active: review creation is operating with non-production schema definitions (no required fields).";
+    // Required fields now come from the review's schema package (S005R FR-7D.4); only per-field confidence thresholds remain unconfigured.
+    public string Description => "Placeholder Extraction Schema Service Active: per-field confidence thresholds are not configured, so tenant thresholds apply. Required fields come from schema packages.";
 
     public Task<ExtractionSchema?> GetSchemaAsync(string documentType, CancellationToken cancellationToken) =>
         Task.FromResult<ExtractionSchema?>(null);

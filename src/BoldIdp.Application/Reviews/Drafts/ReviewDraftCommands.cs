@@ -110,7 +110,10 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
             }
 
             ReviewConcurrencyGuard.EnsureRowVersion(review, request.RowVersion);
-            review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage);
+            // FR-7D.4: the stored counts the queue shows cover only the fields the reviewer sees.
+            var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+            var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
+            review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage, scope);
             await _reviews.UpdateAsync(review, cancellationToken);
             await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
             _logger.LogInformation(

@@ -155,7 +155,8 @@ public sealed class Review
         IEnumerable<ReviewReason> reasons,
         IEnumerable<DocumentExtractionField> extractionFields,
         DateTime now,
-        Guid? id = null)
+        Guid? id = null,
+        ReviewFieldScope? scope = null)
     {
         var distinct = reasons.Distinct().ToList();
         if (distinct.Count == 0)
@@ -168,6 +169,8 @@ public sealed class Review
         var snapshot = extractionFields.Select(CloneNormalized).ToList();
 
         var review = new Review(id ?? Guid.NewGuid(), tenantId, documentId, extractionId, documentName, documentType, schemaName, schemaVersion, primary, ordered, snapshot, now);
+        // FR-7D.4: the stored counts (queue issue count and confidence) cover only the fields the reviewer sees.
+        if (scope is not null) review.RefreshSummary(scope);
         review.Raise(new ReviewCreated(review.Id, tenantId, documentId, extractionId, primary, ordered, review.GetSummary(), now));
         return review;
     }
@@ -264,7 +267,8 @@ public sealed class Review
     }
 
     /// <summary>Persists partial progress (S-004R §2.3). Requires an unexpired lock owned by the caller; extends it.</summary>
-    public void SaveDraft(Guid reviewerId, IEnumerable<FieldChange> changes, string? notes, TimeSpan lockDuration, DateTime now, bool canManage = false)
+    public void SaveDraft(Guid reviewerId, IEnumerable<FieldChange> changes, string? notes, TimeSpan lockDuration, DateTime now, bool canManage = false,
+        ReviewFieldScope? scope = null)
     {
         EnsureCanWrite(reviewerId, now, requireInReview: false, "save a draft", canManage);
 
@@ -315,7 +319,7 @@ public sealed class Review
 
         DraftData = new ReviewDraftData(merged, notes);
         Notes = notes;
-        RefreshSummary();
+        RefreshSummary(scope);
 
         var effectiveAfter = GetEffectiveFields().ToDictionary(f => f.Id);
         foreach (var id in incoming.Select(c => c.FieldId).Distinct())
@@ -332,12 +336,13 @@ public sealed class Review
     /// InReview -> Approved (S-004R §2.5, §1.5). <paramref name="requiredFieldNames"/> is supplied by the
     /// extraction schema service, which owns required-field determination; the review module does not define it.
     /// </summary>
-    /// <param name="reviewScope">
-    /// Ids of the fields the reviewer sees (the schema's fields, S005R FR-7D.3). A field outside it that is still NeedsReview does not
-    /// block approval, because the reviewer cannot see it to resolve it. Null: every field is in scope (behaviour before FR-7D.3).
+    /// <param name="scope">
+    /// The review's fields as its schema sees them (FR-7D.3, FR-7D.4): only visible fields block while NeedsReview, required ones
+    /// block while unresolved, and the stored summary covers visible fields only. Null: name-based required fields and every field
+    /// in scope (behaviour before FR-7D.3).
     /// </param>
     public void Approve(Guid reviewerId, IEnumerable<FieldChange>? changes, string? notes, IReadOnlyCollection<string> requiredFieldNames, DateTime now, bool canManage = false,
-        IReadOnlySet<Guid>? reviewScope = null)
+        ReviewFieldScope? scope = null)
     {
         EnsureCanWrite(reviewerId, now, requireInReview: true, "approve", canManage);
 
@@ -356,13 +361,13 @@ public sealed class Review
             merged[change.FieldId] = Resolve(change, originals[change.FieldId], existing);
         }
 
-        var unresolved = FindUnresolvedRequiredFields(merged, requiredFieldNames, reviewScope);
+        var unresolved = FindUnresolvedRequiredFields(merged, requiredFieldNames, scope);
         if (unresolved.Count > 0)
         {
             throw new ReviewDomainException(
                 ReviewFailureKind.Validation,
                 "Review cannot be approved while required fields are unresolved.",
-                unresolvedFields: unresolved.Select(f => ToBlocker(f, requiredFieldNames)).ToList());
+                unresolvedFields: unresolved.Select(f => ToBlocker(f, requiredFieldNames, scope)).ToList());
         }
 
         var approved = BuildEffective(merged, approving: true);
@@ -383,7 +388,7 @@ public sealed class Review
         Notes = notes ?? Notes;
         Lock = null;
         UpdatedAt = now;
-        var approvedSummary = ReviewSummaryCalculator.Calculate(approved);
+        var approvedSummary = ReviewSummaryCalculator.Calculate(scope is null ? approved : approved.Where(f => scope.Visible.Contains(f.Id)).ToList());
         IssueCount = approvedSummary.IssueCount;
         OverallConfidence = approvedSummary.OverallConfidence;
         Raise(new ReviewCompleted(Id, TenantId, reviewerId, DocumentId, now));
@@ -440,16 +445,18 @@ public sealed class Review
     /// What stops this review from being approved, judged only on the persisted draft state (IDP-RV-003). Approval and the workspace
     /// both use this, so what a reviewer sees as "remaining" is exactly what approval enforces.
     /// </summary>
-    public IReadOnlyList<UnresolvedRequiredField> GetApprovalBlockers(IReadOnlyCollection<string> requiredFieldNames, IReadOnlySet<Guid>? reviewScope = null) =>
-        FindUnresolvedRequiredFields(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>(), requiredFieldNames, reviewScope)
-            .Select(f => ToBlocker(f, requiredFieldNames))
+    public IReadOnlyList<UnresolvedRequiredField> GetApprovalBlockers(IReadOnlyCollection<string> requiredFieldNames, ReviewFieldScope? scope = null) =>
+        FindUnresolvedRequiredFields(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>(), requiredFieldNames, scope)
+            .Select(f => ToBlocker(f, requiredFieldNames, scope))
             .ToList();
 
-    private static UnresolvedRequiredField ToBlocker(DocumentExtractionField f, IReadOnlyCollection<string> required) =>
-        new(f.FieldName, !string.IsNullOrEmpty(f.FieldValue), required.Contains(f.FieldName, StringComparer.OrdinalIgnoreCase));
+    private static UnresolvedRequiredField ToBlocker(DocumentExtractionField f, IReadOnlyCollection<string> required, ReviewFieldScope? scope) =>
+        new(f.FieldName, !string.IsNullOrEmpty(f.FieldValue),
+            required.Contains(f.FieldName, StringComparer.OrdinalIgnoreCase)
+            || (scope is not null && (scope.Required.Contains(f.Id) || scope.MissingRequired.Contains(f.FieldName, StringComparer.OrdinalIgnoreCase))));
 
     private IReadOnlyList<DocumentExtractionField> FindUnresolvedRequiredFields(IReadOnlyDictionary<Guid, FieldChange> merged, IReadOnlyCollection<string> requiredFieldNames,
-        IReadOnlySet<Guid>? reviewScope = null)
+        ReviewFieldScope? scope = null)
     {
         var required = new HashSet<string>(requiredFieldNames, StringComparer.OrdinalIgnoreCase);
         var effective = BuildEffective(merged, approving: false);
@@ -464,9 +471,21 @@ public sealed class Review
             .Select(n => new DocumentExtractionField { FieldName = n, ValidationStatus = nameof(FieldValidationStatus.Missing) }));
 
         // A field still flagged NeedsReview has not been validated or corrected by a human, so it blocks approval even when optional.
+        if (scope is not null)
+        {
+            // FR-7D.4: schema-required fields matched by id (table cells included), then required schema fields never extracted.
+            unresolved.AddRange(effective.Where(f => scope.Required.Contains(f.Id)
+                && (string.IsNullOrEmpty(f.FieldValue)
+                    || ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) is FieldValidationStatus.NeedsReview or FieldValidationStatus.Missing)
+                && unresolved.All(u => u.Id != f.Id)));
+            unresolved.AddRange(scope.MissingRequired
+                .Where(n => unresolved.All(u => !string.Equals(u.FieldName, n, StringComparison.OrdinalIgnoreCase)))
+                .Select(n => new DocumentExtractionField { FieldName = n, ValidationStatus = nameof(FieldValidationStatus.Missing) }));
+        }
+
         // Only fields the reviewer can see count (FR-7D.3); required fields above always count.
         unresolved.AddRange(effective.Where(f => ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) == FieldValidationStatus.NeedsReview
-            && (reviewScope is null || reviewScope.Contains(f.Id))
+            && (scope is null || scope.Visible.Contains(f.Id))
             && unresolved.All(u => u.Id != f.Id)));
         return unresolved;
     }
@@ -606,9 +625,10 @@ public sealed class Review
         }
     }
 
-    private void RefreshSummary()
+    private void RefreshSummary(ReviewFieldScope? scope = null)
     {
-        var summary = GetSummary();
+        var effective = GetEffectiveFields();
+        var summary = ReviewSummaryCalculator.Calculate(scope is null ? effective : effective.Where(f => scope.Visible.Contains(f.Id)).ToList());
         IssueCount = summary.IssueCount;
         OverallConfidence = summary.OverallConfidence;
     }

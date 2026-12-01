@@ -25,7 +25,13 @@ public static class RequiredFieldResolver
 /// <summary>Evaluates the §1.4 reasons from the event, schema and tenant thresholds. Precedence is applied by <see cref="Review.Create"/>.</summary>
 public static class ReviewReasonEvaluator
 {
-    public static ReviewCreationEvaluation Evaluate(ExtractionCompletedEvent e, ExtractionSchema? schema, ReviewThresholds thresholds)
+    /// <param name="package">
+    /// The enabled package of the event's schema (FR-7D.4). When given, its required fields are matched by placement, not by name:
+    /// an unresolved required field (table cells included) becomes Missing, and a required field with no extracted value is added
+    /// as an empty Missing field under its schema name, which the reviewer then fills in.
+    /// </param>
+    public static ReviewCreationEvaluation Evaluate(ExtractionCompletedEvent e, ExtractionSchema? schema, ReviewThresholds thresholds,
+        BoldIdp.Domain.SchemaPackages.SchemaPackage? package = null)
     {
         var fields = e.Fields.Select(f => new DocumentExtractionField
         {
@@ -61,6 +67,26 @@ public static class ReviewReasonEvaluator
             else
             {
                 field.ValidationStatus = nameof(FieldValidationStatus.Missing);
+            }
+        }
+
+        if (package is not null)
+        {
+            var placements = BoldIdp.Application.Reviews.Workspace.ReviewFieldStructure.Place(fields.Select(f => f.FieldName).ToList(), package.Schema);
+            for (var i = 0; i < fields.Count; i++)
+            {
+                if (placements[i].Required && RequiredFieldResolver.IsUnresolvedAtCreation(fields[i]))
+                {
+                    missingRequired = true;
+                    fields[i].ValidationStatus = nameof(FieldValidationStatus.Missing);
+                }
+            }
+
+            var placed = placements.Where(p => p.SchemaPath is not null).Select(p => p.SchemaPath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, _) in BoldIdp.Application.Reviews.Workspace.ReviewFieldStructure.RequiredWithoutRows(package.Schema).Where(r => !r.Paths.Any(placed.Contains)))
+            {
+                missingRequired = true;
+                fields.Add(new DocumentExtractionField { ExtractionId = e.ExtractionId, FieldName = name, ValidationStatus = nameof(FieldValidationStatus.Missing) });
             }
         }
 

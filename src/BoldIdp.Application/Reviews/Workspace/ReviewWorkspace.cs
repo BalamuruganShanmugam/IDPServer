@@ -165,7 +165,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         // Rows are numbered over every extracted field, then only the schema's fields are sent (FR-7D.3).
         var placements = package is null ? null : ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
         var scope = ReviewScope.Resolve(package, effective, review.OriginalFields);
-        bool InScope(DocumentExtractionField f) => scope is null || scope.Contains(f.Id);
+        bool InScope(DocumentExtractionField f) => scope is null || scope.Visible.Contains(f.Id);
         var fields = effective
             .Select((f, i) => (Field: f, Index: i))
             .Where(x => InScope(x.Field))
@@ -200,7 +200,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
     }
 
     // Same inputs as the approve call: the schema's required fields plus the persisted draft. Terminal reviews have nothing left to approve.
-    private async Task<ReviewApprovalDto?> BuildApprovalAsync(Review review, IReadOnlySet<Guid>? scope, CancellationToken cancellationToken)
+    private async Task<ReviewApprovalDto?> BuildApprovalAsync(Review review, BoldIdp.Domain.Reviews.ReviewFieldScope? scope, CancellationToken cancellationToken)
     {
         if (review.IsTerminal)
         {

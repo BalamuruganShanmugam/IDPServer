@@ -86,6 +86,40 @@ public static class ReviewFieldStructure
         }).ToList();
     }
 
+    /// <summary>
+    /// Required schema fields that must have an extracted field (FR-7D.4): required simple fields outside tables and repeating
+    /// groups. Tables are not listed: rows cannot be added in review, so a required table is enforced through its required columns
+    /// on the rows that exist. <c>Name</c> is the schema name used for a Missing field.
+    /// </summary>
+    public static IReadOnlyList<(string Name, IReadOnlyList<string> Paths)> RequiredWithoutRows(SchemaDefinition schema)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        var result = new List<(string, IReadOnlyList<string>)>();
+        void Walk(IReadOnlyList<FieldDefinition> fields, string? parent, bool inRepeating)
+        {
+            foreach (var field in fields)
+            {
+                var path = parent is null ? field.Name : $"{parent}.{field.Name}";
+                if (field.DataType == FieldDataType.Table)
+                {
+                    continue;
+                }
+
+                if (field.DataType == FieldDataType.Object)
+                {
+                    Walk(field.Children, path, inRepeating || field.MultipleItems);
+                }
+                else if (field.Required && !inRepeating)
+                {
+                    result.Add((field.Name, [path]));
+                }
+            }
+        }
+
+        Walk(schema.Fields, null, false);
+        return result;
+    }
+
     // Repeats: a table column, a multiple-items field, or a member of a repeating group (each value is one row or item).
     private static void Collect(IReadOnlyList<FieldDefinition> fields, string? parent, bool inRepeating, List<Leaf> leaves)
     {
