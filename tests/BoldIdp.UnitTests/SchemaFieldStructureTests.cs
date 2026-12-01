@@ -116,6 +116,22 @@ public sealed class SchemaFieldStructureTests
     }
 
     [Fact]
+    public void Nesting_Allows_Three_Levels_As_In_Abbyy()
+    {
+        // Level 1 repeating group, level 2 table, level 3 columns.
+        Assert.Empty(Check(Group("Accounts", 1, true, Table("Transactions", 1, Leaf("Date", 1, FieldDataType.Date)))));
+        Assert.Contains(Check(Group("A", 1, false, Group("B", 1, false, Group("C", 1, false, Leaf("D", 1))))), e => e.Contains("'A.B.C.D' is nested too deeply"));
+    }
+
+    [Fact]
+    public void A_Repeating_Group_Inside_A_Group_Cannot_Hold_Repeating_Content()
+    {
+        var inner = Group("Children", 1, true, Leaf("Name", 1), Leaf("Nicknames", 2, multiple: true));
+        Assert.Contains(Check(Group("Family", 1, false, inner)), e => e.Contains("'Family.Children.Nicknames': a repeating group inside another group"));
+        Assert.Empty(Check(Group("Family", 1, false, Group("Children", 1, true, Leaf("Name", 1)))));
+    }
+
+    [Fact]
     public void Definition_Checks_Include_Structure() =>
         Assert.Contains(SchemaDefinitionChecks.Check(new SchemaDefinition("Invoice Processing", "Invoice", [Table("LineItems", 1)])),
             e => e.Contains("needs at least one column"));

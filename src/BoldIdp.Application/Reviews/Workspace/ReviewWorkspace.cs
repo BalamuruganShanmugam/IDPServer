@@ -48,7 +48,11 @@ public sealed record ReviewWorkspaceRejectionDto(Guid RejectedBy, DateTime Rejec
 
 public sealed record ReviewWorkspaceViewerDto(string DocumentUrl, string? ContentType, int PageCount, string CoordinateUnit, string? ServedContentType = null, string? ViewerDocumentUrl = null, bool IsConvertedToPdf = false);
 
-/// <summary>The extraction field shape (S-004R §1.2). Confidence is 0-100; IsModified is true once a reviewer changed the value.</summary>
+/// <summary>
+/// The extraction field shape (S-004R §1.2). Confidence is 0-100; IsModified is true once a reviewer changed the value.
+/// SchemaPath, RowIndex and Required place the field on the package schema (<see cref="ReviewFieldStructure"/>); they are null/false
+/// when the review has no enabled package or the field matches no schema field.
+/// </summary>
 public sealed record ReviewWorkspaceFieldDto(
     Guid FieldId,
     string FieldName,
@@ -59,7 +63,10 @@ public sealed record ReviewWorkspaceFieldDto(
     string ValidationStatus,
     LocationMetadata? LocationMetadata,
     bool IsModified = false,
-    string? ReviewState = null);
+    string? ReviewState = null,
+    string? SchemaPath = null,
+    int? RowIndex = null,
+    bool Required = false);
 
 /// <summary>A field that currently blocks approval. <c>Reason</c> is NoValue or NeedsReview.</summary>
 public sealed record ReviewApprovalBlockerDto(string FieldName, string Reason, bool Required);
@@ -82,7 +89,8 @@ public sealed record ReviewWorkspaceResponse(
     ReviewWorkspaceViewerDto Viewer,
     IReadOnlyList<ReviewWorkspaceFieldDto> Fields,
     ReviewWorkspaceValidationDto? Validation = null,
-    ReviewApprovalDto? Approval = null);
+    ReviewApprovalDto? Approval = null,
+    IReadOnlyList<ReviewSchemaNodeDto>? Structure = null);
 
 /// <summary>A stored validation rule the field fails. Severity is error, warning or info.</summary>
 public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string RuleId, string Code, string Severity, string Message);
@@ -153,7 +161,9 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var effective = review.GetEffectiveFields();
         var parsed = effective.Select(f => ParseLocation(f.LocationMetadata)).ToList();
         var unit = ViewerCoordinates.UnitFor(document?.ContentType, parsed);
-        var fields = effective.Select((f, i) => ToField(f, unit == ViewerCoordinates.Normalized && parsed[i] is { } l ? ViewerCoordinates.Normalize(l) : parsed[i])).ToList();
+        var package = await FindPackageAsync(review, cancellationToken);
+        var placements = package is null ? null : ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
+        var fields = effective.Select((f, i) => ToField(f, unit == ViewerCoordinates.Normalized && parsed[i] is { } l ? ViewerCoordinates.Normalize(l) : parsed[i], placements?[i])).ToList();
         var summary = ReviewSummaryDto.From(ReviewSummaryCalculator.Calculate(effective));
 
         var lockDto = review.Lock is { } l && !l.IsExpired(now)
@@ -178,7 +188,8 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
             review is { RejectedBy: { } rb, RejectedAt: { } ra } ? new ReviewWorkspaceRejectionDto(rb, DateTime.SpecifyKind(ra, DateTimeKind.Utc), review.RejectionReason, review.RejectionComments) : null,
             classification is { } cc ? ConfidenceScale.ToPercent(cc) : null);
 
-        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, await BuildValidationAsync(review, effective, cancellationToken), await BuildApprovalAsync(review, cancellationToken));
+        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, effective), await BuildApprovalAsync(review, cancellationToken),
+            package is null ? null : ReviewFieldStructure.Nodes(package.Schema));
     }
 
     // Same inputs as the approve call: the schema's required fields plus the persisted draft. Terminal reviews have nothing left to approve.
@@ -194,22 +205,26 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         return ReviewApprovalDto.From(review.GetApprovalBlockers(required));
     }
 
-    // Re-evaluates the stored rules against the current (possibly edited) values, so fixing a field clears its issue.
-    private async Task<ReviewWorkspaceValidationDto?> BuildValidationAsync(Review review, IReadOnlyList<DocumentExtractionField> effective, CancellationToken cancellationToken)
+    // The enabled package of the review's schema: its rules drive validation and its schema the data form's structure.
+    private async Task<BoldIdp.Domain.SchemaPackages.SchemaPackage?> FindPackageAsync(Review review, CancellationToken cancellationToken)
     {
         if (_packages is null || string.IsNullOrWhiteSpace(review.SchemaName))
         {
             return null;
         }
 
-        var record = (await _packages.ListAsync(false, cancellationToken))
-            .FirstOrDefault(r => r.Package.Enabled && string.Equals(r.Package.SchemaName, review.SchemaName, StringComparison.OrdinalIgnoreCase));
-        if (record is null)
+        return (await _packages.ListAsync(false, cancellationToken))
+            .FirstOrDefault(r => r.Package.Enabled && string.Equals(r.Package.SchemaName, review.SchemaName, StringComparison.OrdinalIgnoreCase))?.Package;
+    }
+
+    // Re-evaluates the stored rules against the current (possibly edited) values, so fixing a field clears its issue.
+    private static ReviewWorkspaceValidationDto? BuildValidation(BoldIdp.Domain.SchemaPackages.SchemaPackage? package, IReadOnlyList<DocumentExtractionField> effective)
+    {
+        if (package is null)
         {
             return null;
         }
 
-        var package = record.Package;
         var inputs = effective.Select(f => new BoldIdp.Application.SchemaPackages.ValidationFieldInput(f.FieldName, f.FieldValue, f.Confidence)).ToArray();
         var issues = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(package.ValidationRules, inputs)
             .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message))
@@ -221,9 +236,10 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
             settings.BlockExportOnValidationFailure && hasError, issues.Count, issues);
     }
 
-    private static ReviewWorkspaceFieldDto ToField(DocumentExtractionField f, LocationMetadata? location) => new(
+    private static ReviewWorkspaceFieldDto ToField(DocumentExtractionField f, LocationMetadata? location, ReviewFieldPlacement? placement) => new(
         f.Id, f.FieldName, string.IsNullOrEmpty(f.FieldValue) ? null : f.FieldValue, ConfidenceScale.ToPercent(f.Confidence), f.Source, f.PageNumber,
-        f.ValidationStatus, location, ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) == FieldValidationStatus.Modified, ReviewState(f));
+        f.ValidationStatus, location, ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) == FieldValidationStatus.Modified, ReviewState(f),
+        placement?.SchemaPath, placement?.RowIndex, placement?.Required ?? false);
 
     /// <summary>
     /// Field-level review lifecycle derived from stored state: AutoAccepted (accepted by threshold, untouched), NeedsReview,

@@ -8,7 +8,8 @@ namespace BoldIdp.Domain.SchemaPackages;
 /// <item>A Table has at least one column. Columns are simple fields: no tables, groups or nested columns, and no
 /// "Allow multiple items", because each cell holds one value and the rows already repeat. A table itself cannot allow multiple items.</item>
 /// <item>A Group (<see cref="FieldDataType.Object"/>) has at least one member, and its members can be fields, tables or groups.
-/// A group can allow multiple items (a repeating group).</item>
+/// A group can allow multiple items (a repeating group). A repeating group nested inside another group cannot hold tables,
+/// repeating groups or multiple-items fields.</item>
 /// <item>Every other type is a simple field and has no children.</item>
 /// </list>
 /// Names are unique among siblings (case-insensitive) and are referenced by dotted path, such as <c>LineItems.Quantity</c>.
@@ -16,8 +17,8 @@ namespace BoldIdp.Domain.SchemaPackages;
 /// </summary>
 public static class SchemaFieldStructure
 {
-    /// <summary>Levels of nesting allowed, counting the top level.</summary>
-    public const int MaxDepth = 5;
+    /// <summary>Levels of nesting allowed, counting the top level and table columns (ABBYY Vantage: at most 3).</summary>
+    public const int MaxDepth = 3;
 
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
 
@@ -56,6 +57,9 @@ public static class SchemaFieldStructure
                 break;
             case FieldDataType.Object:
                 if (field.Children.Count == 0) errors.Add($"Group '{path}' needs at least one field.");
+                if (field.MultipleItems && depth >= 2)
+                    foreach (var child in field.Children.Where(c => c.DataType == FieldDataType.Table || c.MultipleItems || c.DataType == FieldDataType.Array))
+                        errors.Add($"'{path}.{child.Name}': a repeating group inside another group cannot hold tables, repeating groups or multiple-items fields.");
                 break;
             default:
                 if (field.Children.Count > 0) errors.Add($"Field '{path}' is a {field.DataType.ToString().ToLowerInvariant()} field and cannot have columns or child fields.");
