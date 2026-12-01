@@ -48,9 +48,9 @@ public static class SchemaFieldMetadata
     public static IReadOnlyList<string> Check(SchemaDefinition schema)
     {
         ArgumentNullException.ThrowIfNull(schema);
-        return schema.Fields
-            .Where(f => f.DisplayName.Length > MaxDisplayNameLength)
-            .Select(f => $"Display name of field '{f.Name}' exceeds {MaxDisplayNameLength} characters.")
+        return SchemaFieldStructure.Flatten(schema.Fields)
+            .Where(x => x.Field.DisplayName.Length > MaxDisplayNameLength)
+            .Select(x => $"Display name of field '{x.Path}' exceeds {MaxDisplayNameLength} characters.")
             .ToArray();
     }
 
@@ -64,8 +64,17 @@ public static class SchemaFieldMetadata
         var node = JsonNode.Parse(schemaJson);
         if (node is not JsonObject root || root["fields"] is not JsonArray fields) return schemaJson;
 
+        FillMissingDataTypes(fields);
+        return root.ToJsonString();
+    }
+
+    // Columns of a table and members of a group get the same treatment as top-level fields.
+    private static void FillMissingDataTypes(JsonArray fields)
+    {
         foreach (var field in fields.OfType<JsonObject>())
         {
+            if (field["children"] is JsonArray children) FillMissingDataTypes(children);
+
             var missing = !field.TryGetPropertyValue("dataType", out var value)
                 || value is null
                 || (value is JsonValue v && v.TryGetValue<string>(out var s) && string.IsNullOrWhiteSpace(s));
@@ -75,7 +84,5 @@ public static class SchemaFieldMetadata
             var type = InferType(name);
             field["dataType"] = type.ToString().ToLowerInvariant();
         }
-
-        return root.ToJsonString();
     }
 }

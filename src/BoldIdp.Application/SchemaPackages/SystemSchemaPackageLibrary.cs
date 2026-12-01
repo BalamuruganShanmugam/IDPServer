@@ -32,7 +32,7 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
             ["PONumber", "SupplierName", "TotalAmount"],
             ["purchase order", "po number", "supplier", "buyer", "delivery date"], 0.70),
         new("system.bank-statements", "Bank Statements", "Bank Statement",
-            ["AccountNumber", "AccountName", "StatementPeriod", "OpeningBalance", "ClosingBalance", "TransactionDate", "TransactionAmount", "Transactions", "BankName", "AccountHolderAddress", "Currency", "StatementStartDate", "StatementEndDate"],
+            ["AccountNumber", "AccountName", "StatementPeriod", "OpeningBalance", "ClosingBalance", "Transactions", "BankName", "AccountHolderAddress", "Currency", "StatementStartDate", "StatementEndDate"],
             ["AccountNumber", "ClosingBalance"],
             ["statement", "account", "opening balance", "closing balance", "transaction"], 0.70),
         new("system.receipt-processing", "Receipt Processing", "Receipt",
@@ -69,7 +69,7 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
 
     private static SchemaPackage Build(Row r)
     {
-        var fields = r.Fields.Select((name, i) => Field(name, i + 1, r.Required.Contains(name))).ToArray();
+        var fields = r.Fields.Select((name, i) => WithColumns(r.Type, Field(name, i + 1, r.Required.Contains(name)))).ToArray();
         var schema = new SchemaDefinition(r.Schema, r.Type, fields, DefaultRules(r.Type));
 
         var seed = ClassifierSeed(r.Type);
@@ -120,6 +120,36 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
         ],
         _ => []
     };
+
+    /// <summary>
+    /// Columns of the library's tables (FR-7D.1). A table without columns cannot be saved, so every system table ships with the
+    /// columns its documents usually carry. Tenants edit or extend them in their own copy.
+    /// </summary>
+    private static FieldDefinition WithColumns(string documentType, FieldDefinition field)
+    {
+        if (field.DataType != FieldDataType.Table) return field;
+        (string Name, FieldDataType Type, bool Required)[] columns = (documentType, field.Name) switch
+        {
+            ("Bank Statement", "Transactions") =>
+            [
+                ("Date", FieldDataType.Date, true), ("Description", FieldDataType.String, false),
+                ("Amount", FieldDataType.Currency, true), ("Balance", FieldDataType.Currency, false)
+            ],
+            ("Receipt", _) =>
+            [
+                ("Description", FieldDataType.String, true), ("Quantity", FieldDataType.Number, false),
+                ("UnitPrice", FieldDataType.Currency, false), ("Amount", FieldDataType.Currency, true)
+            ],
+            _ =>
+            [
+                ("ItemCode", FieldDataType.String, false), ("Description", FieldDataType.String, true), ("Quantity", FieldDataType.Number, false),
+                ("UnitPrice", FieldDataType.Currency, false), ("Amount", FieldDataType.Currency, true)
+            ]
+        };
+        var children = columns.Select((c, i) => new FieldDefinition(c.Name, c.Type, c.Required, null, null, null, i + 1)).ToArray();
+        return new FieldDefinition(field.Name, field.DataType, field.Required, field.Hints, field.Pattern, field.AllowedValues, field.DisplayOrder,
+            field.DisplayName, multipleItems: false, children: children);
+    }
 
     private static FieldDefinition Field(string name, int order, bool required)
     {

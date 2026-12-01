@@ -24,6 +24,7 @@ public static class SchemaDefinitionChecks
             catch (ArgumentException) { errors.Add($"Invalid pattern for field: {f.Name}"); }
         }
 
+        errors.AddRange(SchemaFieldStructure.Check(schema));
         errors.AddRange(SchemaRuleChecks.Check(schema));
         return errors;
     }

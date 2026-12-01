@@ -131,7 +131,9 @@ public sealed record UpdateSchemaFieldRequest(
     string? Pattern,
     IReadOnlyList<string>? AllowedValues,
     int? DisplayOrder,
-    string? DisplayName = null);
+    string? DisplayName = null,
+    bool? MultipleItems = null,
+    IReadOnlyList<FieldDefinition>? Children = null);
 
 public sealed record AddKeywordRequest(KeywordDefinition Keyword);
 public sealed record UpdateKeywordRequest(string? Term, double? Weight);
@@ -369,7 +371,9 @@ public sealed record UpdateSchemaFieldArtifactChange(string FieldId, UpdateSchem
             Request.AllowedValues ?? existing.AllowedValues,
             Request.DisplayOrder ?? existing.DisplayOrder,
             // A renamed field keeps a custom label; a label that was just the generated one follows the new name.
-            Request.DisplayName ?? (existing.DisplayName == SchemaFieldMetadata.DisplayNameFrom(existing.Name) ? null : existing.DisplayName));
+            Request.DisplayName ?? (existing.DisplayName == SchemaFieldMetadata.DisplayNameFrom(existing.Name) ? null : existing.DisplayName),
+            Request.MultipleItems ?? existing.MultipleItems,
+            Request.Children ?? existing.Children);
 
         if (!string.Equals(existing.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)
             && fields.Where((_, i) => i != index).Any(x => string.Equals(x.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)))
@@ -766,6 +770,7 @@ internal static class PackageRules
         if (p.Schema.Fields.Count == 0)
             errors.Add("A schema needs at least one field.");
         errors.AddRange(SchemaFieldMetadata.Check(p.Schema));
+        errors.AddRange(SchemaFieldStructure.Check(p.Schema));
         errors.AddRange(SchemaRuleChecks.Check(p.Schema));
         errors.AddRange(ClassifierDefinitionChecks.Check(p.Classifier));
         errors.AddRange(LlmEscalationRules.Check(p.Classifier.LlmEscalation.Enabled, p.Classifier.LlmEscalation.Threshold, p.Classifier.LlmEscalation.Provider));

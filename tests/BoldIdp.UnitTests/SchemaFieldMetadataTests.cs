@@ -115,8 +115,11 @@ public sealed class SchemaFieldMetadataTests
         var bank = lib.FindByDocumentType("Bank Statement")!.Schema.Fields.ToDictionary(f => f.Name);
         Assert.Equal("Opening Balance", bank["OpeningBalance"].DisplayName);
         Assert.Equal(FieldDataType.Currency, bank["OpeningBalance"].DataType);
-        Assert.Equal(FieldDataType.Date, bank["TransactionDate"].DataType);
-        Assert.Equal(FieldDataType.Currency, bank["TransactionAmount"].DataType);
+        // Transaction values are columns of the Transactions table (FR-7D.1), not top-level fields.
+        Assert.False(bank.ContainsKey("TransactionDate"));
+        var columns = bank["Transactions"].Children.ToDictionary(c => c.Name);
+        Assert.Equal(FieldDataType.Date, columns["Date"].DataType);
+        Assert.Equal(FieldDataType.Currency, columns["Amount"].DataType);
 
         var inv = lib.FindByDocumentType("Invoice")!.Schema.Fields.ToDictionary(f => f.Name);
         Assert.Equal(FieldDataType.Currency, inv["TaxAmount"].DataType);

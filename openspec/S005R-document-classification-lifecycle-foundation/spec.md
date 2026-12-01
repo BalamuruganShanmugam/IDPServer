@@ -158,6 +158,16 @@ Persist on `DocumentContext`: `SchemaName` (string, max 128) and `SchemaVersion`
 ### FR-7D Schema Definition Contract (`schema.json`)
 Contains: `Fields[]` with `Name`, `DataType` (`string|number|decimal|integer|date|boolean|currency|table`), `Required`, `Hints[]`, `Pattern` (regex, optional), `AllowedValues[]` (optional), `DisplayOrder`. Field names unique within a schema (case-insensitive). The server is always the source of truth; the client renders and edits but does not define structure. No validation-rule execution (future Validation Rules Engine adds an optional `Rules` part additively).
 
+### FR-7D.1 Tables, Groups and Multiple Items (ABBYY Vantage field model)
+Each field also has `MultipleItems` (bool, default `false`) and `Children` (list of fields, default empty). Both are optional in `schema.json`, so packages saved before them load unchanged.
+1. **Simple field** (every type except `table`, `object`): may set `MultipleItems` ("Allow multiple items", for example several PO numbers). Has no children.
+2. **Table** (`table`): `Children` are its columns, at least one. A column is a simple field with every field property except `MultipleItems`; tables, groups and `array` cannot be columns. The table itself cannot set `MultipleItems`, because its rows repeat.
+3. **Group** (`object`, shown as "Group"): `Children` are fields, tables or groups, at least one. May set `MultipleItems` (a repeating group).
+4. Names are unique among siblings (case-insensitive), cannot contain `.`, and are referenced by dotted path (`LineItems.Quantity`). Display order is unique within each parent. Patterns and display-name length are checked at every level. At most 5 levels of nesting.
+5. These rules (`SchemaFieldStructure`) run on every package save and in `SchemaDefinitionChecks`. Import fills missing column types by inference, as for top-level fields.
+6. System tables ship with columns (FR-7O): Invoice and Purchase Order `LineItems` = ItemCode, Description, Quantity, UnitPrice, Amount; Receipt `LineItems` = Description, Quantity, UnitPrice, Amount; Bank Statement `Transactions` = Date, Description, Amount, Balance.
+7. `array` remains accepted for existing packages; new fields use `MultipleItems` on a simple type instead.
+
 ### FR-7E Classifier Definition Contract (`classifier.json`)
 Contains: `Keywords[]` (term, optional weight), `RegexPatterns[]`, `ExamplePhrases[]`, `Threshold` (0.0-1.0), `ConfidenceRules[]` (named weighting/boost rules, contract only), `LlmEscalation` (`Enabled`, `Threshold`, `Provider` as opaque string; default disabled). Configuration contract only; classification execution remains server-owned (FR-4A).
 Threshold rule (decision D7): a package `Threshold` is the minimum confidence for that package's document type to win; the global `Processing:Classification:MinConfidence` (D6, 0.5) is the floor below which the result is `Unknown`. Effective threshold = `max(package threshold, global floor)`. Keyword matching is case-insensitive whole-word/phrase; generic terms (e.g. `tax`, `tin`, `return`, `total`, `account`, `statement`) are weak signals and must not decide a type alone.
@@ -196,7 +206,7 @@ The factory/library generate these complete defaults. All thresholds below are t
 |---|---|---|---|---|
 | Invoice Processing | Invoice | InvoiceNumber, InvoiceDate, VendorName, VendorAddress, PurchaseOrderNumber, Currency, SubtotalAmount, TaxAmount, TotalAmount, PaymentTerms, DueDate | invoice, invoice number, amount due, bill to, payment terms, vendor | 0.70 |
 | Purchase Orders | Purchase Order | PONumber, PODate, SupplierName, BuyerName, DeliveryDate, Currency, TotalAmount | purchase order, po number, supplier, buyer, delivery date | 0.70 |
-| Bank Statements | Bank Statement | AccountNumber, AccountName, StatementPeriod, OpeningBalance, ClosingBalance, TransactionDate, TransactionAmount | statement, account, opening balance, closing balance, transaction | 0.70 |
+| Bank Statements | Bank Statement | AccountNumber, AccountName, StatementPeriod, OpeningBalance, ClosingBalance, Transactions (table: Date, Description, Amount, Balance; FR-7D.1) | statement, account, opening balance, closing balance, transaction | 0.70 |
 | Receipt Processing | Receipt | MerchantName, ReceiptDate, ReceiptNumber, TaxAmount, TotalAmount, PaymentMethod | receipt, merchant, payment method, total, tax | 0.70 |
 | Tax Processing | Tax Document | TaxpayerName, TINNumber, TaxYear, TaxAmount, FilingDate | tax, tin, tax year, assessment, return | 0.70 |
 | Identity Documents | ID Card | FullName, DateOfBirth, DocumentNumber, Nationality, IssueDate, ExpiryDate | identity, date of birth, nationality, card number | 0.70 |
@@ -403,3 +413,9 @@ Gate: unit + integration + architecture suites green; any failure → ask user (
 - Builds on: S-002R, S-004R, S-00DS lifecycle work (Ready status, status-only KPIs/filters), `openspec/specs/audit-history`, `openspec/specs/default-tenant`.
 - Refinement: Architecture Refinement R1 (schema-driven classification), see `architecture-refinement-report.md` and `architecture-impact-assessment.md`.
 - Governance refs: ARCHITECTURE-INDEX, MODULE-OWNERSHIP, SPECIFICATION-OWNERSHIP, IMPLEMENTATION-ROADMAP, SERVER-ARCHITECTURE-GUIDELINES, CQRS-STANDARDS, EVENT-DRIVEN-STANDARDS, EFCORE-STANDARDS, API-STANDARDS, API-GOVERNANCE-REFERENCE.
+
+# Implementation Log
+
+| Task | Date | Change | Gates |
+|---|---|---|---|
+| IDP-1001 | 2026-12-01 | FR-7D.1: `FieldDefinition.MultipleItems` and `Children`; `SchemaFieldStructure` rules on save and in `SchemaDefinitionChecks`; nested display-name and import type inference; system tables get columns; Bank Statement `TransactionDate`/`TransactionAmount` removed in favour of `Transactions` columns; `UpdateSchemaFieldRequest` gains `MultipleItems`/`Children`; unit and integration tests updated | Domain build PASS. Schema unit suites (SchemaFieldStructure, SchemaDefinition, SystemSchemaPackageLibrary, SchemaFieldMetadata: 107 tests) PASS in an offline harness. Full solution build, `dotnet test` and integration tests NOT RUN (NuGet unreachable in the authoring sandbox) |

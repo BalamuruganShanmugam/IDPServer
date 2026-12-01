@@ -19,7 +19,12 @@ public enum FieldDataType
     [JsonStringEnumMemberName("object")] Object = 10
 }
 
-/// <summary>One field of a schema (FR-7D). Contract only; no validation rule is executed.</summary>
+/// <summary>
+/// One field of a schema (FR-7D). Contract only; no validation rule is executed.
+/// Structure follows the ABBYY Vantage field model (FR-7D.1): a <see cref="FieldDataType.Table"/> holds its columns in
+/// <see cref="Children"/>, an <see cref="FieldDataType.Object"/> field is a Group whose <see cref="Children"/> are fields, tables
+/// or groups, and <see cref="MultipleItems"/> is ABBYY's "Allow multiple items". The rules are checked by <see cref="SchemaFieldStructure"/>.
+/// </summary>
 public sealed record FieldDefinition
 {
     [JsonConstructor]
@@ -31,7 +36,9 @@ public sealed record FieldDefinition
         string? pattern,
         IReadOnlyList<string>? allowedValues,
         int displayOrder,
-        string? displayName = null)
+        string? displayName = null,
+        bool multipleItems = false,
+        IReadOnlyList<FieldDefinition>? children = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Field name is required.", nameof(name));
@@ -46,6 +53,10 @@ public sealed record FieldDefinition
         Pattern = pattern;
         AllowedValues = allowedValues?.ToArray();
         DisplayOrder = displayOrder;
+        MultipleItems = multipleItems;
+        if (children is not null && children.Any(c => c is null))
+            throw new ArgumentException("Children must not contain null.", nameof(children));
+        Children = children is null ? Array.Empty<FieldDefinition>() : children.ToArray();
     }
 
     public string Name { get; }
@@ -64,15 +75,23 @@ public sealed record FieldDefinition
 
     public int DisplayOrder { get; }
 
+    /// <summary>ABBYY "Allow multiple items": the field (or group) can occur more than once. Not allowed on a table or a table column.</summary>
+    public bool MultipleItems { get; }
+
+    /// <summary>Columns of a table, or members of a group. Empty for every other type; never null.</summary>
+    public IReadOnlyList<FieldDefinition> Children { get; }
+
     public bool Equals(FieldDefinition? other) =>
         other is not null
         && Name == other.Name && DisplayName == other.DisplayName && DataType == other.DataType && Required == other.Required
-        && Pattern == other.Pattern && DisplayOrder == other.DisplayOrder
+        && Pattern == other.Pattern && DisplayOrder == other.DisplayOrder && MultipleItems == other.MultipleItems
         && SequenceEquality.Equal(Hints, other.Hints)
-        && SequenceEquality.Equal(AllowedValues, other.AllowedValues);
+        && SequenceEquality.Equal(AllowedValues, other.AllowedValues)
+        && SequenceEquality.Equal(Children, other.Children);
 
     public override int GetHashCode() => HashCode.Combine(
-        Name, DisplayName, DataType, Required, Pattern, DisplayOrder, SequenceEquality.Hash(Hints), SequenceEquality.Hash(AllowedValues));
+        HashCode.Combine(Name, DisplayName, DataType, Required, Pattern, DisplayOrder, MultipleItems),
+        SequenceEquality.Hash(Hints), SequenceEquality.Hash(AllowedValues), SequenceEquality.Hash(Children));
 }
 
 /// <summary>Field contract asset owned by a package (schema.json, FR-7D).</summary>

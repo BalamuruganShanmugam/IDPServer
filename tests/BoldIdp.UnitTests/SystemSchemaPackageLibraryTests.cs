@@ -13,7 +13,7 @@ public sealed class SystemSchemaPackageLibraryTests
     {
         { "Invoice Processing", "Invoice", "InvoiceNumber,InvoiceDate,VendorName,VendorAddress,PurchaseOrderNumber,Currency,SubtotalAmount,TaxAmount,TotalAmount,PaymentTerms,DueDate,LineItems,BillToName,BillToAddress,ShipToAddress,DiscountAmount", "invoice|invoice number|amount due|bill to|payment terms|vendor", "InvoiceNumber,InvoiceDate,VendorName,TotalAmount", 0.70 },
         { "Purchase Orders", "Purchase Order", "PONumber,PODate,SupplierName,BuyerName,DeliveryDate,Currency,TotalAmount,LineItems,BuyerAddress,SupplierAddress,ShipToAddress,PaymentTerms,SubtotalAmount,TaxAmount", "purchase order|po number|supplier|buyer|delivery date", "PONumber,SupplierName,TotalAmount", 0.70 },
-        { "Bank Statements", "Bank Statement", "AccountNumber,AccountName,StatementPeriod,OpeningBalance,ClosingBalance,TransactionDate,TransactionAmount,Transactions,BankName,AccountHolderAddress,Currency,StatementStartDate,StatementEndDate", "statement|account|opening balance|closing balance|transaction", "AccountNumber,ClosingBalance", 0.70 },
+        { "Bank Statements", "Bank Statement", "AccountNumber,AccountName,StatementPeriod,OpeningBalance,ClosingBalance,Transactions,BankName,AccountHolderAddress,Currency,StatementStartDate,StatementEndDate", "statement|account|opening balance|closing balance|transaction", "AccountNumber,ClosingBalance", 0.70 },
         { "Receipt Processing", "Receipt", "MerchantName,ReceiptDate,ReceiptNumber,TaxAmount,TotalAmount,PaymentMethod,LineItems,MerchantAddress,Currency,SubtotalAmount,TipAmount", "receipt|merchant|payment method|total|tax", "MerchantName,TotalAmount", 0.70 },
         { "Tax Processing", "Tax Document", "TaxpayerName,TINNumber,TaxYear,TaxAmount,FilingDate,TaxpayerAddress,TaxAuthority,TotalIncome,TaxableIncome,TaxPaid,TaxRefund,FormType", "tax|tin|tax year|assessment|return", "TaxpayerName,TaxYear", 0.70 },
         { "Identity Documents", "ID Card", "FullName,DateOfBirth,DocumentNumber,Nationality,IssueDate,ExpiryDate,Address,Gender,IssuingAuthority,IsExpired", "identity|date of birth|nationality|card number", "FullName,DocumentNumber", 0.70 },
@@ -159,6 +159,22 @@ public sealed class SystemSchemaPackageLibraryTests
             Assert.Contains("placeholder", p.Documentation.ErpNotes);
             Assert.Contains("limitations", p.Documentation.KnownIssues);
         }
+    }
+
+    [Fact]
+    public void Every_System_Table_Has_Typed_Columns()
+    {
+        string[] Columns(string type, string table) => Lib.FindByDocumentType(type)!.Schema.Fields.Single(x => x.Name == table).Children.Select(c => c.Name).ToArray();
+        Assert.Equal(["ItemCode", "Description", "Quantity", "UnitPrice", "Amount"], Columns("Invoice", "LineItems"));
+        Assert.Equal(["ItemCode", "Description", "Quantity", "UnitPrice", "Amount"], Columns("Purchase Order", "LineItems"));
+        Assert.Equal(["Description", "Quantity", "UnitPrice", "Amount"], Columns("Receipt", "LineItems"));
+        Assert.Equal(["Date", "Description", "Amount", "Balance"], Columns("Bank Statement", "Transactions"));
+        foreach (var p in Lib.GetAll())
+            foreach (var table in p.Schema.Fields.Where(f => f.DataType == FieldDataType.Table))
+            {
+                Assert.NotEmpty(table.Children);
+                Assert.False(table.MultipleItems);
+            }
     }
 
     [Fact]

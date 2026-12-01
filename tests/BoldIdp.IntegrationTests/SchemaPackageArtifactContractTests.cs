@@ -179,7 +179,12 @@ public sealed class SchemaPackageArtifactContractTests : IClassFixture<WebApplic
         Assert.All(f.Values, x => Assert.False(string.IsNullOrWhiteSpace(x.GetProperty("displayName").GetString())));
         Assert.Equal("Opening Balance", f["OpeningBalance"].GetProperty("displayName").GetString());
         Assert.Equal("currency", f["OpeningBalance"].GetProperty("dataType").GetString());
-        Assert.Equal("date", f["TransactionDate"].GetProperty("dataType").GetString());
+        Assert.Equal("date", f["StatementStartDate"].GetProperty("dataType").GetString());
+        // Transaction values live only as columns of the Transactions table (FR-7D.1), not as top-level fields.
+        Assert.False(f.ContainsKey("TransactionDate"));
+        var columns = f["Transactions"].GetProperty("children").EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString()!);
+        Assert.Equal("date", columns["Date"].GetProperty("dataType").GetString());
+        Assert.Equal("currency", columns["Amount"].GetProperty("dataType").GetString());
 
         var copy = await JsonAsync(await c.PostAsJsonAsync($"{Base}/{bankId}/duplicate", new { schemaName = "Metadata Copy" }));
         Assert.Equal(bank.GetProperty("schema").GetProperty("fields").GetRawText(), copy.GetProperty("schema").GetProperty("fields").GetRawText());
