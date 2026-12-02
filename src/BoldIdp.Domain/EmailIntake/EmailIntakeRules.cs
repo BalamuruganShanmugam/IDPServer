@@ -1,16 +1,41 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace BoldIdp.Domain.EmailIntake;
 
 /// <summary>Mailbox provider of an email source (S-009C §1).</summary>
+[JsonConverter(typeof(EmailSourceTypeJsonConverter))]
 public enum EmailSourceType
 {
     Microsoft365 = 0,
     Gmail = 1,
 
-    /// <summary>Outlook / Microsoft 365 mailbox read over IMAP (outlook.office365.com:993, OAuth 2.0 XOAUTH2).</summary>
-    ImapOutlook = 2,
+    /// <summary>Any mailbox that speaks IMAP (Yahoo, Zoho, Fastmail, Dovecot, hMailServer...). Always SSL/TLS; username and password.</summary>
+    Imap = 2
+}
 
-    /// <summary>Gmail mailbox read over IMAP (imap.gmail.com:993, OAuth 2.0 XOAUTH2).</summary>
-    ImapGmail = 3
+
+/// <summary>Reads legacy ImapOutlook/ImapGmail values as Imap when loading existing stored sources.</summary>
+public sealed class EmailSourceTypeJsonConverter : JsonConverter<EmailSourceType>
+{
+    public override EmailSourceType Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var num) && Enum.IsDefined(typeof(EmailSourceType), num))
+            return (EmailSourceType)num;
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            var text = reader.GetString();
+            if (string.Equals(text, "ImapOutlook", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(text, "ImapGmail", StringComparison.OrdinalIgnoreCase))
+                return EmailSourceType.Imap;
+            if (Enum.TryParse<EmailSourceType>(text, ignoreCase: true, out var parsed))
+                return parsed;
+        }
+        throw new JsonException($"Unknown EmailSourceType value.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, EmailSourceType value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString());
 }
 
 /// <summary>What happens to an email after all its attachments are imported (S-009C §3). Nothing is deleted permanently.</summary>
@@ -25,7 +50,10 @@ public enum AfterImportAction
     MoveToTrash = 6,
 
     /// <summary>Microsoft 365 read-only testing mode (Mail.Read only): the email is not changed; Bold IDP remembers it was imported.</summary>
-    LeaveInMailbox = 7
+    LeaveInMailbox = 7,
+
+    /// <summary>Generic IMAP only: the email is deleted from the mailbox (flagged \Deleted and expunged).</summary>
+    Delete = 8
 }
 
 public enum EmailSourceStatus
@@ -66,32 +94,52 @@ public static class EmailIntakeRules
 
     public static IReadOnlyList<int> AllowedPollIntervalsMinutes { get; } = new[] { 5, 15, 60 };
 
+    private static readonly int[] ImapPollIntervalsMinutes = { 1, 5, 15, 60 };
+
+    /// <summary>Poll intervals the type accepts. Generic IMAP also allows every minute.</summary>
+    public static IReadOnlyList<int> PollIntervalsFor(EmailSourceType type) => type == EmailSourceType.Imap ? ImapPollIntervalsMinutes : AllowedPollIntervalsMinutes;
+
     public static IReadOnlyList<string> SupportedExtensions { get; } = new[] { ".pdf", ".jpg", ".jpeg", ".png" };
 
     private static readonly AfterImportAction[] Microsoft365Unread = { AfterImportAction.MarkReadAndMove, AfterImportAction.MarkRead, AfterImportAction.Move, AfterImportAction.MoveToDeletedItems };
     private static readonly AfterImportAction[] Microsoft365All = { AfterImportAction.Move, AfterImportAction.MoveToDeletedItems };
     private static readonly AfterImportAction[] GmailUnread = { AfterImportAction.MarkReadAndArchive, AfterImportAction.MarkRead, AfterImportAction.Archive, AfterImportAction.MoveToTrash };
     private static readonly AfterImportAction[] GmailAll = { AfterImportAction.Archive, AfterImportAction.MoveToTrash };
+    private static readonly AfterImportAction[] ImapUnread = { AfterImportAction.MarkReadAndMove, AfterImportAction.MarkRead, AfterImportAction.Move, AfterImportAction.Delete };
+    private static readonly AfterImportAction[] ImapAll = { AfterImportAction.Move, AfterImportAction.Delete };
 
-    public const int ImapPort = 993;
+    public const int DefaultImapPort = 993;
+    public const int MaxImapHostLength = 255;
 
-    /// <summary>True for the IMAP source types.</summary>
-    public static bool IsImap(EmailSourceType type) => type is EmailSourceType.ImapOutlook or EmailSourceType.ImapGmail;
+    /// <summary>True for the generic IMAP source type.</summary>
+    public static bool IsImap(EmailSourceType type) => type == EmailSourceType.Imap;
 
-    /// <summary>IMAP host of an IMAP source type. Port 993 with SSL/TLS is always used.</summary>
-    public static string ImapHost(EmailSourceType type) => type switch
+    /// <summary>
+    /// True when the host looks like a DNS name or IP address. Only the form is checked here; whether the address may be
+    /// contacted (loopback, private, link-local) is decided by the host policy in the application layer.
+    /// </summary>
+    public static bool IsValidImapHost(string? host)
     {
-        EmailSourceType.ImapOutlook => "outlook.office365.com",
-        EmailSourceType.ImapGmail => "imap.gmail.com",
-        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Not an IMAP source type.")
-    };
+        var value = (host ?? string.Empty).Trim();
+        if (value.Length == 0 || value.Length > MaxImapHostLength)
+        {
+            return false;
+        }
+
+        if (System.Net.IPAddress.TryParse(value, out _))
+        {
+            return true;
+        }
+
+        return value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.') && !value.StartsWith('.') && !value.EndsWith('.') && !value.Contains("..");
+    }
 
     /// <summary>After-import actions valid for the type and unread setting, default first (S-009C §3).</summary>
     public static IReadOnlyList<AfterImportAction> AllowedActions(EmailSourceType type, bool onlyUnread) => type switch
     {
         EmailSourceType.Microsoft365 => onlyUnread ? Microsoft365Unread : Microsoft365All,
-        // IMAP sources offer the same actions as Gmail.
-        EmailSourceType.Gmail or EmailSourceType.ImapOutlook or EmailSourceType.ImapGmail => onlyUnread ? GmailUnread : GmailAll,
+        EmailSourceType.Gmail => onlyUnread ? GmailUnread : GmailAll,
+        EmailSourceType.Imap => onlyUnread ? ImapUnread : ImapAll,
         _ => Array.Empty<AfterImportAction>()
     };
 

@@ -15,7 +15,7 @@ internal sealed class JsonFileList<T>
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
+        Converters = { new BoldIdp.Domain.EmailIntake.EmailSourceTypeJsonConverter(), new JsonStringEnumConverter() }
     };
 
     private readonly string _path;

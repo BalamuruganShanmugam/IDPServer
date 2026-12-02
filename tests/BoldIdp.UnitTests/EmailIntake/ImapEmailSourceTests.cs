@@ -1,4 +1,3 @@
-using System.Text;
 using BoldIdp.Application.EmailIntake;
 using BoldIdp.Domain.EmailIntake;
 using BoldIdp.Infrastructure.EmailIntake;
@@ -8,18 +7,22 @@ using Xunit;
 
 namespace BoldIdp.UnitTests.EmailIntake;
 
-/// <summary>S-009C v1.2: IMAP (Outlook or Gmail) email sources with OAuth sign-in.</summary>
+/// <summary>S-009C v1.2: generic IMAP email sources (username and password, SSL/TLS).</summary>
 public sealed class ImapEmailSourceTests
 {
     private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly DateTimeOffset Now = new(2026, 11, 29, 9, 0, 0, TimeSpan.Zero);
 
-    internal static EmailSourceSettings Imap(EmailSourceType type, Func<EmailSourceSettings, EmailSourceSettings>? change = null)
+    internal static EmailSourceSettings Imap(Func<EmailSourceSettings, EmailSourceSettings>? change = null)
     {
-        var s = new EmailSourceSettings("IMAP invoices", type, "ap@contoso.example", null, "Inbox",
-            Array.Empty<string>(), null, true, true, AfterImportAction.MarkReadAndArchive, "Processed", "Failed", 3, 5, true);
+        var s = new EmailSourceSettings("IMAP invoices", EmailSourceType.Imap, "ap@example.com", null, "Inbox",
+            Array.Empty<string>(), null, true, true, AfterImportAction.MarkReadAndMove, "Processed", "Failed", 3, 5, true,
+            ImapHost: "imap.example.com", ImapPort: 993);
         return change is null ? s : change(s);
     }
+
+    private static IReadOnlyList<EmailSourceValidationError> ErrorsOf(Func<EmailSourceSettings, EmailSourceSettings> change) =>
+        Assert.Throws<EmailSourceValidationException>(() => EmailSource.Create(Tenant, Imap(change), Now)).Errors;
 
     private sealed class Clock : TimeProvider
     {
@@ -35,68 +38,90 @@ public sealed class ImapEmailSourceTests
     }
 
     [Theory]
-    [InlineData(EmailSourceType.ImapOutlook, true)]
-    [InlineData(EmailSourceType.ImapOutlook, false)]
-    [InlineData(EmailSourceType.ImapGmail, true)]
-    [InlineData(EmailSourceType.ImapGmail, false)]
-    public void Imap_Offers_The_Same_Actions_As_Gmail(EmailSourceType type, bool onlyUnread) =>
-        Assert.Equal(EmailIntakeRules.AllowedActions(EmailSourceType.Gmail, onlyUnread), EmailIntakeRules.AllowedActions(type, onlyUnread));
+    [InlineData(true, new[] { AfterImportAction.MarkReadAndMove, AfterImportAction.MarkRead, AfterImportAction.Move, AfterImportAction.Delete })]
+    [InlineData(false, new[] { AfterImportAction.Move, AfterImportAction.Delete })]
+    public void Imap_Offers_Mark_Move_And_Delete_Actions(bool onlyUnread, AfterImportAction[] expected) =>
+        Assert.Equal(expected, EmailIntakeRules.AllowedActions(EmailSourceType.Imap, onlyUnread));
 
     [Fact]
-    public void Imap_Hosts_Are_Outlook_And_Gmail_On_Port_993()
+    public void Imap_Source_Keeps_Server_Port_And_Username_And_Needs_No_Sign_In()
     {
-        Assert.Equal("outlook.office365.com", EmailIntakeRules.ImapHost(EmailSourceType.ImapOutlook));
-        Assert.Equal("imap.gmail.com", EmailIntakeRules.ImapHost(EmailSourceType.ImapGmail));
-        Assert.Equal(993, EmailIntakeRules.ImapPort);
-        Assert.True(EmailIntakeRules.IsImap(EmailSourceType.ImapGmail));
-        Assert.False(EmailIntakeRules.IsImap(EmailSourceType.Gmail));
-    }
-
-    [Fact]
-    public void Imap_Source_Needs_No_Mailbox_Address_And_Opens_The_Signed_In_Account()
-    {
-        var source = EmailSource.Create(Tenant, Imap(EmailSourceType.ImapOutlook, s => s with { MailboxAddress = "shared@contoso.example" }), Now);
-        Assert.Null(source.MailboxAddress);
-        Assert.Equal("ap@contoso.example", source.MailboxToOpen);
+        var source = EmailSource.Create(Tenant, Imap(), Now);
+        Assert.Equal("imap.example.com", source.ImapHost);
+        Assert.Equal(993, source.ImapPort);
+        Assert.Equal("ap@example.com", source.MailboxToOpen);
+        Assert.Null(source.ConnectionId);
         Assert.Equal(EmailSourceStatus.Active, source.Status);
     }
 
-    [Theory]
-    [InlineData(AfterImportAction.MarkReadAndMove)]
-    [InlineData(AfterImportAction.Move)]
-    [InlineData(AfterImportAction.MoveToDeletedItems)]
-    [InlineData(AfterImportAction.LeaveInMailbox)]
-    public void Imap_Rejects_Microsoft_Only_Actions(AfterImportAction action)
+    [Fact]
+    public void Imap_Requires_A_Valid_Server_Port_And_Username()
     {
-        var errors = Assert.Throws<EmailSourceValidationException>(() =>
-            EmailSource.Create(Tenant, Imap(EmailSourceType.ImapGmail, s => s with { OnlyUnread = true, AfterImport = action }), Now)).Errors;
-        Assert.Contains(errors, e => e.Field == "afterImport" && e.Message == "This action is not available for this mailbox type.");
+        Assert.Contains(ErrorsOf(s => s with { ImapHost = " " }), e => e.Field == "imapHost");
+        Assert.Contains(ErrorsOf(s => s with { ImapHost = "bad host!" }), e => e.Field == "imapHost");
+        Assert.Contains(ErrorsOf(s => s with { ImapPort = 0 }), e => e.Field == "imapPort");
+        Assert.Contains(ErrorsOf(s => s with { ImapPort = 70000 }), e => e.Field == "imapPort");
+        Assert.Contains(ErrorsOf(s => s with { Account = "" }), e => e.Field == "account" && e.Message == "Enter the username.");
     }
 
     [Theory]
-    [InlineData(EmailSourceType.ImapOutlook, AfterImportAction.MoveToTrash, "Deleted Items", false)]
-    [InlineData(EmailSourceType.ImapOutlook, AfterImportAction.Archive, "Archive", false)]
-    [InlineData(EmailSourceType.ImapOutlook, AfterImportAction.MarkReadAndArchive, "Archive", true)]
-    [InlineData(EmailSourceType.ImapGmail, AfterImportAction.MoveToTrash, "[Gmail]/Trash", false)]
-    [InlineData(EmailSourceType.ImapGmail, AfterImportAction.Archive, "[Gmail]/All Mail", false)]
-    [InlineData(EmailSourceType.ImapGmail, AfterImportAction.MarkReadAndArchive, "[Gmail]/All Mail", true)]
-    public async Task After_Import_Moves_The_Email_And_Marks_It_Read_Only_When_Asked(EmailSourceType type, AfterImportAction action, string expectedFolder, bool expectRead)
+    [InlineData(1)]
+    [InlineData(5)]
+    [InlineData(15)]
+    [InlineData(60)]
+    public void Imap_Accepts_One_Five_Fifteen_And_Sixty_Minutes(int minutes) =>
+        Assert.Equal(minutes, EmailSource.Create(Tenant, Imap(s => s with { PollIntervalMinutes = minutes }), Now).PollIntervalMinutes);
+
+    [Fact]
+    public void Imap_Rejects_Other_Intervals_And_Microsoft_Only_Actions()
+    {
+        Assert.Contains(ErrorsOf(s => s with { PollIntervalMinutes = 10 }), e => e.Field == "pollIntervalMinutes");
+        Assert.Contains(ErrorsOf(s => s with { AfterImport = AfterImportAction.Archive }), e => e.Field == "afterImport");
+    }
+
+    [Theory]
+    [InlineData(AfterImportAction.MarkReadAndMove, "Processed", true)]
+    [InlineData(AfterImportAction.Move, "Processed", false)]
+    [InlineData(AfterImportAction.MarkRead, "Inbox", true)]
+    [InlineData(AfterImportAction.Delete, null, false)]
+    public async Task After_Import_Marks_Moves_Or_Deletes_The_Email(AfterImportAction action, string? expectedFolder, bool expectRead)
     {
         var store = new FakeMailboxStore();
         var sources = new InMemoryEmailSourceRepository();
         var activity = new InMemoryEmailActivityRepository();
-        var source = EmailSource.Create(Tenant, Imap(type, s => s with { AfterImport = action }), Now);
+        var source = EmailSource.Create(Tenant, Imap(s => s with { AfterImport = action }), Now);
         await sources.SaveAsync(source);
-        store.Deliver(type, source.MailboxToOpen, "Inbox", "billing@northwind.com", "Invoice 7", new[] { new MailAttachment("a.pdf", "application/pdf", new byte[20_000]) }, Now);
+        store.Deliver(EmailSourceType.Imap, source.MailboxToOpen, "Inbox", "billing@northwind.com", "Invoice 7", new[] { new MailAttachment("a.pdf", "application/pdf", new byte[20_000]) }, Now);
 
         await Processor(store, sources, activity, new Ingestor()).RunAsync(source);
 
-        Assert.Empty(store.Messages(type, source.MailboxToOpen, "Inbox"));
-        var moved = Assert.Single(store.Messages(type, source.MailboxToOpen, expectedFolder));
-        Assert.Equal(expectRead, moved.IsRead);
+        if (expectedFolder is null)
+        {
+            Assert.Empty(store.Messages(EmailSourceType.Imap, source.MailboxToOpen, "Inbox"));
+            Assert.Empty(store.Messages(EmailSourceType.Imap, source.MailboxToOpen, "Processed"));
+        }
+        else
+        {
+            var kept = Assert.Single(store.Messages(EmailSourceType.Imap, source.MailboxToOpen, expectedFolder));
+            Assert.Equal(expectRead, kept.IsRead);
+        }
+
         var entry = Assert.Single((await activity.ListAsync(Tenant, null, 1, 10)).Items);
         Assert.Equal(EmailActivityResult.Imported, entry.Result);
     }
+
+    [Theory]
+    [InlineData("10.0.0.5", false, true)]
+    [InlineData("10.0.0.5", true, false)]
+    [InlineData("192.168.1.10", false, true)]
+    [InlineData("172.16.0.1", false, true)]
+    [InlineData("127.0.0.1", true, true)]
+    [InlineData("169.254.169.254", true, true)]
+    [InlineData("::1", true, true)]
+    [InlineData("::ffff:127.0.0.1", true, true)]
+    [InlineData("8.8.8.8", false, false)]
+    public void Host_Policy_Blocks_Internal_Addresses(string address, bool allowPrivate, bool blocked) =>
+        Assert.Equal(blocked, ImapHostPolicy.IsBlocked(System.Net.IPAddress.Parse(address), allowPrivate));
 
     [Fact]
     public async Task Failed_Email_Goes_To_The_Failure_Folder_After_The_Last_Retry()
@@ -104,72 +129,30 @@ public sealed class ImapEmailSourceTests
         var store = new FakeMailboxStore();
         var sources = new InMemoryEmailSourceRepository();
         var activity = new InMemoryEmailActivityRepository();
-        var source = EmailSource.Create(Tenant, Imap(EmailSourceType.ImapGmail, s => s with { MaxRetries = 1 }), Now);
+        var source = EmailSource.Create(Tenant, Imap(s => s with { MaxRetries = 1, AfterImport = AfterImportAction.Move }), Now);
         await sources.SaveAsync(source);
-        store.Deliver(EmailSourceType.ImapGmail, source.MailboxToOpen, "Inbox", "billing@northwind.com", "Invoice 8", new[] { new MailAttachment("bad.pdf", "application/pdf", new byte[20_000]) }, Now);
+        store.Deliver(EmailSourceType.Imap, source.MailboxToOpen, "Inbox", "billing@northwind.com", "Invoice 8", new[] { new MailAttachment("bad.pdf", "application/pdf", new byte[20_000]) }, Now);
         var ingestor = new Ingestor();
         ingestor.Failing.Add("bad.pdf");
 
         await Processor(store, sources, activity, ingestor).RunAsync(source);
 
-        Assert.Single(store.Messages(EmailSourceType.ImapGmail, source.MailboxToOpen, "Failed"));
-        Assert.Empty(store.Messages(EmailSourceType.ImapGmail, source.MailboxToOpen, "Inbox"));
+        Assert.Single(store.Messages(EmailSourceType.Imap, source.MailboxToOpen, "Failed"));
+        Assert.Empty(store.Messages(EmailSourceType.Imap, source.MailboxToOpen, "Inbox"));
     }
 
     [Fact]
     public void Message_Ids_Carry_UidValidity_And_Reject_A_Rebuilt_Folder()
     {
-        var id = ImapMailboxConnectorBase.MessageId(77, new UniqueId(77, 1234));
+        var id = ImapMailboxConnector.MessageId(77, new UniqueId(77, 1234));
         Assert.Equal("77:1234", id);
-        Assert.Equal(1234u, ImapMailboxConnectorBase.ParseMessageId(id, 77).Id);
-        Assert.Throws<MailboxAccessException>(() => ImapMailboxConnectorBase.ParseMessageId(id, 78));
-        Assert.Throws<MailboxAccessException>(() => ImapMailboxConnectorBase.ParseMessageId("not-an-id", 77));
-    }
-
-    [Fact]
-    public void Account_Is_Read_From_The_Id_Token_Claims()
-    {
-        var token = Jwt("{\"preferred_username\":\"ap@contoso.example\",\"name\":\"AP\"}");
-        Assert.Equal("ap@contoso.example", TokenClaims.Account(token, "preferred_username", "email"));
-        Assert.Null(TokenClaims.Account(Jwt("{\"name\":\"no address\"}"), "preferred_username", "email"));
-        Assert.Null(TokenClaims.Account("ya29.opaque-google-token", "email"));
-        Assert.Null(TokenClaims.Account(null, "email"));
-    }
-
-    [Fact]
-    public void Imap_Sign_In_Uses_The_Existing_App_Registrations_With_Imap_Scopes()
-    {
-        var options = Microsoft.Extensions.Options.Options.Create(new EmailIntakeOptions
-        {
-            OAuth = new EmailIntakeOAuthOptions
-            {
-                Microsoft = new OAuthClientOptions { ClientId = "ms-client", ClientSecret = "s", Tenant = "organizations" },
-                Google = new OAuthClientOptions { ClientId = "g-client", ClientSecret = "s" }
-            }
-        });
-        var microsoft = new ImapMicrosoftOAuthProvider(new NoHttp(), options);
-        var google = new ImapGoogleOAuthProvider(new NoHttp(), options);
-
-        Assert.Equal("imap-microsoft", microsoft.RouteName);
-        Assert.Equal("imap-google", google.RouteName);
-        Assert.True(microsoft.IsConfigured && google.IsConfigured);
-        Assert.Contains(Uri.EscapeDataString(ImapMicrosoftOAuthProvider.ImapScope), microsoft.BuildAuthorizationUrl("st", "ch", "https://x/cb"));
-        Assert.Contains("client_id=ms-client", microsoft.BuildAuthorizationUrl("st", "ch", "https://x/cb"));
-        var googleUrl = google.BuildAuthorizationUrl("st", "ch", "https://x/cb");
-        Assert.Contains(Uri.EscapeDataString(ImapGoogleOAuthProvider.ImapScope), googleUrl);
-        Assert.Contains("access_type=offline", googleUrl);
-    }
-
-    private sealed class NoHttp : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => throw new InvalidOperationException("No HTTP in this test.");
+        Assert.Equal(1234u, ImapMailboxConnector.ParseMessageId(id, 77).Id);
+        Assert.Throws<MailboxAccessException>(() => ImapMailboxConnector.ParseMessageId(id, 78));
+        Assert.Throws<MailboxAccessException>(() => ImapMailboxConnector.ParseMessageId("not-an-id", 77));
     }
 
     private static EmailIntakeProcessor Processor(FakeMailboxStore store, InMemoryEmailSourceRepository sources, InMemoryEmailActivityRepository activity, IEmailDocumentIngestor ingestor) =>
         new(sources, activity, new FakeMailboxAccess(store),
-            new MailboxConnectorResolver(new IMailboxConnector[] { new FakeImapOutlookConnector(store), new FakeImapGmailConnector(store) }),
+            new MailboxConnectorResolver(new IMailboxConnector[] { new FakeImapConnector(store) }),
             ingestor, new InMemoryEmailIntakeState(), new Clock(), NullLogger<EmailIntakeProcessor>.Instance, new InMemoryEmailImportLedger());
-
-    private static string Jwt(string payloadJson) =>
-        "eyJhbGciOiJub25lIn0." + Convert.ToBase64String(Encoding.UTF8.GetBytes(payloadJson)).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
 }

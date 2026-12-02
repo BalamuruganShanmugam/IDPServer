@@ -5,19 +5,21 @@ using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Search;
 using MailKit.Security;
+using Microsoft.Extensions.Options;
 using MimeKit;
 
 namespace BoldIdp.Infrastructure.EmailIntake;
 
 /// <summary>
-/// Mailbox over IMAP (port 993, SSL/TLS) signed in with OAuth 2.0 (SASL XOAUTH2). Same contract as the Graph and Gmail connectors:
-/// read the watched folder, then move each imported email to the imported folder or to the trash folder, and move failed emails
-/// to the failure folder. Message ids are "{UIDVALIDITY}:{UID}" of the watched folder. Nothing is deleted permanently.
+/// Generic IMAP mailbox (Yahoo, Zoho, Fastmail, Dovecot, hMailServer...). Always SSL/TLS, signed in with username and password
+/// (the password may be an app password). Same contract as the Graph and Gmail connectors: read the watched folder, then mark,
+/// move or delete each imported email, and move failed emails to the failure folder. Message ids are "{UIDVALIDITY}:{UID}" of the
+/// watched folder. The password is never written to logs or error messages.
 /// </summary>
-public abstract class ImapMailboxConnectorBase : IMailboxConnector
+public sealed class ImapMailboxConnector : IMailboxConnector
 {
     /// <summary>Newest messages read per poll; the rest are picked up by the next poll (same as the Graph and Gmail connectors).</summary>
-    protected const int MessagesPerPoll = 50;
+    private const int MessagesPerPoll = 50;
 
     private const int TimeoutMilliseconds = 100_000;
     private const string Inbox = "Inbox";
@@ -25,18 +27,11 @@ public abstract class ImapMailboxConnectorBase : IMailboxConnector
     // Folders that are never offered as the folder to watch.
     private const FolderAttributes HiddenFolders = FolderAttributes.Drafts | FolderAttributes.Sent | FolderAttributes.Junk | FolderAttributes.Trash | FolderAttributes.All | FolderAttributes.Flagged;
 
-    public abstract EmailSourceType Type { get; }
+    private readonly bool _allowPrivateHosts;
 
-    /// <summary>Trash folder used when the server does not announce SPECIAL-USE folders.</summary>
-    protected abstract string TrashFolderName { get; }
+    public ImapMailboxConnector(IOptions<EmailIntakeOptions> options) => _allowPrivateHosts = options.Value.Imap.AllowPrivateHosts;
 
-    /// <summary>Archive folder used when the server does not announce SPECIAL-USE folders.</summary>
-    protected abstract string ArchiveFolderName { get; }
-
-    /// <summary>Added to sign-in failures: what the administrator should check.</summary>
-    protected abstract string SignInHint { get; }
-
-    private string Host => EmailIntakeRules.ImapHost(Type);
+    public EmailSourceType Type => EmailSourceType.Imap;
 
     public Task<IReadOnlyList<string>> ListFoldersAsync(MailboxCredential credential, string mailbox, CancellationToken cancellationToken = default) =>
         RunAsync<IReadOnlyList<string>>(credential, "open the mailbox", async client =>
@@ -91,51 +86,46 @@ public abstract class ImapMailboxConnectorBase : IMailboxConnector
 
     public Task ApplyAfterImportAsync(MailboxCredential credential, string mailbox, string folder, string messageId, AfterImportAction action, string? importedFolder, CancellationToken cancellationToken = default)
     {
-        if (action is not (AfterImportAction.MarkRead or AfterImportAction.MarkReadAndArchive or AfterImportAction.Archive or AfterImportAction.MoveToTrash))
+        if (action is not (AfterImportAction.MarkRead or AfterImportAction.MarkReadAndMove or AfterImportAction.Move or AfterImportAction.Delete))
         {
             throw new MailboxAccessException($"{action} is not an IMAP action.");
         }
 
         return RunAsync(credential, "update the email", async client =>
         {
-            if (action is AfterImportAction.MarkRead or AfterImportAction.MarkReadAndArchive)
+            var source = await FolderAsync(client, folder, cancellationToken);
+            await source.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
+            var uid = ParseMessageId(messageId, source.UidValidity);
+
+            if (action is AfterImportAction.MarkRead or AfterImportAction.MarkReadAndMove)
             {
-                var source = await FolderAsync(client, folder, cancellationToken);
-                await source.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
-                await source.AddFlagsAsync(ParseMessageId(messageId, source.UidValidity), MessageFlags.Seen, true, cancellationToken);
+                await source.AddFlagsAsync(uid, MessageFlags.Seen, true, cancellationToken);
             }
 
-            if (action != AfterImportAction.MarkRead)
+            if (action is AfterImportAction.MarkReadAndMove or AfterImportAction.Move)
             {
-                var target = action == AfterImportAction.MoveToTrash
-                    ? await TrashAsync(client, cancellationToken)
-                    : await ArchiveAsync(client, cancellationToken);
+                if (string.IsNullOrWhiteSpace(importedFolder))
+                {
+                    throw new MailboxAccessException("No folder for imported emails.");
+                }
+
+                var target = await EnsureFolderCoreAsync(client, importedFolder, cancellationToken);
                 await MoveLockedAsync(client, folder, messageId, target, cancellationToken);
+            }
+
+            if (action == AfterImportAction.Delete)
+            {
+                await source.AddFlagsAsync(uid, MessageFlags.Deleted, true, cancellationToken);
+
+                // UIDPLUS removes only this email. Without it the email stays flagged and the server drops it when the folder is next expunged.
+                if ((client.Capabilities & ImapCapabilities.UidPlus) != 0)
+                {
+                    await source.ExpungeAsync(new[] { uid }, cancellationToken);
+                }
             }
 
             return true;
         }, cancellationToken);
-    }
-
-    /// <summary>The archive folder: the server's announced one, otherwise <see cref="ArchiveFolderName"/>.</summary>
-    private async Task<IMailFolder> ArchiveAsync(ImapClient client, CancellationToken cancellationToken)
-    {
-        if ((client.Capabilities & (ImapCapabilities.SpecialUse | ImapCapabilities.XList)) != 0)
-        {
-            try
-            {
-                var archive = client.GetFolder(SpecialFolder.Archive) ?? client.GetFolder(SpecialFolder.All);
-                if (archive is not null)
-                {
-                    return archive;
-                }
-            }
-            catch (NotSupportedException)
-            {
-            }
-        }
-
-        return await client.GetFolderAsync(ArchiveFolderName, cancellationToken);
     }
 
     public Task MoveAsync(MailboxCredential credential, string mailbox, string fromFolder, string messageId, string toFolder, CancellationToken cancellationToken = default) =>
@@ -149,48 +139,73 @@ public abstract class ImapMailboxConnectorBase : IMailboxConnector
     public Task EnsureFolderAsync(MailboxCredential credential, string mailbox, string folder, CancellationToken cancellationToken = default) =>
         RunAsync(credential, $"create the folder '{folder}'", async client =>
         {
-            var segments = Segments(folder);
-            if (segments.Length == 0)
-            {
-                throw new MailboxAccessException("No folder name was given.");
-            }
-
-            var startsAtInbox = segments[0].Equals(Inbox, StringComparison.OrdinalIgnoreCase);
-            var parent = startsAtInbox ? client.Inbox : client.GetFolder(client.PersonalNamespaces[0]);
-            foreach (var segment in segments.Skip(startsAtInbox ? 1 : 0))
-            {
-                IMailFolder next;
-                try
-                {
-                    next = await parent.GetSubfolderAsync(segment, cancellationToken);
-                }
-                catch (FolderNotFoundException)
-                {
-                    next = await parent.CreateAsync(segment, true, cancellationToken)
-                        ?? throw new MailboxAccessException($"The folder '{folder}' could not be created.");
-                }
-
-                parent = next;
-            }
-
+            await EnsureFolderCoreAsync(client, folder, cancellationToken);
             return true;
         }, cancellationToken);
 
-    /// <summary>Connects, signs in with XOAUTH2, runs the action and maps MailKit errors to the mailbox exceptions the processor understands.</summary>
+    private static async Task<IMailFolder> EnsureFolderCoreAsync(ImapClient client, string folder, CancellationToken cancellationToken)
+    {
+        var segments = Segments(folder);
+        if (segments.Length == 0)
+        {
+            throw new MailboxAccessException("No folder name was given.");
+        }
+
+        var startsAtInbox = segments[0].Equals(Inbox, StringComparison.OrdinalIgnoreCase);
+        var parent = startsAtInbox ? client.Inbox : client.GetFolder(client.PersonalNamespaces[0]);
+        foreach (var segment in segments.Skip(startsAtInbox ? 1 : 0))
+        {
+            IMailFolder next;
+            try
+            {
+                next = await parent.GetSubfolderAsync(segment, cancellationToken);
+            }
+            catch (FolderNotFoundException)
+            {
+                next = await parent.CreateAsync(segment, true, cancellationToken)
+                    ?? throw new MailboxAccessException($"The folder '{folder}' could not be created.");
+            }
+
+            parent = next;
+        }
+
+        return parent;
+    }
+
+    /// <summary>Connects over SSL/TLS, signs in with the username and password, runs the action and maps MailKit errors to the mailbox exceptions the processor understands.</summary>
     private async Task<T> RunAsync<T>(MailboxCredential credential, string what, Func<ImapClient, Task<T>> action, CancellationToken cancellationToken)
     {
+        var host = credential.Host;
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            throw new MailboxAccessException("No IMAP server is set for this source.");
+        }
+
         using var client = new ImapClient { Timeout = TimeoutMilliseconds };
         try
         {
-            await client.ConnectAsync(Host, EmailIntakeRules.ImapPort, SecureSocketOptions.SslOnConnect, cancellationToken);
-            await client.AuthenticateAsync(new SaslMechanismOAuth2(credential.Account, credential.AccessToken), cancellationToken);
+            // Connect to an address that passed the host policy, so a name that later resolves to an internal address is not followed.
+            var addresses = await ImapHostPolicy.ResolveAllowedAsync(host, _allowPrivateHosts, cancellationToken);
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                await socket.ConnectAsync(addresses.ToArray(), credential.Port, cancellationToken);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+
+            await client.ConnectAsync(socket, host, credential.Port, SecureSocketOptions.SslOnConnect, cancellationToken);
+            await client.AuthenticateAsync(credential.Account, credential.AccessToken, cancellationToken);
             var result = await action(client);
             await client.DisconnectAsync(true, cancellationToken);
             return result;
         }
         catch (AuthenticationException)
         {
-            throw new MailboxAuthenticationException($"IMAP sign-in was rejected. {SignInHint} If the password changed or access was revoked, sign in again.");
+            throw new MailboxAuthenticationException("IMAP sign-in was rejected. Check the username and password (some providers need an app password) and that IMAP access is turned on for the mailbox.");
         }
         catch (FolderNotFoundException ex)
         {
@@ -202,15 +217,15 @@ public abstract class ImapMailboxConnectorBase : IMailboxConnector
         }
         catch (SslHandshakeException)
         {
-            throw new MailboxTransientException($"The secure connection to {Host} failed.");
+            throw new MailboxTransientException($"The secure connection to {host} failed.");
         }
         catch (Exception ex) when (ex is ImapProtocolException or IOException or SocketException or TimeoutException)
         {
-            throw new MailboxTransientException($"{Host} could not be reached while trying to {what}.");
+            throw new MailboxTransientException($"{host} could not be reached while trying to {what}.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new MailboxTransientException($"{Host} did not answer in time.");
+            throw new MailboxTransientException($"{host} did not answer in time.");
         }
     }
 
@@ -227,26 +242,6 @@ public abstract class ImapMailboxConnectorBase : IMailboxConnector
 
         // MOVE when the server supports it; otherwise MailKit copies, flags \Deleted and expunges only this message.
         await source.MoveToAsync(uid, target, cancellationToken);
-    }
-
-    private async Task<IMailFolder> TrashAsync(ImapClient client, CancellationToken cancellationToken)
-    {
-        if ((client.Capabilities & (ImapCapabilities.SpecialUse | ImapCapabilities.XList)) != 0)
-        {
-            try
-            {
-                var trash = client.GetFolder(SpecialFolder.Trash);
-                if (trash is not null)
-                {
-                    return trash;
-                }
-            }
-            catch (NotSupportedException)
-            {
-            }
-        }
-
-        return await client.GetFolderAsync(TrashFolderName, cancellationToken);
     }
 
     private static async Task<IReadOnlyList<MailAttachment>> AttachmentsAsync(IMailFolder folder, UniqueId uid, CancellationToken cancellationToken)
@@ -331,28 +326,4 @@ public abstract class ImapMailboxConnectorBase : IMailboxConnector
 
         return new UniqueId(validity, id);
     }
-}
-
-/// <summary>Outlook / Microsoft 365 over IMAP (outlook.office365.com). Deleted emails go to Deleted Items.</summary>
-public sealed class ImapOutlookMailboxConnector : ImapMailboxConnectorBase
-{
-    public override EmailSourceType Type => EmailSourceType.ImapOutlook;
-
-    protected override string TrashFolderName => "Deleted Items";
-
-    protected override string ArchiveFolderName => "Archive";
-
-    protected override string SignInHint => "Check that IMAP is turned on for the mailbox (Exchange admin center > mailbox > Email apps) and that the app has the IMAP.AccessAsUser.All permission.";
-}
-
-/// <summary>Gmail over IMAP (imap.gmail.com). Folders are labels; deleted emails go to [Gmail]/Trash.</summary>
-public sealed class ImapGmailMailboxConnector : ImapMailboxConnectorBase
-{
-    public override EmailSourceType Type => EmailSourceType.ImapGmail;
-
-    protected override string TrashFolderName => "[Gmail]/Trash";
-
-    protected override string ArchiveFolderName => "[Gmail]/All Mail";
-
-    protected override string SignInHint => "Check that IMAP access is allowed for the account (Google Workspace admin: Apps > Gmail > End user access) and that the https://mail.google.com/ permission was granted.";
 }

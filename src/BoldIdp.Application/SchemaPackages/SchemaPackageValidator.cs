@@ -318,23 +318,13 @@ public sealed class SchemaPackageValidator : ISchemaPackageValidator
             if (Str(name) is { } d && !DateTimeOffset.TryParse(d, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
                 f.Add(Error(Code.InvalidMetadata, $"Metadata date is invalid: {name}.", MetadataFile, Cat.Structure));
 
-        if (Str("source") is { } src)
-        {
-            if (!Enum.TryParse<SchemaSource>(src, true, out var source) || !Enum.IsDefined(source) || int.TryParse(src, out _))
-                f.Add(Error(Code.InvalidMetadata, "Source must be System, Imported or TenantDefined.", MetadataFile, Cat.Source));
-            else if (isImport && source == SchemaSource.System)
-                f.Add(Error(Code.ImportedSourceSystem, "An imported package cannot have the System source.", MetadataFile, Cat.Source));
-        }
+        // An exported prebuilt (System) package can be imported: the import always gets a new id and the Imported source,
+        // so it never overwrites the prebuilt package it came from.
+        if (Str("source") is { } src && (!Enum.TryParse<SchemaSource>(src, true, out var source) || !Enum.IsDefined(source) || int.TryParse(src, out _)))
+            f.Add(Error(Code.InvalidMetadata, "Source must be System, Imported or TenantDefined.", MetadataFile, Cat.Source));
 
         var id = Str("packageId");
         var schemaName = Str("schemaName");
-        if (isImport)
-        {
-            var clash = id is not null && _systemPackages.GetAll().Any(p =>
-                string.Equals(p.PackageId.Value, id, StringComparison.OrdinalIgnoreCase));
-            if (clash)
-                f.Add(Error(Code.SystemPackageOverwrite, "An imported package cannot overwrite a system package.", MetadataFile, Cat.Source));
-        }
 
         return new Meta(Str("documentType"), schemaName, id);
     }

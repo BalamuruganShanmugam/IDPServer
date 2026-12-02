@@ -320,7 +320,7 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
     }
 
     [Fact]
-    public async Task Create_Blank_Package_Creates_Disabled_TenantDefined_With_Metadata()
+    public async Task Create_Blank_Package_Creates_TenantDefined_With_Metadata_And_Starter_Content()
     {
         var body = new
         {
@@ -337,33 +337,101 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
 
         Assert.Equal("Blank Schema A", package.GetProperty("summary").GetProperty("schemaName").GetString());
         Assert.Equal("TenantDefined", package.GetProperty("summary").GetProperty("source").GetString());
+        // Schema.md: a new schema is always created inactive.
         Assert.Equal("Disabled", package.GetProperty("summary").GetProperty("status").GetString());
         Assert.Equal("A new blank schema package", package.GetProperty("summary").GetProperty("description").GetString());
         Assert.Equal("Finance", package.GetProperty("summary").GetProperty("businessArea").GetString());
         Assert.Equal("Invoice", package.GetProperty("summary").GetProperty("category").GetString());
-        Assert.Empty(package.GetProperty("schema").GetProperty("fields").EnumerateArray());
+        Assert.Single(package.GetProperty("schema").GetProperty("fields").EnumerateArray());
     }
 
     [Fact]
-    public async Task Enable_Is_Rejected_While_Another_Package_Handles_The_Type_Then_Succeeds_After_Disable()
+    public async Task Document_Classifier_Can_Be_Deactivated_And_Activated_Again()
     {
-        var systemId = await SystemPackageIdAsync();
-        var copyId = IdOf(await DuplicateAsync(systemId, "Dup Schema E"));
-
-        var rejected = await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/enable");
-        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-        Assert.Contains("Disable it first", await rejected.Content.ReadAsStringAsync());
-
+        // The Document Classifier is the fallback for unknown documents. It matches on no keyword, so the keyword check must not block it.
+        var catalog = await JsonAsync(await SendAsync(HttpMethod.Get, Base));
+        var id = catalog.GetProperty("items").EnumerateArray()
+            .First(i => i.GetProperty("schemaName").GetString() == "Document Classifier").GetProperty("id").GetString()!;
         try
         {
-            Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/disable")).StatusCode);
-            var ok = await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/enable");
-            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-            Assert.Equal("Enabled", (await JsonAsync(ok)).GetProperty("summary").GetProperty("status").GetString());
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{id}/disable")).StatusCode);
+            var enabled = await SendAsync(HttpMethod.Post, $"{Base}/{id}/enable");
+            Assert.Equal(HttpStatusCode.OK, enabled.StatusCode);
+            Assert.Equal("Enabled", (await JsonAsync(enabled)).GetProperty("summary").GetProperty("status").GetString());
         }
         finally
         {
-            await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/disable");
+            await SendAsync(HttpMethod.Post, $"{Base}/{id}/enable");
+        }
+    }
+
+    [Fact]
+    public async Task A_Classifier_Without_Keywords_Is_Still_Rejected_For_Other_Document_Types()
+    {
+        var type = $"Contract {Guid.NewGuid():N}";
+        var created = await JsonAsync(await SendAsync(HttpMethod.Post, Base, new { packageName = $"Contract {Guid.NewGuid():N}"[..40], description = "", documentCategory = type, businessArea = "Legal", tags = Array.Empty<string>() }));
+        var id = IdOf(created);
+        var detail = await SendAsync(HttpMethod.Get, $"{Base}/{id}");
+        var etag = detail.Headers.ETag!.Tag;
+        var emptyClassifier = new { keywords = Array.Empty<object>(), regexPatterns = Array.Empty<string>(), examplePhrases = Array.Empty<string>(), confidenceThreshold = 0.5, confidenceRules = Array.Empty<object>(), llmEscalation = new { enabled = false, threshold = 0.0 } };
+        // Only the fallback is exempt: any other schema still cannot be left with nothing to match on.
+        var rejected = await SendAsync(HttpMethod.Put, $"{Base}/{id}/classifier", emptyClassifier, ifMatch: etag);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+        Assert.Contains("at least one keyword", await rejected.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Duplicate_Keeps_The_Requested_Name_And_Description()
+    {
+        var systemId = await SystemPackageIdAsync();
+        var name = $"Dup Named {Guid.NewGuid():N}"[..30];
+        var response = await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/duplicate", new { schemaName = name, description = "Copied for the UK team" });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var copy = await JsonAsync(response);
+        var stored = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{IdOf(copy)}"));
+        Assert.Equal(name, stored.GetProperty("summary").GetProperty("schemaName").GetString());
+        Assert.Equal("Copied for the UK team", stored.GetProperty("summary").GetProperty("description").GetString());
+        Assert.Equal("Disabled", stored.GetProperty("summary").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Create_Blank_Package_Is_Always_Inactive_And_Can_Be_Activated()
+    {
+        // Schema.md: a new schema is created Inactive, even for a document type no other schema handles.
+        var type = $"Contract {Guid.NewGuid():N}";
+        var created = await SendAsync(HttpMethod.Post, Base, new { packageName = $"Contract {Guid.NewGuid():N}"[..40], description = "", documentCategory = type, businessArea = "Legal", tags = Array.Empty<string>() });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var package = await JsonAsync(created);
+        var id = IdOf(package);
+        Assert.Equal("Disabled", package.GetProperty("summary").GetProperty("status").GetString());
+
+        var enabled = await SendAsync(HttpMethod.Post, $"{Base}/{id}/enable");
+        Assert.Equal(HttpStatusCode.OK, enabled.StatusCode);
+        Assert.Equal("Enabled", (await JsonAsync(enabled)).GetProperty("summary").GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{id}/disable")).StatusCode);
+        Assert.Equal("Disabled", (await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{id}"))).GetProperty("summary").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Enable_Deactivates_The_Package_That_Handled_The_Same_Type()
+    {
+        var systemId = await SystemPackageIdAsync();
+        var copyId = IdOf(await DuplicateAsync(systemId, "Dup Schema E"));
+        try
+        {
+            var ok = await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/enable");
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            Assert.Equal("Enabled", (await JsonAsync(ok)).GetProperty("summary").GetProperty("status").GetString());
+            var system = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{systemId}"));
+            Assert.Equal("Disabled", system.GetProperty("summary").GetProperty("status").GetString());
+
+            // Re-activating the prebuilt package works and switches the copy off again.
+            Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/enable")).StatusCode);
+            var copy = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{copyId}"));
+            Assert.Equal("Disabled", copy.GetProperty("summary").GetProperty("status").GetString());
+        }
+        finally
+        {
             await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/enable");
         }
     }
@@ -875,21 +943,23 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
     }
 
     [Fact]
-    public async Task Enabled_Package_Cannot_Be_Archived()
+    public async Task Enabled_Package_Is_Deactivated_And_Archived_On_Delete()
     {
         var systemId = await SystemPackageIdAsync();
         var copyId = IdOf(await DuplicateAsync(systemId, "Archive Enabled"));
         try
         {
-            await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/disable");
             Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/enable")).StatusCode);
-            var res = await SendAsync(HttpMethod.Delete, $"{Base}/{copyId}");
-            Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
-            Assert.Contains("Disable it first", await res.Content.ReadAsStringAsync());
+            var res = await SendAsync(HttpMethod.Delete, $"{Base}/{copyId}?reason=cleanup");
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal("Archived", (await JsonAsync(res)).GetProperty("summary").GetProperty("status").GetString());
+
+            // Restored packages come back inactive.
+            var restored = await JsonAsync(await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/restore"));
+            Assert.Equal("Disabled", restored.GetProperty("summary").GetProperty("status").GetString());
         }
         finally
         {
-            await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/disable");
             await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/enable");
         }
     }
@@ -930,45 +1000,49 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
     }
 
     [Fact]
-    public async Task Exported_Package_Validates_And_Imports_As_A_Disabled_Imported_Package_With_A_New_Id()
+    public async Task Exported_Package_Validates_And_Imports_As_An_Imported_Package_With_A_New_Id()
     {
         var (id, copy) = await NewCopyAsync("Round Trip Source");
         var bytes = await DownloadAsync(id);
 
-        // The name is taken by the source, so validation reports the conflict.
+        // The name is taken by the source, so validation reports the conflict and the name the import will use.
         var validation = await JsonAsync(await SendAsync(HttpMethod.Post, $"{Base}/import/validate", content: Upload(bytes)));
         Assert.True(validation.GetProperty("isValid").GetBoolean());
         Assert.Contains("already exists", validation.GetProperty("conflicts")[0].GetString());
         Assert.Equal(copy.GetProperty("summary").GetProperty("fieldCount").GetInt32(), validation.GetProperty("package").GetProperty("fieldCount").GetInt32());
+        var newName = validation.GetProperty("package").GetProperty("schemaName").GetString();
+        Assert.EndsWith("Copy", newName);
 
-        var clash = await SendAsync(HttpMethod.Post, $"{Base}/import", content: Upload(bytes));
-        Assert.Equal(HttpStatusCode.Conflict, clash.StatusCode);
-
-        // Archive the source to free the name, then the same archive imports.
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Delete, $"{Base}/{id}")).StatusCode);
         var import = await SendAsync(HttpMethod.Post, $"{Base}/import", content: Upload(bytes));
         Assert.Equal(HttpStatusCode.Created, import.StatusCode);
         var imported = (await JsonAsync(import)).GetProperty("package");
         Assert.NotEqual(id, IdOf(imported));
+        Assert.Equal(newName, imported.GetProperty("summary").GetProperty("schemaName").GetString());
         Assert.Equal("Imported", imported.GetProperty("summary").GetProperty("source").GetString());
+        // The prebuilt package for the type is active, so the import arrives inactive.
         Assert.Equal("Disabled", imported.GetProperty("summary").GetProperty("status").GetString());
         Assert.True(imported.GetProperty("summary").GetProperty("canEdit").GetBoolean());
-        Assert.Equal(copy.GetProperty("schema").GetRawText(), imported.GetProperty("schema").GetRawText());
+        Assert.Equal(copy.GetProperty("schema").GetProperty("fields").GetRawText(), imported.GetProperty("schema").GetProperty("fields").GetRawText());
     }
 
     [Fact]
-    public async Task Import_Rejects_A_System_Package_Archive_With_Coded_Errors()
+    public async Task Exported_Prebuilt_Package_Imports_As_A_New_Imported_Package()
     {
         var systemId = await SystemPackageIdAsync();
         var bytes = await DownloadAsync(systemId);   // exports claim source System
 
         var validation = await JsonAsync(await SendAsync(HttpMethod.Post, $"{Base}/import/validate", content: Upload(bytes)));
-        Assert.False(validation.GetProperty("isValid").GetBoolean());
-        var codes = validation.GetProperty("errors").EnumerateArray().Select(e => e.GetProperty("code").GetString()).ToList();
-        Assert.Contains("ImportedSourceSystem", codes);
+        Assert.True(validation.GetProperty("isValid").GetBoolean());
 
         var res = await SendAsync(HttpMethod.Post, $"{Base}/import", content: Upload(bytes));
-        Assert.Equal((HttpStatusCode)422, res.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        var imported = (await JsonAsync(res)).GetProperty("package");
+        Assert.NotEqual(systemId, IdOf(imported));
+        Assert.Equal("Imported", imported.GetProperty("summary").GetProperty("source").GetString());
+
+        // The prebuilt package is untouched.
+        var system = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{systemId}"));
+        Assert.Equal("System", system.GetProperty("summary").GetProperty("source").GetString());
     }
 
     [Fact]

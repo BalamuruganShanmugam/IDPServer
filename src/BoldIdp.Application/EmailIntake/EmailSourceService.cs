@@ -17,6 +17,7 @@ public sealed class EmailSourceService
     private readonly TimeProvider _clock;
     private readonly ILogger<EmailSourceService> _logger;
     private readonly IEmailImportLedger _ledger;
+    private readonly IMailboxConnectionStore _connections;
     private readonly bool _microsoftReadOnly;
 
     public EmailSourceService(
@@ -28,8 +29,10 @@ public sealed class EmailSourceService
         TimeProvider clock,
         ILogger<EmailSourceService> logger,
         IOptions<EmailIntakeOptions> options,
-        IEmailImportLedger ledger)
+        IEmailImportLedger ledger,
+        IMailboxConnectionStore connections)
     {
+        _connections = connections;
         _microsoftReadOnly = options.Value.OAuth.Microsoft.ReadOnly;
         _ledger = ledger;
         _sources = sources;
@@ -51,9 +54,17 @@ public sealed class EmailSourceService
 
     public async Task<EmailSourceDto> CreateAsync(EmailSourceRequest request, CancellationToken cancellationToken = default)
     {
-        var settings = await WithSignedInAccountAsync(ToSettings(request), cancellationToken);
+        var settings = ToSettings(request);
+        settings = settings.Type == EmailSourceType.Imap
+            ? await WithImapPasswordAsync(request, settings, null, cancellationToken)
+            : await WithSignedInAccountAsync(settings, cancellationToken);
         EnforceReadOnly(settings);
         var source = EmailSource.Create(TenantId, settings, _clock.GetUtcNow());
+        if (settings.Type == EmailSourceType.Imap && !request.RunImmediately)
+        {
+            source.RecordCheck(_clock.GetUtcNow());
+        }
+
         await _sources.SaveAsync(source, cancellationToken);
         _logger.LogInformation("Email source {SourceId} ({Type}) created.", source.Id, source.Type);
         return EmailSourceDto.From(source);
@@ -68,21 +79,33 @@ public sealed class EmailSourceService
             throw new EmailSourceValidationException(new[] { new EmailSourceValidationError("type", "The type of an existing source cannot change. Add a new source instead.") });
         }
 
-        // Live mode: no new connection means "keep the current sign-in".
-        if (_access.Mode == EmailIntakeOptions.LiveMode && settings.ConnectionId is null)
+        if (settings.Type == EmailSourceType.Imap)
         {
-            settings = settings with { ConnectionId = source.ConnectionId, Account = source.Account };
+            settings = await WithImapPasswordAsync(request, settings, source, cancellationToken);
         }
-
-        var signInChanged = settings.ConnectionId != source.ConnectionId || !string.Equals(settings.Account.Trim(), source.Account, StringComparison.OrdinalIgnoreCase);
-        if (signInChanged)
+        else
         {
-            settings = await WithSignedInAccountAsync(settings, cancellationToken);
+            // Live mode: no new connection means "keep the current sign-in".
+            if (_access.Mode == EmailIntakeOptions.LiveMode && settings.ConnectionId is null)
+            {
+                settings = settings with { ConnectionId = source.ConnectionId, Account = source.Account };
+            }
+
+            var signInChanged = settings.ConnectionId != source.ConnectionId || !string.Equals(settings.Account.Trim(), source.Account, StringComparison.OrdinalIgnoreCase);
+            if (signInChanged)
+            {
+                settings = await WithSignedInAccountAsync(settings, cancellationToken);
+            }
         }
 
         EnforceReadOnly(settings);
         var previousConnection = source.ConnectionId;
         source.Update(settings, _clock.GetUtcNow());
+        if (settings.Type == EmailSourceType.Imap && request.RunImmediately)
+        {
+            source.PollNow(_clock.GetUtcNow());
+        }
+
         await _sources.SaveAsync(source, cancellationToken);
         if (previousConnection is not null && previousConnection != source.ConnectionId)
         {
@@ -144,6 +167,11 @@ public sealed class EmailSourceService
     {
         var checks = new List<EmailConnectionCheckDto>();
         var type = ParseType(request.Type);
+        if (type == EmailSourceType.Imap)
+        {
+            return await TestImapAsync(request, cancellationToken);
+        }
+
         if (type is null || (string.IsNullOrWhiteSpace(request.Account) && request.ConnectionId is null))
         {
             checks.Add(new EmailConnectionCheckDto("Authentication", false, "Sign in first."));
@@ -208,6 +236,110 @@ public sealed class EmailSourceService
         }
 
         return new EmailConnectionTestResultDto(checks.All(c => c.Passed), checks, _access.Mode);
+    }
+
+    /// <summary>
+    /// Generic IMAP test: server reachable over SSL/TLS, sign-in, mailbox access, the watched folder and the target folders.
+    /// The password must be sent with the request; the saved one is never used so it cannot be tried against another server.
+    /// </summary>
+    private async Task<EmailConnectionTestResultDto> TestImapAsync(EmailSourceRequest request, CancellationToken cancellationToken)
+    {
+        var checks = new List<EmailConnectionCheckDto>();
+        EmailConnectionTestResultDto Done() => new(checks.All(c => c.Passed), checks, _access.Mode);
+
+        var host = (request.ImapHost ?? string.Empty).Trim();
+        var username = (request.Account ?? string.Empty).Trim();
+        if (!EmailIntakeRules.IsValidImapHost(host) || request.ImapPort is < 1 or > 65535)
+        {
+            checks.Add(new EmailConnectionCheckDto("Server", false, "Enter a valid IMAP server and port."));
+            return Done();
+        }
+
+        if (username.Length == 0 || string.IsNullOrEmpty(request.Password))
+        {
+            checks.Add(new EmailConnectionCheckDto("Authentication", false, "Enter the username and password to test the connection."));
+            return Done();
+        }
+
+        var connector = _connectors.Get(EmailSourceType.Imap);
+        var credential = new MailboxCredential(username, request.Password, host, request.ImapPort);
+        IReadOnlyList<string> folders;
+        try
+        {
+            folders = await connector.ListFoldersAsync(credential, username, cancellationToken);
+            checks.Add(new EmailConnectionCheckDto("Server", true, $"{host}:{request.ImapPort} (SSL/TLS)"));
+            checks.Add(new EmailConnectionCheckDto("Authentication", true, "Authentication successful."));
+            checks.Add(new EmailConnectionCheckDto("Mailbox access", true, "Mailbox accessible."));
+        }
+        catch (MailboxTransientException ex)
+        {
+            checks.Add(new EmailConnectionCheckDto("Server", false, ex.Message));
+            return Done();
+        }
+        catch (MailboxAuthenticationException ex)
+        {
+            checks.Add(new EmailConnectionCheckDto("Server", true, $"{host}:{request.ImapPort} (SSL/TLS)"));
+            checks.Add(new EmailConnectionCheckDto("Authentication", false, ex.Message));
+            return Done();
+        }
+        catch (MailboxAccessException ex)
+        {
+            checks.Add(new EmailConnectionCheckDto("Mailbox access", false, ex.Message));
+            return Done();
+        }
+
+        var watched = string.IsNullOrWhiteSpace(request.Folder) ? "Inbox" : request.Folder.Trim();
+        var hasWatched = folders.Contains(watched, StringComparer.OrdinalIgnoreCase);
+        checks.Add(new EmailConnectionCheckDto("Folder to watch", hasWatched, hasWatched ? watched : $"'{watched}' was not found."));
+
+        var action = ParseAction(request.AfterImport);
+        var targets = new List<string>();
+        if (action is { } a && EmailIntakeRules.RequiresImportedFolder(a) && !string.IsNullOrWhiteSpace(request.ImportedFolder)) targets.Add(request.ImportedFolder.Trim());
+        var failed = string.IsNullOrWhiteSpace(request.FailedFolder) ? EmailIntakeRules.DefaultFailedFolder(EmailSourceType.Imap) : request.FailedFolder.Trim();
+        targets.Add(failed);
+        foreach (var target in targets.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var name = string.Equals(target, failed, StringComparison.OrdinalIgnoreCase) ? "Failure folder" : "Imported folder";
+            try
+            {
+                var existed = folders.Contains(target, StringComparer.OrdinalIgnoreCase);
+                await connector.EnsureFolderAsync(credential, username, target, cancellationToken);
+                checks.Add(new EmailConnectionCheckDto(name, true, existed ? target : $"{target} (created)"));
+            }
+            catch (Exception ex) when (ex is MailboxAccessException or MailboxAuthenticationException or MailboxTransientException)
+            {
+                checks.Add(new EmailConnectionCheckDto(name, false, ex.Message));
+            }
+        }
+
+        return Done();
+    }
+
+    /// <summary>
+    /// Stores the generic IMAP password in the connection store (encrypted at rest) and links it to the source. A blank password keeps
+    /// the saved one only while the username and server are unchanged, so a saved password is never sent to a different server.
+    /// </summary>
+    private async Task<EmailSourceSettings> WithImapPasswordAsync(EmailSourceRequest request, EmailSourceSettings settings, EmailSource? existing, CancellationToken cancellationToken)
+    {
+        EmailSource.Validate(settings with { ConnectionId = existing?.ConnectionId ?? Guid.Empty });
+
+        if (string.IsNullOrEmpty(request.Password))
+        {
+            var unchanged = existing?.ConnectionId is not null
+                && string.Equals(existing.Account, settings.Account.Trim(), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(existing.ImapHost, settings.ImapHost?.Trim(), StringComparison.OrdinalIgnoreCase)
+                && existing.ImapPort == settings.ImapPort;
+            if (!unchanged)
+            {
+                throw new EmailSourceValidationException(new[] { new EmailSourceValidationError("password", "Enter the password.") });
+            }
+
+            return settings with { ConnectionId = existing!.ConnectionId };
+        }
+
+        var connection = new MailboxConnection(Guid.NewGuid(), TenantId, EmailSourceType.Imap, settings.Account.Trim(), request.Password, "imap", _clock.GetUtcNow(), null);
+        await _connections.SaveAsync(connection, cancellationToken);
+        return settings with { ConnectionId = connection.Id };
     }
 
     public async Task<IReadOnlyList<string>> ListFoldersAsync(string type, string? account, Guid? connectionId, string? mailbox, CancellationToken cancellationToken = default)
@@ -333,7 +465,9 @@ public sealed class EmailSourceService
             r.MaxRetries,
             r.PollIntervalMinutes,
             r.Enabled,
-            r.ConnectionId);
+            r.ConnectionId,
+            r.ImapHost,
+            r.ImapPort);
     }
 
     private static EmailSourceType? ParseType(string? value) =>

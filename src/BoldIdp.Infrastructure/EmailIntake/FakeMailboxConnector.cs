@@ -12,8 +12,7 @@ public sealed class FakeMailboxStore
 {
     private static readonly string[] Microsoft365Folders = { "Inbox", "Inbox/Invoices", "Inbox/Purchase Orders", "Processed", "Failed", "Deleted Items" };
     private static readonly string[] GmailLabels = { "Inbox", "Invoices", "Purchase Orders", "Archive", "Trash" };
-    private static readonly string[] ImapOutlookFolders = { "Inbox", "Inbox/Invoices", "Processed", "Failed", "Deleted Items" };
-    private static readonly string[] ImapGmailFolders = { "Inbox", "Invoices", "Processed", "Failed", "[Gmail]/All Mail", "[Gmail]/Trash" };
+    private static readonly string[] ImapFolders = { "Inbox", "Inbox/Invoices", "Processed", "Failed" };
 
     private readonly ConcurrentDictionary<(EmailSourceType, string), Mailbox> _mailboxes = new();
     private readonly ConcurrentDictionary<string, byte> _revoked = new(StringComparer.OrdinalIgnoreCase);
@@ -49,8 +48,7 @@ public sealed class FakeMailboxStore
         var folders = type switch
         {
             EmailSourceType.Gmail => GmailLabels,
-            EmailSourceType.ImapOutlook => ImapOutlookFolders,
-            EmailSourceType.ImapGmail => ImapGmailFolders,
+            EmailSourceType.Imap => ImapFolders,
             _ => Microsoft365Folders
         };
         foreach (var name in folders)
@@ -195,6 +193,9 @@ public class FakeMailboxConnector : IMailboxConnector
                 case AfterImportAction.Archive:
                     MoveLocked(box, folder, message, ArchiveFolder);
                     break;
+                case AfterImportAction.Delete:
+                    box.Folders[folder].Remove(message);
+                    break;
                 case AfterImportAction.MoveToTrash:
                     MoveLocked(box, folder, message, TrashFolder);
                     break;
@@ -236,12 +237,10 @@ public class FakeMailboxConnector : IMailboxConnector
     /// <summary>Where "Move to Trash" / IMAP "Delete" puts the email for this type.</summary>
     private string TrashFolder => Type switch
     {
-        EmailSourceType.ImapOutlook => "Deleted Items",
-        EmailSourceType.ImapGmail => "[Gmail]/Trash",
         _ => "Trash"
     };
 
-    private string ArchiveFolder => Type == EmailSourceType.ImapGmail ? "[Gmail]/All Mail" : "Archive";
+    private string ArchiveFolder => "Archive";
 
     private void Authorize(MailboxCredential credential)
     {
@@ -283,12 +282,7 @@ public sealed class FakeGmailConnector : FakeMailboxConnector
     public FakeGmailConnector(FakeMailboxStore store) : base(EmailSourceType.Gmail, store) { }
 }
 
-public sealed class FakeImapOutlookConnector : FakeMailboxConnector
+public sealed class FakeImapConnector : FakeMailboxConnector
 {
-    public FakeImapOutlookConnector(FakeMailboxStore store) : base(EmailSourceType.ImapOutlook, store) { }
-}
-
-public sealed class FakeImapGmailConnector : FakeMailboxConnector
-{
-    public FakeImapGmailConnector(FakeMailboxStore store) : base(EmailSourceType.ImapGmail, store) { }
+    public FakeImapConnector(FakeMailboxStore store) : base(EmailSourceType.Imap, store) { }
 }

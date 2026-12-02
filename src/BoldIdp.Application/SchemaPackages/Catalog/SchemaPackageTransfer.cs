@@ -562,10 +562,15 @@ public sealed class ValidateImportQueryHandler : IRequestHandler<ValidateImportQ
 
         var package = SchemaPackageFileSet.FromValidatedFiles(request.Files, new PackageId("preview"), DateTimeOffset.UnixEpoch);
         var conflicts = new List<string>();
-        if (PackageRules.NameTaken(await _packages.ListAsync(false, ct), package.SchemaName))
-            conflicts.Add($"A package named '{package.SchemaName}' already exists.");
+        var active = await _packages.ListAsync(false, ct);
+        var schemaName = package.SchemaName;
+        if (PackageRules.NameTaken(active, schemaName))
+        {
+            schemaName = PackageRules.NextCopyName(active, schemaName);
+            conflicts.Add($"A package named '{package.SchemaName}' already exists. It will be imported as '{schemaName}'.");
+        }
 
-        var preview = new ImportPackagePreview(package.DocumentType, package.SchemaName, package.PackageVersion.Value,
+        var preview = new ImportPackagePreview(package.DocumentType, schemaName, package.PackageVersion.Value,
             package.SchemaVersion.Value, package.Schema.Fields.Count, SchemaPackageMapper.RuleCount(package));
         return new ImportValidationResult(true, validation.Errors, validation.Warnings, conflicts, preview);
     }
@@ -586,8 +591,8 @@ public sealed class ImportPackageCommandHandler : IRequestHandler<ImportPackageC
     { _validator = validator; _packages = packages; _ids = ids; _clock = clock; _logger = logger; _context = context; }
 
     /// <summary>
-    /// Re-validates server-side (the validate step is advisory), then registers the package as Imported and disabled under a
-    /// new id. Enabling it is a separate, validated step, so an import can never take over classification by itself.
+    /// Re-validates server-side (the validate step is advisory), then registers the package as Imported under a new id. It is
+    /// active only when no other active package handles its document type, so an import never takes over classification by itself.
     /// </summary>
     public async Task<ImportPackageResult> Handle(ImportPackageCommand request, CancellationToken ct)
     {
@@ -609,8 +614,13 @@ public sealed class ImportPackageCommandHandler : IRequestHandler<ImportPackageC
         var semantic = PackageRules.Check(package);
         if (semantic.Count > 0) return new ImportPackageResult(ImportOutcome.Invalid, null, null, semantic);
 
-        if (PackageRules.NameTaken(await _packages.ListAsync(false, ct), package.SchemaName))
-            return new ImportPackageResult(ImportOutcome.Conflict, null, null, [$"A package named '{package.SchemaName}' already exists."]);
+        // An existing name gets the next free "X Copy" name, so restoring or re-importing a schema never fails on its name.
+        // The import is active when no other active package handles its document type (one active package per type).
+        var active = await _packages.ListAsync(false, ct);
+        var schemaName = PackageRules.NameTaken(active, package.SchemaName) ? PackageRules.NextCopyName(active, package.SchemaName) : package.SchemaName;
+        var typeTaken = active.Any(r => r.Package.Enabled && string.Equals(r.Package.DocumentType, package.DocumentType, StringComparison.OrdinalIgnoreCase));
+        package = new SchemaPackage(package.Metadata with { Enabled = !typeTaken }, package.DocumentType, schemaName, new SchemaDefinition(schemaName, package.Schema.DocumentType, package.Schema.Fields, package.Schema.Rules),
+            package.Classifier, package.Documentation, package.Mappings, package.Tests, package.ValidationRules, package.TestAssetFiles, package.ReviewSettings);
 
         await _packages.AddAsync(package, ct);
         PackageRules.AuditClassifier(_logger, _context, package.PackageId.Value, "Imported", package.UpdatedDate);

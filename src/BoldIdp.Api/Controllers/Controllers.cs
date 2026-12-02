@@ -119,6 +119,7 @@ public sealed class DocumentsController : ControllerBase
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The upload response.</returns>
     [HttpPost("upload")]
+    [Authorize(Roles = "TenantAdmin,DocumentProcessor")]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(typeof(UploadDocumentResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

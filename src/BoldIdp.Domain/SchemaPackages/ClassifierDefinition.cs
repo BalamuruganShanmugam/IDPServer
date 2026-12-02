@@ -213,13 +213,16 @@ public static class ClassifierDefinitionChecks
         return errors;
     }
 
+    /// <summary>Reported when a classifier has nothing to match on.</summary>
+    public const string NoSignalMessage = "Classifier must define at least one keyword, regex pattern, or confidence rule.";
+
     /// <summary>Returns errors for regex patterns that are blank or do not compile. Never throws for invalid content.</summary>
     public static IReadOnlyList<string> Check(ClassifierDefinition classifier)
     {
         ArgumentNullException.ThrowIfNull(classifier);
         var errors = new List<string>();
         if (classifier.Keywords.Count == 0 && classifier.RegexPatterns.Count == 0 && classifier.ConfidenceRules.Count == 0 && classifier.ClassificationFields.Count == 0)
-            errors.Add("Classifier must define at least one keyword, regex pattern, or confidence rule.");
+            errors.Add(NoSignalMessage);
 
         foreach (var pattern in classifier.RegexPatterns)
         {

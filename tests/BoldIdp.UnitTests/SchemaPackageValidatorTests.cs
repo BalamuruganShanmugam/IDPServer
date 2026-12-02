@@ -320,19 +320,12 @@ public sealed class SchemaPackageValidatorTests
     }
 
     [Fact]
-    public void Imported_Package_Cannot_Be_System()
+    public void Exported_Prebuilt_Package_Can_Be_Imported()
     {
-        var files = Files(Invoice, "System", "acme.invoice", "Acme Invoice");
-        AssertCode(Validator().Validate(files), SchemaPackageValidationErrorCode.ImportedSourceSystem);
-    }
-
-    [Fact]
-    public void Imported_Package_Cannot_Overwrite_System_Package()
-    {
-        var byId = Files(Invoice, "Imported", "system.invoice-processing");
+        // Import always assigns a new id and the Imported source, so a System export never overwrites the prebuilt package.
         var id = Library.GetAll().First(p => p.DocumentType == "Invoice").PackageId.Value;
-        AssertCode(Validator().Validate(Files(Invoice, "Imported", id)), SchemaPackageValidationErrorCode.SystemPackageOverwrite);
-        Assert.NotEmpty(byId);
+        var result = Validator().Validate(Files(Invoice, "System", id, "Acme Invoice"));
+        Assert.DoesNotContain(result.Errors, e => e.Code is SchemaPackageValidationErrorCode.ImportedSourceSystem or SchemaPackageValidationErrorCode.SystemPackageOverwrite);
     }
 
     [Fact]

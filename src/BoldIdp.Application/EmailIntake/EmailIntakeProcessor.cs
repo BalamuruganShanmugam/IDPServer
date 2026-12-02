@@ -43,6 +43,7 @@ public sealed class EmailIntakeProcessor
     {
         var now = _clock.GetUtcNow();
         source.RecordCheck(now);
+        _logger.LogInformation("Email source {SourceId} ({Type}): check started.", source.Id, source.Type);
         try
         {
             var credential = await _access.GetCredentialAsync(source, cancellationToken);
@@ -65,6 +66,8 @@ public sealed class EmailIntakeProcessor
 
                 await ProcessMessageAsync(source, connector, credential, message, cancellationToken);
             }
+
+            _logger.LogInformation("Email source {SourceId}: check finished, {Count} email(s) found.", source.Id, messages.Count);
         }
         catch (MailboxAuthenticationException ex)
         {
@@ -266,7 +269,18 @@ public sealed class EmailIntakeOptions
 
     public EmailIntakeOAuthOptions OAuth { get; set; } = new();
 
+    public EmailIntakeImapOptions Imap { get; set; } = new();
+
     public bool IsLive => string.Equals(ConnectorMode, LiveMode, StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed class EmailIntakeImapOptions
+{
+    /// <summary>
+    /// Allows generic IMAP servers on private networks (10.x, 172.16-31.x, 192.168.x), for self-hosted Dovecot or hMailServer.
+    /// Loopback and link-local addresses are always refused. Off by default so the Test connection action cannot probe the internal network.
+    /// </summary>
+    public bool AllowPrivateHosts { get; set; }
 }
 
 public sealed class EmailIntakeStorageOptions

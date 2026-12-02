@@ -38,6 +38,17 @@ public sealed record EmailSourceRequest
     public int PollIntervalMinutes { get; init; } = 5;
 
     public bool Enabled { get; init; } = true;
+
+    /// <summary>Generic IMAP: server name. The username goes in <see cref="Account"/>.</summary>
+    public string? ImapHost { get; init; }
+
+    public int ImapPort { get; init; } = EmailIntakeRules.DefaultImapPort;
+
+    /// <summary>Generic IMAP: write-only. Empty on update keeps the saved password. Never returned by the API.</summary>
+    public string? Password { get; init; }
+
+    /// <summary>Generic IMAP: poll as soon as the source is saved.</summary>
+    public bool RunImmediately { get; init; } = true;
 }
 
 public sealed record EmailSourceDto(
@@ -62,12 +73,14 @@ public sealed record EmailSourceDto(
     DateTimeOffset? LastCheckedOn,
     DateTimeOffset CreatedOn,
     DateTimeOffset UpdatedOn,
-    Guid? ConnectionId)
+    Guid? ConnectionId,
+    string? ImapHost = null,
+    int ImapPort = EmailIntakeRules.DefaultImapPort)
 {
     public static EmailSourceDto From(EmailSource s) => new(
         s.Id, s.Name, s.Type.ToString(), s.Account, s.MailboxAddress, s.Folder, s.AllowedSenders, s.SubjectContains, s.OnlyUnread,
         s.IgnoreInlineImages, s.AfterImport.ToString(), s.ImportedFolder, s.FailedFolder, s.MaxRetries, s.PollIntervalMinutes,
-        s.Enabled, s.Status.ToString(), s.ConnectionError, s.LastCheckedOn, s.CreatedOn, s.UpdatedOn, s.ConnectionId);
+        s.Enabled, s.Status.ToString(), s.ConnectionError, s.LastCheckedOn, s.CreatedOn, s.UpdatedOn, s.ConnectionId, s.ImapHost, s.ImapPort);
 }
 
 /// <summary>Live mode sends <c>ConnectionId</c> from the sign-in popup; fake mode sends <c>Account</c>.</summary>

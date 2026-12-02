@@ -50,7 +50,7 @@ public sealed record DocumentationPreviewRequest(IReadOnlyDictionary<string, str
 
 public sealed record DocumentationPreviewResponse(string Html);
 
-public sealed record DuplicatePackageRequest(string? SchemaName);
+public sealed record DuplicatePackageRequest(string? SchemaName, string? Description = null);
 
 public sealed record DuplicatePackageAdvancedRequest(
     string NewPackageName,
@@ -760,6 +760,10 @@ internal static class PackageRules
     public const int MaxTags = 20;
 
     /// <summary>Whole-package consistency checks shared by every save and by enable. Returns failure reasons; never throws for invalid content.</summary>
+    /// <summary>The prebuilt fallback package for unknown documents.</summary>
+    private static bool IsFallbackClassifier(SchemaPackage p) =>
+        p.SchemaSource == SchemaSource.System && string.Equals(p.DocumentType, "Unknown", StringComparison.OrdinalIgnoreCase);
+
     public static List<string> Check(SchemaPackage p)
     {
         var errors = new List<string>();
@@ -772,7 +776,10 @@ internal static class PackageRules
         errors.AddRange(SchemaFieldMetadata.Check(p.Schema));
         errors.AddRange(SchemaFieldStructure.Check(p.Schema));
         errors.AddRange(SchemaRuleChecks.Check(p.Schema));
-        errors.AddRange(ClassifierDefinitionChecks.Check(p.Classifier));
+        // The Document Classifier (document type Unknown) is the fallback for documents no other schema matches. It matches on
+        // nothing by design, so it needs no keyword, pattern or rule; the other classifier checks (valid patterns) still apply.
+        var classifierErrors = ClassifierDefinitionChecks.Check(p.Classifier);
+        errors.AddRange(IsFallbackClassifier(p) ? classifierErrors.Where(e => e != ClassifierDefinitionChecks.NoSignalMessage) : classifierErrors);
         errors.AddRange(LlmEscalationRules.Check(p.Classifier.LlmEscalation.Enabled, p.Classifier.LlmEscalation.Threshold, p.Classifier.LlmEscalation.Provider));
         foreach (var mapping in p.Mappings)
         {
@@ -994,6 +1001,8 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
             return SchemaPackageResult.Fail(SchemaPackageOutcome.Conflict, $"A package named '{name}' already exists.");
 
         var now = _clock.GetUtcNow();
+        var documentType = request.Request.DocumentCategory.Trim();
+        // Schema.md: a new schema is always created inactive; the designer activates it when it is ready.
         var metadata = new PackageMetadata(
             _ids.Next(),
             new PackageVersion("1.0.0"),
@@ -1009,9 +1018,11 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
             "user",
             "user");
 
-        var schema = new SchemaDefinition(name, request.Request.DocumentCategory.Trim(), []);
-        var classifier = new ClassifierDefinition([], [], [], 0.5, [], LlmEscalationDefinition.Disabled);
-        var package = new SchemaPackage(metadata, request.Request.DocumentCategory.Trim(), name, schema, classifier, new SchemaDocumentation(), [], [], [], []);
+        // Starter content so the package passes the activation checks: one field and the schema name as a classifier keyword.
+        // Both are edited in the workspace like any other field or keyword.
+        var schema = new SchemaDefinition(name, documentType, [new FieldDefinition("DocumentNumber", FieldDataType.String, false, null, null, null, 1, "Document Number")]);
+        var classifier = new ClassifierDefinition([new KeywordDefinition(name)], [], [], 0.5, [], LlmEscalationDefinition.Disabled);
+        var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], []);
 
         await _packages.AddAsync(package, ct);
         PackageRules.AuditClassifier(_logger, _context, package.PackageId.Value, "Created", package.UpdatedDate);
@@ -1113,18 +1124,26 @@ public sealed class SetPackageEnabledCommandHandler : IRequestHandler<SetPackage
         if (existing.Enabled == request.Enabled)
             return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(record, request.CanManage));
 
+        var now = _clock.GetUtcNow();
         if (request.Enabled)
         {
             var errors = PackageRules.Check(existing);
-            var clash = (await _packages.ListAsync(false, ct)).FirstOrDefault(r =>
-                r.Package.Enabled && r.Package.PackageId != existing.PackageId
-                && string.Equals(r.Package.DocumentType, existing.DocumentType, StringComparison.OrdinalIgnoreCase));
-            if (clash is not null)
-                errors.Add($"Another enabled package ({clash.Package.PackageId.Value}) already handles document type '{existing.DocumentType}'. Disable it first.");
             if (errors.Count > 0) return new SchemaPackageResult(SchemaPackageOutcome.Conflict, null, errors);
+
+            // One active package per document type: activating this one deactivates the package that currently handles the type.
+            var clashes = (await _packages.ListAsync(false, ct)).Where(r =>
+                r.Package.Enabled && r.Package.PackageId != existing.PackageId
+                && string.Equals(r.Package.DocumentType, existing.DocumentType, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var clash in clashes)
+            {
+                var other = clash.Package;
+                var disabled = new SchemaPackage(other.Metadata with { Enabled = false, UpdatedDate = now },
+                    other.DocumentType, other.SchemaName, other.Schema, other.Classifier, other.Documentation, other.Mappings, other.Tests, other.ValidationRules, other.TestAssetFiles, other.ReviewSettings);
+                if (!await _packages.ReplaceAsync(clash, clash with { Package = disabled }, ct)) return PackageRules.ConcurrentChange();
+            }
         }
 
-        var updated = new SchemaPackage(existing.Metadata with { Enabled = request.Enabled, UpdatedDate = _clock.GetUtcNow() },
+        var updated = new SchemaPackage(existing.Metadata with { Enabled = request.Enabled, UpdatedDate = now },
             existing.DocumentType, existing.SchemaName, existing.Schema, existing.Classifier, existing.Documentation, existing.Mappings, existing.Tests, existing.ValidationRules, existing.TestAssetFiles, existing.ReviewSettings);
         var replacement = record with { Package = updated };
         if (!await _packages.ReplaceAsync(record, replacement, ct)) return PackageRules.ConcurrentChange();
@@ -1153,6 +1172,8 @@ public sealed class DuplicatePackageCommandHandler : IRequestHandler<DuplicatePa
         var source = record.Package;
 
         var explicitName = string.IsNullOrWhiteSpace(request.Request?.SchemaName) ? null : request.Request!.SchemaName!.Trim();
+        if (request.Request?.Description?.Trim().Length > PackageRules.MaxDescriptionLength)
+            return SchemaPackageResult.Fail(SchemaPackageOutcome.Invalid, $"Description is limited to {PackageRules.MaxDescriptionLength} characters.");
 
         // The server owns auto-naming. If a concurrent duplicate takes the chosen name first, the repository rejects the add
         // atomically and the next free name is picked.
@@ -1166,7 +1187,8 @@ public sealed class DuplicatePackageCommandHandler : IRequestHandler<DuplicatePa
             var now = _clock.GetUtcNow();
             // The copy is tenant-defined and starts disabled so it cannot silently take over classification of the original.
             var metadata = new PackageMetadata(_ids.Next(), new PackageVersion("1.0.0"), source.SchemaVersion, now, now, SchemaSource.TenantDefined, false,
-                source.Metadata.Description, source.Metadata.Category, source.Metadata.BusinessArea, source.Metadata.Tags, source.Metadata.CreatedBy, source.Metadata.UpdatedBy,
+                string.IsNullOrWhiteSpace(request.Request?.Description) ? source.Metadata.Description : request.Request!.Description!.Trim(),
+                source.Metadata.Category, source.Metadata.BusinessArea, source.Metadata.Tags, source.Metadata.CreatedBy, source.Metadata.UpdatedBy,
                 source.PackageId, now);
             SchemaPackage copy;
             try
@@ -1332,21 +1354,28 @@ public sealed class ArchivePackageCommandHandler : IRequestHandler<ArchivePackag
 
     public ArchivePackageCommandHandler(ISchemaPackageRepository packages, TimeProvider clock) { _packages = packages; _clock = clock; }
 
-    /// <summary>Soft delete. Only non-system, disabled packages can be archived, and the audit trail (who, when, why) is kept.</summary>
+    /// <summary>
+    /// Soft delete. Only non-system packages can be archived, and the audit trail (who, when, why) is kept. An active package is
+    /// deactivated as part of the delete, so it stops handling its document type; restoring brings it back disabled.
+    /// </summary>
     public async Task<SchemaPackageResult> Handle(ArchivePackageCommand request, CancellationToken ct)
     {
         var (record, failure) = await PackageRules.LoadAsync(_packages, request.PackageId, ct);
         if (failure is not null) return failure;
         if (record!.Package.SchemaSource == SchemaSource.System) return PackageRules.SystemImmutable();
         if (record.IsArchived) return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(record, request.CanManage));
-        if (record.Package.Enabled)
-            return SchemaPackageResult.Fail(SchemaPackageOutcome.Conflict, "An enabled package cannot be deleted. Disable it first.");
 
         var reason = request.Reason?.Trim();
         if (reason is { Length: > PackageRules.MaxArchiveReasonLength })
             return SchemaPackageResult.Fail(SchemaPackageOutcome.Invalid, $"The reason is limited to {PackageRules.MaxArchiveReasonLength} characters.");
 
-        var replacement = record with { Archive = new SchemaPackageArchive(_clock.GetUtcNow(), request.ActorId, string.IsNullOrEmpty(reason) ? null : reason) };
+        var now = _clock.GetUtcNow();
+        var package = record.Package;
+        if (package.Enabled)
+            package = new SchemaPackage(package.Metadata with { Enabled = false, UpdatedDate = now },
+                package.DocumentType, package.SchemaName, package.Schema, package.Classifier, package.Documentation, package.Mappings, package.Tests, package.ValidationRules, package.TestAssetFiles, package.ReviewSettings);
+
+        var replacement = record with { Package = package, Archive = new SchemaPackageArchive(now, request.ActorId, string.IsNullOrEmpty(reason) ? null : reason) };
         if (!await _packages.ReplaceAsync(record, replacement, ct)) return PackageRules.ConcurrentChange();
         return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(replacement, request.CanManage));
     }

@@ -66,25 +66,23 @@ public static class EmailIntakeInfrastructureRegistration
         services.AddHttpClient(LiveMailboxConnectorBase.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(100));
         services.AddSingleton<IMailboxOAuthProvider, MicrosoftOAuthProvider>();
         services.AddSingleton<IMailboxOAuthProvider, GoogleOAuthProvider>();
-        services.AddSingleton<IMailboxOAuthProvider, ImapMicrosoftOAuthProvider>();
-        services.AddSingleton<IMailboxOAuthProvider, ImapGoogleOAuthProvider>();
 
         if (options.IsLive)
         {
-            services.AddSingleton<IMailboxAccess, LiveMailboxAccess>();
+            services.AddSingleton<LiveMailboxAccess>();
+            services.AddSingleton<IMailboxAccess>(sp => new ImapAwareMailboxAccess(sp.GetRequiredService<LiveMailboxAccess>(), sp.GetRequiredService<IMailboxConnectionStore>()));
             services.AddSingleton<IMailboxConnector, GraphMailboxConnector>();
             services.AddSingleton<IMailboxConnector, GmailMailboxConnector>();
-            services.AddSingleton<IMailboxConnector, ImapOutlookMailboxConnector>();
-            services.AddSingleton<IMailboxConnector, ImapGmailMailboxConnector>();
+            services.AddSingleton<IMailboxConnector, ImapMailboxConnector>();
         }
         else
         {
             services.AddSingleton<FakeMailboxStore>();
-            services.AddSingleton<IMailboxAccess, FakeMailboxAccess>();
+            services.AddSingleton<FakeMailboxAccess>();
+            services.AddSingleton<IMailboxAccess>(sp => new ImapAwareMailboxAccess(sp.GetRequiredService<FakeMailboxAccess>(), sp.GetRequiredService<IMailboxConnectionStore>()));
             services.AddSingleton<IMailboxConnector, FakeMicrosoft365Connector>();
             services.AddSingleton<IMailboxConnector, FakeGmailConnector>();
-            services.AddSingleton<IMailboxConnector, FakeImapOutlookConnector>();
-            services.AddSingleton<IMailboxConnector, FakeImapGmailConnector>();
+            services.AddSingleton<IMailboxConnector, FakeImapConnector>();
         }
 
         return services;

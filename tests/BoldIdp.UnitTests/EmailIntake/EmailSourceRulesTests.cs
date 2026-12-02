@@ -140,7 +140,7 @@ public sealed class EmailSourceRulesTests
     [Fact]
     public void Request_With_Unknown_Type_Is_Rejected()
     {
-        var ex = Assert.Throws<EmailSourceValidationException>(() => EmailSourceService.ToSettings(new EmailSourceRequest { Type = "Imap" }));
+        var ex = Assert.Throws<EmailSourceValidationException>(() => EmailSourceService.ToSettings(new EmailSourceRequest { Type = "Pop3" }));
         Assert.Contains(ex.Errors, e => e.Field == "type");
     }
 

@@ -3,7 +3,8 @@ using BoldIdp.Domain.EmailIntake;
 namespace BoldIdp.Application.EmailIntake;
 
 /// <summary>Access to a signed-in mailbox. Never logged and never returned by the API (S-009C §6).</summary>
-public sealed record MailboxCredential(string Account, string AccessToken)
+/// <summary>Generic IMAP: <c>AccessToken</c> carries the password, and <c>Host</c> / <c>Port</c> say where to connect (always SSL/TLS).</summary>
+public sealed record MailboxCredential(string Account, string AccessToken, string? Host = null, int Port = EmailIntakeRules.DefaultImapPort)
 {
     public override string ToString() => $"MailboxCredential({Account})";
 }

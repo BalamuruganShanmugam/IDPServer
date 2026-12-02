@@ -19,7 +19,9 @@ public sealed record EmailSourceSettings(
     int MaxRetries,
     int PollIntervalMinutes,
     bool Enabled,
-    Guid? ConnectionId = null);
+    Guid? ConnectionId = null,
+    string? ImapHost = null,
+    int ImapPort = EmailIntakeRules.DefaultImapPort);
 
 /// <summary>Stored form of an email source (file store). Holds no credentials; tokens live with the mailbox connection.</summary>
 public sealed record EmailSourceSnapshot(
@@ -58,6 +60,11 @@ public sealed class EmailSource
     public Guid? ConnectionId { get; private set; }
 
     public string? MailboxAddress { get; private set; }
+
+    /// <summary>Generic IMAP: server name. The username is <see cref="Account"/>; the password is held encrypted by the connection store, never here.</summary>
+    public string? ImapHost { get; private set; }
+
+    public int ImapPort { get; private set; } = EmailIntakeRules.DefaultImapPort;
 
     public string Folder { get; private set; } = "Inbox";
 
@@ -103,7 +110,8 @@ public sealed class EmailSource
     public void Update(EmailSourceSettings settings, DateTimeOffset now)
     {
         Validate(settings);
-        var accountChanged = !string.Equals(Account, settings.Account.Trim(), StringComparison.OrdinalIgnoreCase) || Type != settings.Type || ConnectionId != settings.ConnectionId;
+        var accountChanged = !string.Equals(Account, settings.Account.Trim(), StringComparison.OrdinalIgnoreCase) || Type != settings.Type || ConnectionId != settings.ConnectionId
+            || !string.Equals(ImapHost, settings.ImapHost?.Trim(), StringComparison.OrdinalIgnoreCase) || ImapPort != settings.ImapPort;
         Apply(settings, now);
         if (accountChanged)
         {
@@ -147,7 +155,7 @@ public sealed class EmailSource
     public EmailSourceSnapshot ToSnapshot() => new(
         Id, TenantId,
         new EmailSourceSettings(Name, Type, Account, MailboxAddress, Folder, AllowedSenders, SubjectContains, OnlyUnread, IgnoreInlineImages,
-            AfterImport, ImportedFolder, FailedFolder, MaxRetries, PollIntervalMinutes, Enabled, ConnectionId),
+            AfterImport, ImportedFolder, FailedFolder, MaxRetries, PollIntervalMinutes, Enabled, ConnectionId, ImapHost, ImapPort),
         ConnectionError, LastCheckedOn, CreatedOn, UpdatedOn);
 
     /// <summary>Rebuilds a stored source without re-validating, so a rule change never makes saved sources unreadable.</summary>
@@ -183,7 +191,14 @@ public sealed class EmailSource
         else if (s.Name.Trim().Length > EmailIntakeRules.MaxNameLength) Add("name", $"Use {EmailIntakeRules.MaxNameLength} characters or fewer.");
 
         if (!Enum.IsDefined(s.Type)) Add("type", "Choose Microsoft 365, Gmail or IMAP.");
-        if (string.IsNullOrWhiteSpace(s.Account)) Add("account", "Sign in first.");
+        if (string.IsNullOrWhiteSpace(s.Account)) Add("account", s.Type == EmailSourceType.Imap ? "Enter the username." : "Sign in first.");
+
+        if (s.Type == EmailSourceType.Imap)
+        {
+            if (string.IsNullOrWhiteSpace(s.ImapHost)) Add("imapHost", "Enter the IMAP server.");
+            else if (!EmailIntakeRules.IsValidImapHost(s.ImapHost)) Add("imapHost", "Enter a valid server name, such as imap.example.com.");
+            if (s.ImapPort is < 1 or > 65535) Add("imapPort", "Enter a port from 1 to 65535.");
+        }
 
         if (s.Type == EmailSourceType.Microsoft365 && (string.IsNullOrWhiteSpace(s.MailboxAddress) || !EmailPattern.IsMatch(s.MailboxAddress.Trim())))
         {
@@ -216,7 +231,10 @@ public sealed class EmailSource
         }
 
         if (!EmailIntakeRules.AllowedRetryCounts.Contains(s.MaxRetries)) Add("maxRetries", "Choose 1, 3 or 5 retries.");
-        if (!EmailIntakeRules.AllowedPollIntervalsMinutes.Contains(s.PollIntervalMinutes)) Add("pollIntervalMinutes", "Choose 5, 15 or 60 minutes.");
+        if (!EmailIntakeRules.PollIntervalsFor(s.Type).Contains(s.PollIntervalMinutes))
+        {
+            Add("pollIntervalMinutes", s.Type == EmailSourceType.Imap ? "Choose 1, 5, 15 or 60 minutes." : "Choose 5, 15 or 60 minutes.");
+        }
 
         if (errors.Count > 0)
         {
@@ -230,6 +248,8 @@ public sealed class EmailSource
         Type = s.Type;
         Account = s.Account.Trim();
         ConnectionId = s.ConnectionId;
+        ImapHost = s.Type == EmailSourceType.Imap ? s.ImapHost?.Trim() : null;
+        ImapPort = s.Type == EmailSourceType.Imap ? s.ImapPort : EmailIntakeRules.DefaultImapPort;
         MailboxAddress = s.Type == EmailSourceType.Microsoft365 ? s.MailboxAddress?.Trim() : null;
         Folder = s.Folder.Trim();
         AllowedSenders = EmailIntakeRules.ParseSenders(s.AllowedSenders);
