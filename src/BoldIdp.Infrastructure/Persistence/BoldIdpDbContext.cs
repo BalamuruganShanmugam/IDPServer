@@ -557,6 +557,8 @@ public abstract class BoldIdpDbContext : DbContext
         modelBuilder.Entity<DocumentExtractionField>(e =>
         {
             e.ToTable("bold_document_extraction_fields");
+            // REQ-3: the document label travels with the review's JSON; the extraction table needs no new column.
+            e.Ignore(x => x.SourceLabel);
             e.HasKey(x => x.Id).HasName("pk_bold_document_extraction_fields");
             e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
             e.Property(x => x.ExtractionId).HasColumnName("extraction_id");

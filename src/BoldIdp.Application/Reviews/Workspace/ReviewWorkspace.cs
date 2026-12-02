@@ -66,7 +66,8 @@ public sealed record ReviewWorkspaceFieldDto(
     string? ReviewState = null,
     string? SchemaPath = null,
     int? RowIndex = null,
-    bool Required = false);
+    bool Required = false,
+    string? SourceLabel = null);
 
 /// <summary>A field that currently blocks approval. <c>Reason</c> is NoValue or NeedsReview.</summary>
 public sealed record ReviewApprovalBlockerDto(string FieldName, string Reason, bool Required);
@@ -90,7 +91,8 @@ public sealed record ReviewWorkspaceResponse(
     IReadOnlyList<ReviewWorkspaceFieldDto> Fields,
     ReviewWorkspaceValidationDto? Validation = null,
     ReviewApprovalDto? Approval = null,
-    IReadOnlyList<ReviewSchemaNodeDto>? Structure = null);
+    IReadOnlyList<ReviewSchemaNodeDto>? Structure = null,
+    string? PackageVersion = null);
 
 /// <summary>A stored validation rule the field fails. Severity is error, warning or info.</summary>
 public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string RuleId, string Code, string Severity, string Message, string? SchemaPath = null, int? RowIndex = null);
@@ -137,13 +139,17 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
     private readonly BoldIdp.Domain.IDocumentRepository? _contexts;
     private readonly BoldIdp.Application.Reviews.Creation.IExtractionSchemaService? _schemas;
 
+    private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
+
     public GetReviewWorkspaceQueryHandler(
         ReviewTenantGuard guard,
         BoldIdp.Application.Abstractions.Repositories.IDocumentRepository documents,
         BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
         BoldIdp.Domain.IDocumentRepository? contexts = null,
-        BoldIdp.Application.Reviews.Creation.IExtractionSchemaService? schemas = null)
+        BoldIdp.Application.Reviews.Creation.IExtractionSchemaService? schemas = null,
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
     {
+        _versions = versions;
         _schemas = schemas;
         _contexts = contexts;
         _guard = guard;
@@ -161,7 +167,8 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var effective = review.GetEffectiveFields();
         var parsed = effective.Select(f => ParseLocation(f.LocationMetadata)).ToList();
         var unit = ViewerCoordinates.UnitFor(document?.ContentType, parsed);
-        var package = await ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+        // REQ-2: the version the review was pinned to at creation, not the current package.
+        var package = await ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
         // Rows are numbered over every extracted field, then only the schema's fields are sent (FR-7D.3).
         var placements = package is null ? null : ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
         var scope = ReviewScope.Resolve(package, effective, review.OriginalFields);
@@ -195,8 +202,8 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
             review is { RejectedBy: { } rb, RejectedAt: { } ra } ? new ReviewWorkspaceRejectionDto(rb, DateTime.SpecifyKind(ra, DateTimeKind.Utc), review.RejectionReason, review.RejectionComments) : null,
             classification is { } cc ? ConfidenceScale.ToPercent(cc) : null);
 
-        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, effective), await BuildApprovalAsync(review, scope, cancellationToken),
-            package is null ? null : ReviewFieldStructure.Nodes(package.Schema));
+        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, package is null ? effective : WithoutCandidates(effective, review.OriginalFields, package.Schema)), await BuildApprovalAsync(review, scope, cancellationToken),
+            package is null ? null : ReviewFieldStructure.Nodes(package.Schema), package?.PackageVersion.Value);
     }
 
     // Same inputs as the approve call: the schema's required fields plus the persisted draft. Terminal reviews have nothing left to approve.
@@ -213,6 +220,14 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
     }
 
     // Re-evaluates the stored rules against the current (possibly edited) values, so fixing a field clears its issue.
+    // REQ-1: rules never see the candidates that lost to a single-value field's best value.
+    private static IReadOnlyList<DocumentExtractionField> WithoutCandidates(IReadOnlyList<DocumentExtractionField> effective, IReadOnlyList<DocumentExtractionField> originals,
+        BoldIdp.Domain.SchemaPackages.SchemaDefinition schema)
+    {
+        var candidates = BestValue.LosingIds(originals, schema);
+        return effective.Where(f => !candidates.Contains(f.Id)).ToList();
+    }
+
     private static ReviewWorkspaceValidationDto? BuildValidation(BoldIdp.Domain.SchemaPackages.SchemaPackage? package, IReadOnlyList<DocumentExtractionField> effective)
     {
         if (package is null)
@@ -235,7 +250,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
     private static ReviewWorkspaceFieldDto ToField(DocumentExtractionField f, LocationMetadata? location, ReviewFieldPlacement? placement) => new(
         f.Id, f.FieldName, string.IsNullOrEmpty(f.FieldValue) ? null : f.FieldValue, ConfidenceScale.ToPercent(f.Confidence), f.Source, f.PageNumber,
         f.ValidationStatus, location, ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) == FieldValidationStatus.Modified, ReviewState(f),
-        placement?.SchemaPath, placement?.RowIndex, placement?.Required ?? false);
+        placement?.SchemaPath, placement?.RowIndex, placement?.Required ?? false, f.SourceLabel);
 
     /// <summary>
     /// Field-level review lifecycle derived from stored state: AutoAccepted (accepted by threshold, untouched), NeedsReview,

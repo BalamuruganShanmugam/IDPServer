@@ -97,6 +97,7 @@ public static class DependencyInjection
         services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IProcessingJobRepository>(sp => sp.GetRequiredService<BoldIdp.Infrastructure.Repositories.InMemory.InMemoryProcessingJobRepository>());
         services.AddSingleton<BoldIdp.Infrastructure.Repositories.InMemory.InMemorySchemaPackageRepository>(sp => sp.RestorePersistentState(ActivatorUtilities.CreateInstance<BoldIdp.Infrastructure.Repositories.InMemory.InMemorySchemaPackageRepository>(sp)));
         services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageRepository>(sp => sp.GetRequiredService<BoldIdp.Infrastructure.Repositories.InMemory.InMemorySchemaPackageRepository>());
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.IPackageVersionStore, BoldIdp.Infrastructure.Repositories.InMemory.InMemoryPackageVersionStore>();
         services.AddSingleton<BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewRepository>(sp => sp.RestorePersistentState(new BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewRepository()));
         services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IReviewRepository>(sp => sp.GetRequiredService<BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewRepository>());
         services.AddSingleton<BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewLockRepository>(sp => sp.RestorePersistentState(new BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewLockRepository()));
@@ -192,6 +193,8 @@ public static class DependencyInjection
             services.AddSingleton<Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue, Bold.IDP.Infrastructure.Queues.DatabaseBackgroundJobQueue>();
             services.AddSingleton<BoldIdp.Application.SchemaPackages.Catalog.ISchemaAdministrationState, BoldIdp.Infrastructure.Repositories.Database.DatabaseSchemaAdministrationState>();
             services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseSchemaPackageRepository>();
+            // REQ-2: package version snapshots and review pins, on the generic entity table (no migration).
+            services.AddSingleton<BoldIdp.Application.SchemaPackages.IPackageVersionStore, BoldIdp.Infrastructure.Repositories.Database.DatabasePackageVersionStore>();
             services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IReviewAuditRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseReviewAuditRepository>();
             services.AddSingleton<BoldIdp.Application.Monitoring.IMonitoringReadStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseMonitoringReadStore>();
             // Exports, review events and email intake: also stored in the database, so a restart loses nothing and every server instance sees the same data.

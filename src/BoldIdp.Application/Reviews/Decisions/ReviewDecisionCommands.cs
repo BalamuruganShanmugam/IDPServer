@@ -82,10 +82,13 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
     private readonly BoldIdp.Domain.IDocumentRepository? _documents;
     private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
     private readonly ILogger<ApproveReviewCommandHandler> _logger;
+    private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
 
     public ApproveReviewCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, IExtractionSchemaService schemas, BoldIdp.Domain.IDocumentRepository? documents = null, ILogger<ApproveReviewCommandHandler>? logger = null,
-        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
     {
+        _versions = versions;
         _packages = packages;
         _logger = logger ?? NullLogger<ApproveReviewCommandHandler>.Instance;
         _documents = documents;
@@ -116,7 +119,7 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
             var changes = ReviewFieldChangeMapper.ToChanges(request.ModifiedFields);
 
             // FR-7D.3: fields outside the review scope (not in the schema, or optional and never extracted) do not block approval.
-            var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+            var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
             var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
 
             review.Approve(request.UserId, changes, request.Notes, required, now, request.CanManage, scope);

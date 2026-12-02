@@ -43,10 +43,13 @@ public static class ValidationRuleEngine
 
         var inputs = fields.ToList();
         var placements = BoldIdp.Application.Reviews.Workspace.ReviewFieldStructure.Place(inputs.Select(f => f.FieldName).ToList(), schema);
+        // REQ-1: only the best value of a single-value field is checked; the other candidates play no part.
+        var losers = BoldIdp.Application.Reviews.Workspace.BestValue.Losers(
+            inputs.Select(f => new BoldIdp.Application.Reviews.Workspace.BestValue.Candidate(f.Value, f.Confidence, null)).ToList(), placements, schema);
         var byPath = new Dictionary<string, List<(ValidationFieldInput Input, int? Row)>>(StringComparer.Ordinal);
         for (var i = 0; i < inputs.Count; i++)
         {
-            if (placements[i].SchemaPath is not { } path) continue;
+            if (losers.Contains(i) || placements[i].SchemaPath is not { } path) continue;
             var key = Key(path);
             if (!byPath.TryGetValue(key, out var list)) byPath[key] = list = [];
             list.Add((inputs[i], placements[i].RowIndex));

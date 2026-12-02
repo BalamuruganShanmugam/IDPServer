@@ -43,7 +43,8 @@ public static class ReviewReasonEvaluator
             PageNumber = f.PageNumber,
             Source = f.Source,
             ValidationStatus = f.ValidationStatus,
-            LocationMetadata = f.LocationMetadata is null ? null : JsonSerializer.Serialize(f.LocationMetadata)
+            LocationMetadata = f.LocationMetadata is null ? null : JsonSerializer.Serialize(f.LocationMetadata),
+            SourceLabel = f.SourceLabel
         }).ToList();
 
         var reasons = new List<ReviewReason>();
@@ -73,9 +74,11 @@ public static class ReviewReasonEvaluator
         if (package is not null)
         {
             var placements = BoldIdp.Application.Reviews.Workspace.ReviewFieldStructure.Place(fields.Select(f => f.FieldName).ToList(), package.Schema);
+            // REQ-1: a candidate that lost to a better value of the same single-value field is never required.
+            var candidates = BoldIdp.Application.Reviews.Workspace.BestValue.LosingIds(fields, package.Schema);
             for (var i = 0; i < fields.Count; i++)
             {
-                if (placements[i].Required && RequiredFieldResolver.IsUnresolvedAtCreation(fields[i]))
+                if (placements[i].Required && !candidates.Contains(fields[i].Id) && RequiredFieldResolver.IsUnresolvedAtCreation(fields[i]))
                 {
                     missingRequired = true;
                     fields[i].ValidationStatus = nameof(FieldValidationStatus.Missing);

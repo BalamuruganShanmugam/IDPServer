@@ -137,7 +137,8 @@ public sealed class ReviewRecordService : IReviewRecordService
                 ValidationStatus = string.IsNullOrEmpty(f.Value) ? nameof(FieldValidationStatus.Missing)
                     : confidence >= 0.80m && !failedKeys.Contains(BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Key(f.Name))
                         ? nameof(FieldValidationStatus.Validated) : nameof(FieldValidationStatus.NeedsReview),
-                LocationMetadata = ParseLocation(f.LocationMetadata)
+                LocationMetadata = ParseLocation(f.LocationMetadata),
+                SourceLabel = f.SourceLabel
             };
         }).ToArray();
 

@@ -542,6 +542,9 @@ namespace BoldIdp.Contracts.Documents
         public LocationMetadata? LocationMetadata { get; init; }
 
         public IReadOnlyDictionary<string, string> Metadata { get; init; } = new Dictionary<string, string>();
+
+        /// <summary>REQ-3: the label as written on the document when schema matching renamed the field; null otherwise.</summary>
+        public string? SourceLabel { get; init; }
     }
 
     public sealed record LocationMetadata

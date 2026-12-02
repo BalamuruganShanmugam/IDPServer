@@ -27,12 +27,14 @@ public static class ReviewScope
 
         var placements = ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
         var extracted = originals.Where(f => !string.IsNullOrWhiteSpace(f.FieldValue)).Select(f => f.Id).ToHashSet();
+        // REQ-1: a single-value field keeps its best value; the other candidates are out of scope (chosen on the original extraction).
+        var candidates = BestValue.LosingIds(originals, package.Schema);
         var visible = new HashSet<Guid>();
         var required = new HashSet<Guid>();
         for (var i = 0; i < effective.Count; i++)
         {
             var placement = placements[i];
-            if (placement.SchemaPath is null) continue;
+            if (placement.SchemaPath is null || candidates.Contains(effective[i].Id)) continue;
             if (placement.Required) required.Add(effective[i].Id);
             if (placement.Required || extracted.Contains(effective[i].Id)) visible.Add(effective[i].Id);
         }

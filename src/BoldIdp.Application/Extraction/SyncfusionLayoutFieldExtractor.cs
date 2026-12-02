@@ -144,6 +144,8 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     private void ReadTable(JsonElement table, int pageNumber, decimal? pageWidth, decimal? pageHeight, string source, List<ExtractedField> into)
     {
         var confidence = ResolveConfidence(table);
+        // REQ-3: the grid cells of this table share an id, so schema matching compares their headers with one table's columns.
+        var tableId = Guid.NewGuid().ToString("N")[..12];
         foreach (var field in LayoutTableReader.Read(table, TryPair, NormalizeLabel))
         {
             var location = field.Rect is { } r
@@ -156,7 +158,8 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                 Confidence = confidence,
                 PageNumber = pageNumber,
                 Source = source,
-                LocationMetadata = location is null ? null : JsonSerializer.Serialize(location)
+                LocationMetadata = location is null ? null : JsonSerializer.Serialize(location),
+                TableId = field.Shape == LayoutTableReader.GridShape ? tableId : null
             });
         }
     }

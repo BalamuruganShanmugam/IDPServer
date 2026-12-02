@@ -46,6 +46,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private readonly BoldIdp.Application.Reviews.Creation.IReviewRecordService? _reviewRecords;
 
     private readonly ISchemaResolver _schemaResolver;
+    private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
     private readonly ProcessingWorkerState _workerState;
 
     public BackgroundDocumentProcessor(
@@ -61,8 +62,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         ISchemaResolver schemaResolver,
         ILogger<BackgroundDocumentProcessor> logger,
         BoldIdp.Application.Reviews.Creation.IReviewRecordService? reviewRecords = null,
-        ProcessingWorkerState? workerState = null)
+        ProcessingWorkerState? workerState = null,
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
     {
+        _packages = packages;
         _workerState = workerState ?? new ProcessingWorkerState();
         _reviewRecords = reviewRecords;
         _documentRepository = documentRepository;
@@ -396,6 +399,16 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             job.JobId,
             document.Id,
             StageClassificationProcessing);
+
+        // REQ-3 (FR-7D.8): with the schema known, match the document's labels to schema fields (field name, then description).
+        var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, legacyDocument.SchemaName, cancellationToken);
+        if (package is not null && legacyDocument.ExtractionResult is { DetailedFields.Count: > 0 } extracted)
+        {
+            var ambiguous = BoldIdp.Application.Extraction.SchemaFieldMatcher.Apply(extracted.DetailedFields.ToList(), package.Schema);
+            if (ambiguous.Count > 0)
+                _logger.LogInformation("Schema matching left {Count} ambiguous label(s) unmatched for DocumentId={DocumentId}: {Labels}",
+                    ambiguous.Count, document.Id, string.Join(", ", ambiguous));
+        }
 
         var persistedExtraction = await _extractionStorageService.SaveExtractionAsync(
             ExtractionPersistenceMapper.ToDocumentExtraction(legacyDocument),

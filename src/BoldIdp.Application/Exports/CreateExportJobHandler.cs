@@ -38,8 +38,10 @@ public sealed class CreateExportJobHandler
     private readonly IIntegrationDestinationRepository? _destinations;
     private static readonly Guid DefaultTenantId = new("00000000-0000-0000-0000-000000000001");
 
-    public CreateExportJobHandler(IExportJobRepository jobs, IReviewRepository reviews, BoldIdp.Domain.IDocumentRepository documents, IExportMappingResolver resolver, IPayloadBuilder payloads, ILogger<CreateExportJobHandler> logger, TimeProvider? time = null, IIntegrationDestinationRepository? destinations = null)
+    public CreateExportJobHandler(IExportJobRepository jobs, IReviewRepository reviews, BoldIdp.Domain.IDocumentRepository documents, IExportMappingResolver resolver, IPayloadBuilder payloads, ILogger<CreateExportJobHandler> logger, TimeProvider? time = null, IIntegrationDestinationRepository? destinations = null,
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
     {
+        _versions = versions;
         _destinations = destinations;
         _jobs = jobs;
         _reviews = reviews;
@@ -88,13 +90,16 @@ public sealed class CreateExportJobHandler
 
         var review = await _reviews.GetAsync(completed.TenantId, completed.ReviewId, cancellationToken);
         // FR-7D.5: the payload is shaped like the schema; tables, lists and groups keep their rows and items.
-        var values = review?.ApprovedData?.Fields is { } approved ? StructuredPayload.Build(resolution.Package!.Schema, approved) : null;
+        // REQ-2: shape and mapping come from the version the review was pinned to.
+        var pinned = review is null ? null : await PinnedAsync(review, cancellationToken);
+        var schemaDef = (pinned ?? resolution.Package!).Schema;
+        var values = review?.ApprovedData?.Fields is { } approved ? StructuredPayload.Build(schemaDef, BestOnly(approved, review.OriginalFields, schemaDef)) : null;
         if (values is null)
         {
             return await FailAsync(completed.DocumentId, schemaName, mappingId, mappingVersion, destinationId, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
         }
 
-        var built = _payloads.Build(resolution.Mapping!, values);
+        var built = _payloads.Build(pinned?.Mappings.FirstOrDefault(m => m.Destination == BoldIdp.Domain.SchemaPackages.MappingDestination.CustomApi) ?? resolution.Mapping!, values);
         if (!built.Success)
         {
             return await FailAsync(completed.DocumentId, schemaName, mappingId, mappingVersion, destinationId, correlationId, ExportFailureReasons.MappingValidationFailure, createdBy, now, cancellationToken);
@@ -126,13 +131,14 @@ public sealed class CreateExportJobHandler
 
         // FR-7D.5: the payload is shaped like the document's schema. Without a schema package there is no shape to follow and the
         // document cannot be exported.
-        var package = (await _resolver.ResolveAsync(document?.SchemaName, cancellationToken)).Package;
+        // REQ-2: the version the review was pinned to; the current package only for reviews never pinned.
+        var package = await PinnedAsync(review, cancellationToken) ?? (await _resolver.ResolveAsync(document?.SchemaName, cancellationToken)).Package;
         if (package is null)
         {
             return await FailAsync(completed.DocumentId, schemaName, null, null, null, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
         }
 
-        var snapshot = StructuredPayload.Serialize(StructuredPayload.Build(package.Schema, review.ApprovedData.Fields));
+        var snapshot = StructuredPayload.Serialize(StructuredPayload.Build(package.Schema, BestOnly(review.ApprovedData.Fields, review.OriginalFields, package.Schema)));
         var hash = StructuredPayload.Hash(snapshot);
         ExportJob? first = existing.FirstOrDefault();
         foreach (var destination in destinations)
@@ -169,4 +175,21 @@ public sealed class CreateExportJobHandler
         _logger.LogWarning("ExportJob created as FailedPermanent JobId={JobId} DocumentId={DocumentId} Reason={Reason} CorrelationId={CorrelationId}", job.Id, documentId, reason, correlationId);
         return job;
     }
+
+    private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
+
+    private async Task<BoldIdp.Domain.SchemaPackages.SchemaPackage?> PinnedAsync(BoldIdp.Domain.Reviews.Review review, CancellationToken cancellationToken) =>
+        _versions is not null && await _versions.GetPinAsync(review.Id, cancellationToken) is { } pin
+            ? await _versions.GetAsync(pin.PackageId, pin.Version, cancellationToken)
+            : null;
+
+    // REQ-1: only a single-value field's best value is exported; candidates are judged on the original extraction, so a reviewer's
+    // edit never changes which value wins.
+    private static IReadOnlyList<BoldIdp.Domain.DocumentExtractionField> BestOnly(IReadOnlyList<BoldIdp.Domain.DocumentExtractionField> approved,
+        IReadOnlyList<BoldIdp.Domain.DocumentExtractionField> originals, BoldIdp.Domain.SchemaPackages.SchemaDefinition schema)
+    {
+        var candidates = BoldIdp.Application.Reviews.Workspace.BestValue.LosingIds(originals, schema);
+        return approved.Where(f => !candidates.Contains(f.Id)).ToList();
+    }
+
 }

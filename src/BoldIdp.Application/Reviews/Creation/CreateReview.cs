@@ -58,6 +58,7 @@ public sealed class CreateReviewCommandHandler : IRequestHandler<CreateReviewCom
     private readonly DuplicateActiveReviewGuard _guard;
     private readonly BoldIdp.Application.Reviews.Audit.ReviewEventDrain? _drain;
     private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
+    private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
 
     public CreateReviewCommandHandler(
         IReviewRepository reviews,
@@ -65,8 +66,10 @@ public sealed class CreateReviewCommandHandler : IRequestHandler<CreateReviewCom
         IExtractionSchemaService schemas,
         ITenantReviewConfigurationProvider configuration,
         BoldIdp.Application.Reviews.Audit.ReviewEventDrain? drain = null,
-        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
     {
+        _versions = versions;
         _packages = packages;
         _drain = drain;
         _reviews = reviews;
@@ -108,6 +111,9 @@ public sealed class CreateReviewCommandHandler : IRequestHandler<CreateReviewCom
             try
             {
                 await _reviews.SaveAsync(review, cancellationToken);
+                // REQ-2: pin the review to the package version it was created with.
+                if (_versions is not null && package is not null)
+                    await BoldIdp.Application.Reviews.Workspace.ReviewPackages.PinAsync(_versions, review, package, cancellationToken);
             }
             catch (DuplicateActiveReviewException)
             {

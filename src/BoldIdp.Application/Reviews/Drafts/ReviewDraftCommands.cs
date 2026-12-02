@@ -85,10 +85,13 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
     private readonly IExtractionSchemaService? _schemas;
     private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
     private readonly ILogger<SaveReviewDraftCommandHandler> _logger;
+    private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
 
     public SaveReviewDraftCommandHandler(ReviewLockService locks, IReviewRepository reviews, IReviewAuditRepository audit, ReviewEventDrain drain, ILogger<SaveReviewDraftCommandHandler>? logger = null, IExtractionSchemaService? schemas = null,
-        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
     {
+        _versions = versions;
         _packages = packages;
         _schemas = schemas;
         _logger = logger ?? NullLogger<SaveReviewDraftCommandHandler>.Instance;
@@ -111,7 +114,7 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
 
             ReviewConcurrencyGuard.EnsureRowVersion(review, request.RowVersion);
             // FR-7D.4: the stored counts the queue shows cover only the fields the reviewer sees.
-            var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+            var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
             var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
             review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage, scope);
             await _reviews.UpdateAsync(review, cancellationToken);
@@ -137,7 +140,7 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
         var schema = await _schemas.GetSchemaAsync(review.DocumentType, cancellationToken);
         var required = RequiredFieldResolver.RequiredFields(schema).Select(f => f.Name).ToList();
         // Same scope as the workspace and the approve call (FR-7D.3): only fields the reviewer sees block approval.
-        var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, review.SchemaName, cancellationToken);
+        var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
         var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
         return ReviewApprovalDto.From(review.GetApprovalBlockers(required, scope));
     }

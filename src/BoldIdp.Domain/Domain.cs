@@ -508,6 +508,9 @@ public sealed class DocumentExtractionField
 
     public string? ConfidenceSource { get; set; }
 
+    /// <summary>REQ-3: the label as written on the document (null when the extracted name was kept). Stored with the review, not in the extraction table.</summary>
+    public string? SourceLabel { get; set; }
+
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
@@ -726,6 +729,12 @@ public sealed class ExtractedField
     public string? LocationMetadata { get; set; }
 
     public string? ConfidenceSource { get; set; }
+
+    /// <summary>REQ-3: the label as written on the document, kept when schema matching renames the field to its schema path.</summary>
+    public string? SourceLabel { get; set; }
+
+    /// <summary>REQ-3: groups the cells of one grid table on the document, so its headers are matched only to one schema table's columns.</summary>
+    public string? TableId { get; set; }
 }
 
 public sealed class AuditEntry
