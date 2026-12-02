@@ -467,8 +467,12 @@ public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandl
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Processing.ISchemaResolver _schemaResolver;
 
-    public OverrideDocumentClassificationCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Processing.ISchemaResolver schemaResolver)
+    private readonly BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? _activePackages;
+
+    public OverrideDocumentClassificationCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Processing.ISchemaResolver schemaResolver,
+        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null)
     {
+        _activePackages = activePackages;
         _documentRepository = documentRepository;
         _schemaResolver = schemaResolver;
     }
@@ -494,6 +498,8 @@ public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandl
         document.ClassificationConfidence = 1.0m;
         document.ClassificationSource = nameof(ClassificationSource.ManualOverride);
         document.ClassificationTimestamp = overriddenAtUtc;
+        // FR-7D.10: resolve against the current enabled packages, custom ones included.
+        if (_activePackages is not null) await _activePackages.RefreshAsync(cancellationToken);
         var schema = _schemaResolver.Resolve(request.DocumentType);
         document.SchemaName = schema.SchemaName;
         document.SchemaVersion = schema.SchemaVersion.ToString();

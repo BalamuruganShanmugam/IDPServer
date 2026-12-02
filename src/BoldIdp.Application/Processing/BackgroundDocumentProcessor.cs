@@ -47,7 +47,22 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
     private readonly ISchemaResolver _schemaResolver;
     private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
+    private readonly BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? _activePackages;
     private readonly ProcessingWorkerState _workerState;
+
+    // A failed registry read keeps the previous snapshot of packages; it never fails the document.
+    private async Task RefreshPackagesAsync(CancellationToken cancellationToken)
+    {
+        if (_activePackages is null) return;
+        try
+        {
+            await _activePackages.RefreshAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not refresh schema packages; classification uses the previous set.");
+        }
+    }
 
     public BackgroundDocumentProcessor(
         ApplicationDocumentRepository documentRepository,
@@ -63,8 +78,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         ILogger<BackgroundDocumentProcessor> logger,
         BoldIdp.Application.Reviews.Creation.IReviewRecordService? reviewRecords = null,
         ProcessingWorkerState? workerState = null,
-        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null)
+        BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
+        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null)
     {
+        _activePackages = activePackages;
         _packages = packages;
         _workerState = workerState ?? new ProcessingWorkerState();
         _reviewRecords = reviewRecords;
@@ -343,6 +360,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         var classificationSucceeded = false;
         try
         {
+            // FR-7D.10: classify against the current enabled packages, custom ones included.
+            await RefreshPackagesAsync(cancellationToken);
             var classification = _classificationEngine.Classify(normalized);
             classification.DocumentId = legacyDocument.Id;
             legacyDocument.ClassificationResult = classification;

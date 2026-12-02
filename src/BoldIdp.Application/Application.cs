@@ -19,15 +19,20 @@ public static class DependencyInjection
         services.AddMediatR(typeof(AssemblyReference).Assembly);
         services.AddValidatorsFromAssemblyContaining<AssemblyReference>();
         services.AddOptions<BoldIdp.Application.SchemaPackages.SchemaPackageValidationOptions>().BindConfiguration(BoldIdp.Application.SchemaPackages.SchemaPackageValidationOptions.SectionName);
-        services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageSource, BoldIdp.Application.SchemaPackages.SystemSchemaPackageLibrary>();
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.SystemSchemaPackageLibrary>();
+        // The built-in library: what the package registry seeds itself from.
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageSource>(sp => sp.GetRequiredService<BoldIdp.Application.SchemaPackages.SystemSchemaPackageLibrary>());
+        // FR-7D.10: classification and schema resolution use every enabled package in the registry, custom ones included.
+        services.AddSingleton<BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource>(sp => new BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource(
+            sp.GetRequiredService<BoldIdp.Application.SchemaPackages.SystemSchemaPackageLibrary>(), sp.GetService<BoldIdp.Application.SchemaPackages.ISchemaPackageRepository>()));
         services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageValidator, BoldIdp.Application.SchemaPackages.SchemaPackageValidator>();
         services.AddSingleton(TimeProvider.System);
         services.AddOptions<BoldIdp.Application.Monitoring.MonitoringOptions>().BindConfiguration(BoldIdp.Application.Monitoring.MonitoringOptions.SectionName);
         services.TryAddSingleton<BoldIdp.Application.Monitoring.IMonitoringReadStore, BoldIdp.Application.Monitoring.RepositoryMonitoringReadStore>();
         services.AddOptions<BoldIdp.Application.Processing.ClassificationOptions>().BindConfiguration(BoldIdp.Application.Processing.ClassificationOptions.SectionName).ValidateOnStart();
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Processing.ClassificationOptions>, BoldIdp.Application.Processing.ClassificationOptionsValidator>();
-        services.AddSingleton<BoldIdp.Application.Processing.IClassificationEngine, BoldIdp.Application.Processing.RuleBasedClassificationEngine>();
-        services.AddSingleton<BoldIdp.Application.Processing.ISchemaMatchEngine, BoldIdp.Application.Processing.StaticSchemaMatchEngine>();
+        services.AddSingleton<BoldIdp.Application.Processing.IClassificationEngine>(sp => Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<BoldIdp.Application.Processing.RuleBasedClassificationEngine>(sp, sp.GetRequiredService<BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource>()));
+        services.AddSingleton<BoldIdp.Application.Processing.ISchemaMatchEngine>(sp => new BoldIdp.Application.Processing.StaticSchemaMatchEngine(sp.GetRequiredService<BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource>()));
         services.AddSingleton<BoldIdp.Application.Processing.ISchemaResolver, BoldIdp.Application.Processing.DocumentSchemaResolver>();
         services.AddSingleton<BoldIdp.Application.SchemaPackages.IPackageIdGenerator, BoldIdp.Application.SchemaPackages.GuidPackageIdGenerator>();
         services.TryAddSingleton<BoldIdp.Application.SchemaPackages.Catalog.ISchemaAdministrationState, BoldIdp.Application.SchemaPackages.Catalog.SchemaAdministrationState>();
