@@ -96,6 +96,7 @@ public sealed class GetReviewAuditQueryHandler : IRequestHandler<GetReviewAuditQ
             case nameof(ReviewStarted):
             case nameof(ReviewApproved):
             case nameof(ReviewRejected):
+            case nameof(ReviewSuperseded):
                 changes["reviewStatus"] = new(Get("statusBefore"), Get("statusAfter"));
                 break;
             case nameof(ReviewAssigned):

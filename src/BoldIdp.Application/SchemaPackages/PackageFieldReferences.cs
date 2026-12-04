@@ -37,13 +37,99 @@ public static class PackageFieldReferences
         ArgumentNullException.ThrowIfNull(package);
         if (!changes.Any(c => c.Kind is SchemaFieldChangeKind.Removed or SchemaFieldChangeKind.Renamed)) return package;
 
-        var mappings = package.Mappings.Select(m => Rewrite(m, node => EditArray(node, "entries", entry => EditString(entry, "schemaField", changes)))).ToList();
+        // A mapping whose every entry named removed fields is dropped (an empty mapping is not valid).
+        var mappings = package.Mappings
+            .Select(m => (Before: m, After: Rewrite(m, node => EditArray(node, "entries", entry => EditString(entry, "schemaField", changes)))))
+            .Where(x => x.After is not null && !(x.After.Entries.Count == 0 && x.Before.Entries.Count > 0))
+            .Select(x => x.After!).ToList();
         var rules = package.ValidationRules.Select(r => Rewrite(r, node => EditString(node, "fieldName", changes))).Where(r => r is not null).Select(r => r!).ToList();
         var tests = package.Tests.Select(t => Rewrite(t, node => EditStringArray(node, "expectedFields", changes))).Select(t => t!).ToList();
         var classifier = Rewrite(package.Classifier, node => EditArray(node, "classificationFields", field => EditString(field, "fieldName", changes)))!;
+        var schema = package.Schema;
+        var (businessRules, _) = ReconcileRules(schema.Rules, changes);
+        if (!ReferenceEquals(businessRules, schema.Rules)) schema = new SchemaDefinition(schema.SchemaName, schema.DocumentType, schema.Fields, businessRules);
 
-        return new SchemaPackage(package.Metadata, package.DocumentType, package.SchemaName, package.Schema, classifier, package.Documentation,
-            mappings.Select(m => m!).ToList(), tests, rules, package.TestAssetFiles, package.ReviewSettings);
+        return new SchemaPackage(package.Metadata, package.DocumentType, package.SchemaName, schema, classifier, package.Documentation,
+            mappings, tests, rules, package.TestAssetFiles, package.ReviewSettings);
+    }
+
+    /// <summary>
+    /// The schema's business rules after a field change: a renamed field is renamed inside rule expressions; a rule that uses a removed
+    /// field is removed. Returns the same list when nothing changes, and a sentence per rule that changed.
+    /// </summary>
+    public static (IReadOnlyList<SchemaRuleDefinition> Rules, IReadOnlyList<string> Notes) ReconcileRules(IReadOnlyList<SchemaRuleDefinition> rules, IReadOnlyList<SchemaFieldChange> changes)
+    {
+        // Rule expressions name top-level fields only.
+        var renamed = changes.Where(c => c.Kind == SchemaFieldChangeKind.Renamed && !c.Path.Contains('.') && c.NewPath is not null && !c.NewPath.Contains('.'))
+            .GroupBy(c => c.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().NewPath!, StringComparer.OrdinalIgnoreCase);
+        var removed = changes.Where(c => c.Kind == SchemaFieldChangeKind.Removed && !c.Path.Contains('.')).Select(c => c.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (rules.Count == 0 || (renamed.Count == 0 && removed.Count == 0)) return (rules, []);
+
+        var result = new List<SchemaRuleDefinition>();
+        var notes = new List<string>();
+        var changed = false;
+        foreach (var rule in rules)
+        {
+            var used = FieldNames(rule.Expression).Where(removed.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (used.Count > 0)
+            {
+                notes.Add($"Rule '{rule.Id}' is removed: it uses {string.Join(", ", used)}.");
+                changed = true;
+                continue;
+            }
+
+            var expression = RenameFields(rule.Expression, renamed);
+            if (expression == rule.Expression) { result.Add(rule); continue; }
+            notes.Add($"Rule '{rule.Id}' now uses the new field name: {expression}");
+            result.Add(new SchemaRuleDefinition(rule.Id, rule.Type, rule.Severity, expression, rule.Message));
+            changed = true;
+        }
+
+        return (changed ? result : rules, notes);
+    }
+
+    // The field names in a rule expression: identifiers outside quoted text that are not function calls.
+    private static IEnumerable<string> FieldNames(string expression) =>
+        Identifiers(expression).Where(t => !t.IsCall).Select(t => expression.Substring(t.Start, t.Length));
+
+    private static string RenameFields(string expression, IReadOnlyDictionary<string, string> renamed)
+    {
+        if (renamed.Count == 0) return expression;
+        var text = new System.Text.StringBuilder(expression);
+        // Right to left, so earlier positions stay valid.
+        foreach (var (start, length, isCall) in Identifiers(expression).Reverse())
+        {
+            if (!isCall && renamed.TryGetValue(expression.Substring(start, length), out var to)) text.Remove(start, length).Insert(start, to);
+        }
+
+        return text.ToString();
+    }
+
+    private static IEnumerable<(int Start, int Length, bool IsCall)> Identifiers(string s)
+    {
+        var i = 0;
+        while (i < s.Length)
+        {
+            var c = s[i];
+            if (c is '\'' or '"')
+            {
+                var end = s.IndexOf(c, i + 1);
+                i = end < 0 ? s.Length : end + 1;
+            }
+            else if (char.IsLetter(c) || c == '_')
+            {
+                var start = i;
+                while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '_')) i++;
+                var next = i;
+                while (next < s.Length && char.IsWhiteSpace(s[next])) next++;
+                yield return (start, i - start, next < s.Length && s[next] == '(');
+            }
+            else if (char.IsDigit(c))
+            {
+                while (i < s.Length && (char.IsLetterOrDigit(s[i]) || s[i] == '.')) i++;
+            }
+            else i++;
+        }
     }
 
     // Each part is edited as JSON and read back through its own constructor, so its checks still apply. Returns null to drop the part;

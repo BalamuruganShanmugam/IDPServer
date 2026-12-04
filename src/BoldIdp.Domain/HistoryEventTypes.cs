@@ -57,6 +57,12 @@ public static class HistoryEventTypes
     public const string ReviewCompleted = nameof(ReviewCompleted);
     public const string ReviewApproved = nameof(ReviewApproved);
     public const string ReviewRejected = nameof(ReviewRejected);
+
+    /// <summary>The review was closed because the document's schema changed (not a reviewer decision).</summary>
+    public const string ReviewSuperseded = nameof(ReviewSuperseded);
+
+    /// <summary>The document is processed again, for example after its schema changed.</summary>
+    public const string ReprocessRequested = nameof(ReprocessRequested);
     public const string ReviewEscalated = nameof(ReviewEscalated);
     public const string Approved = nameof(Approved);
     public const string Rejected = nameof(Rejected);
@@ -132,6 +138,8 @@ public static class HistoryEventTypes
         [ReviewCompleted] = new("Review Completed", HistoryCategories.Review, ReviewCompleted),
         [ReviewApproved] = new("Approved", HistoryCategories.Review, ReviewApproved),
         [ReviewRejected] = new("Rejected", HistoryCategories.Review, ReviewRejected),
+        [ReviewSuperseded] = new("Review Replaced (Schema Changed)", HistoryCategories.Review, ReviewSuperseded),
+        [ReprocessRequested] = new("Reprocessing Requested", HistoryCategories.Workflow, ReprocessRequested),
         [ReviewEscalated] = new("Review Escalated", HistoryCategories.Review, ReviewEscalated),
         [Approved] = new("Approved", HistoryCategories.Review, ReviewApproved),
         [Rejected] = new("Rejected", HistoryCategories.Review, ReviewRejected),

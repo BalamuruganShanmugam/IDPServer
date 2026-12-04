@@ -99,14 +99,59 @@ public sealed class ReviewEventDrain
                 await SyncDocumentStatusAsync(review, e is ReviewApproved, cancellationToken);
             }
 
+            // A schema change sends the document straight back to processing: it is never shown as Rejected.
+            if (e is ReviewSuperseded superseded)
+            {
+                await SendBackForProcessingAsync(review, superseded, cancellationToken);
+            }
+
             review.AcknowledgeDomainEvent(e);
 
             // ReviewCompleted is published so the Export Runtime (S-009A) can subscribe; existing consumers ignore it.
-            if (e is ReviewCompleted or ReviewApproved or ReviewRejected)
+            if (e is ReviewCompleted or ReviewApproved or ReviewRejected or ReviewSuperseded)
             {
                 await PublishOrRecordAsync(e with { CorrelationId = correlationId }, correlationId, cancellationToken);
             }
         }
+    }
+
+    /// <summary>
+    /// Schema change: the document moves from review to Processing (stage ReprocessRequired) with a "Reprocessing Requested" history entry;
+    /// the review consumer queues the processing job. Idempotent: a document already processing is left as it is.
+    /// </summary>
+    private async Task SendBackForProcessingAsync(Review review, ReviewSuperseded superseded, CancellationToken cancellationToken)
+    {
+        if (_documents is null)
+        {
+            return;
+        }
+
+        var document = await _documents.GetByIdAsync(review.DocumentId, cancellationToken);
+        if (document is null || document.Status == BoldIdp.Domain.DocumentStatus.Processing)
+        {
+            return;
+        }
+
+        if (!document.CanTransitionTo(BoldIdp.Domain.DocumentStatus.Processing))
+        {
+            _logger?.LogWarning("Review {ReviewId}: document {DocumentId} stays {Status}; it cannot go back to processing.", review.Id, document.Id, document.Status);
+            return;
+        }
+
+        try
+        {
+            document.TransitionTo(BoldIdp.Domain.DocumentStatus.Processing);
+        }
+        catch (BoldIdp.Domain.DocumentLifecycleException ex)
+        {
+            _logger?.LogWarning(ex, "Review {ReviewId}: document {DocumentId} not sent back to processing.", review.Id, document.Id);
+            return;
+        }
+
+        document.CurrentStage = BoldIdp.Domain.ProcessingStage.ReprocessRequired;
+        document.Progress = 0;
+        document.AddAudit(BoldIdp.Domain.HistoryEventTypes.ReprocessRequested, null, metadata: new Dictionary<string, string> { ["reason"] = superseded.Reason, ["notes"] = superseded.Notes });
+        await _documents.UpsertAsync(document, cancellationToken);
     }
 
     private async Task SyncDocumentStatusAsync(Review review, bool approved, CancellationToken cancellationToken)
@@ -290,6 +335,12 @@ public static class ReviewAuditMapper
                 meta["statusAfter"] = nameof(ReviewStatus.Approved);
                 meta["issueCount"] = x.FinalSummary.IssueCount.ToString();
                 meta["notes"] = x.ApprovalNotes ?? string.Empty;
+                break;
+            case ReviewSuperseded x:
+                meta["statusBefore"] = x.StatusBefore.ToString();
+                meta["statusAfter"] = nameof(ReviewStatus.Superseded);
+                meta["reason"] = x.Reason;
+                meta["notes"] = x.Notes;
                 break;
             case ReviewRejected x:
                 meta["statusBefore"] = nameof(ReviewStatus.InReview);

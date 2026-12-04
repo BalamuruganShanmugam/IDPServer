@@ -6,7 +6,13 @@ public enum ReviewStatus
     NeedsReview = 0,
     InReview = 1,
     Approved = 2,
-    Rejected = 3
+    Rejected = 3,
+
+    /// <summary>
+    /// Closed by the system because the document's schema changed: the document is processed again against the new schema and gets a
+    /// fresh review. Not a reviewer decision, so it is neither approved nor rejected.
+    /// </summary>
+    Superseded = 4
 }
 
 /// <summary>Validation state of a single field (S-004R §1.3).</summary>

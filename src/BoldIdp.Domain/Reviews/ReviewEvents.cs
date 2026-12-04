@@ -69,3 +69,7 @@ public sealed record ReviewApproved(Guid reviewId, Guid tenantId, Guid actor, Re
 
 public sealed record ReviewRejected(Guid reviewId, Guid tenantId, Guid actor, string Reason, bool RequiresReExtraction, string Notes, DateTime occurredAt)
     : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
+
+/// <summary>The system closed the review because the document's schema changed; the document is processed again. No actor.</summary>
+public sealed record ReviewSuperseded(Guid reviewId, Guid tenantId, ReviewStatus StatusBefore, string Reason, string Notes, DateTime occurredAt)
+    : ReviewDomainEvent(reviewId, tenantId, null, occurredAt);

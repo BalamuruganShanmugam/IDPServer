@@ -18,12 +18,14 @@ public sealed record DestinationImpact(Guid Id, string Name, string Type, bool E
 public sealed record ReprocessImpact(int UnderReview, int WithSavedEdits, int OpenNow);
 
 /// <summary>What saving a schema change does, shown before the person confirms.</summary>
+/// <param name="Rules">What happens to the schema's business rules: renamed fields are renamed in them, rules using removed fields are removed.</param>
 public sealed record SchemaChangeImpact(
     string SchemaName,
     IReadOnlyList<SchemaFieldChangeDto> Changes,
     IReadOnlyList<DestinationImpact> Destinations,
     ReprocessImpact Documents,
-    bool Reprocesses);
+    bool Reprocesses,
+    IReadOnlyList<string>? Rules = null);
 
 public sealed record SchemaChangeOutcome(int DestinationsUpdated, int DocumentsReprocessing);
 
@@ -87,7 +89,8 @@ public sealed class SchemaChangeService
         var active = changes.Count > 0 ? await ActiveReviewsAsync(schemaName, ct) : [];
         var now = _time.GetUtcNow().UtcDateTime;
         var documents = new ReprocessImpact(active.Count, active.Count(r => r.DraftData is not null), active.Count(r => r.Lock is { } l && !l.IsExpired(now)));
-        return new SchemaChangeImpact(schemaName, changes.Select(ToDto).ToList(), destinations, documents, changes.Count > 0);
+        var (_, ruleNotes) = PackageFieldReferences.ReconcileRules(candidate.Rules, changes);
+        return new SchemaChangeImpact(schemaName, changes.Select(ToDto).ToList(), destinations, documents, changes.Count > 0, ruleNotes);
     }
 
     /// <summary>Runs after the schema was saved. A destination or review that fails is logged and skipped; the others still update.</summary>
@@ -126,7 +129,7 @@ public sealed class SchemaChangeService
                     if (current.ReviewStatus is not (ReviewStatus.NeedsReview or ReviewStatus.InReview)) return false;
                     current.CloseForSchemaChange(notes, now);
                     await _reviews.UpdateAsync(current, ct);
-                    // Publishes ReviewRejected: the review consumer queues the re-extraction job and the document status follows.
+                    // Publishes ReviewSuperseded: the document goes back to Processing and the review consumer queues the processing job.
                     await _drain.DrainAsync(current, BoldIdp.SharedKernel.CorrelationContext.Current is { Length: > 0 } c ? c : Guid.NewGuid().ToString("N"), ct);
                     return true;
                 }, ct);
@@ -149,8 +152,8 @@ public sealed class SchemaChangeService
     public async Task<IReadOnlyList<ReprocessingDocument>> ReprocessingAsync(string? schemaName, CancellationToken ct)
     {
         var since = _time.GetUtcNow().UtcDateTime.AddDays(-2);
-        var closed = (await _reviews.ListAsync(ReviewTenant, ReviewStatus.Rejected, ct))
-            .Where(r => r.RejectionReason == Review.SchemaChangedReason && r.CompletedAt >= since)
+        var closed = (await _reviews.ListAsync(ReviewTenant, ReviewStatus.Superseded, ct))
+            .Where(r => r.CompletedAt >= since)
             .Where(r => schemaName is null || Same(r.SchemaName, schemaName))
             .GroupBy(r => r.DocumentId)
             .Select(g => g.OrderByDescending(r => r.CompletedAt).First())
@@ -161,7 +164,7 @@ public sealed class SchemaChangeService
         {
             var document = await _documents.GetByIdAsync(review.DocumentId, ct);
             if (document is null) continue;
-            var waiting = document.Status is BoldIdp.Domain.DocumentStatus.Rejected or BoldIdp.Domain.DocumentStatus.Processing or BoldIdp.Domain.DocumentStatus.Uploaded;
+            var waiting = document.Status is BoldIdp.Domain.DocumentStatus.Processing or BoldIdp.Domain.DocumentStatus.Uploaded;
             if (!waiting) continue;
             result.Add(new ReprocessingDocument(document.Id, document.DisplayFileName, review.SchemaName, document.Status.ToString(), document.CurrentStage.ToString(),
                 document.Status == BoldIdp.Domain.DocumentStatus.Processing ? document.Progress : 0, review.CompletedAt ?? review.UpdatedAt));

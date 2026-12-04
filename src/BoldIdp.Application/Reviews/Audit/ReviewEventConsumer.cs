@@ -50,6 +50,20 @@ public sealed class ReviewEventProcessor
             case ReviewRejected rejected:
                 _logger.LogInformation("ReviewRejected consumed ReviewId={ReviewId}; no re-extraction requested.", rejected.ReviewId);
                 break;
+            case ReviewSuperseded superseded:
+                // The schema changed: the document is processed again against the new schema and gets a fresh review.
+                var old = await _reviews.GetAsync(superseded.TenantId, superseded.ReviewId, cancellationToken);
+                if (old is null)
+                {
+                    _logger.LogWarning("ReviewSuperseded for unknown review {ReviewId}; reprocessing not queued.", superseded.ReviewId);
+                    return;
+                }
+
+                var reprocess = new DocumentProcessingJob { DocumentId = old.DocumentId, Status = "Queued", CurrentStage = "Queued", Progress = 0 };
+                await _jobs.SaveAsync(reprocess, cancellationToken);
+                await _queue.QueueAsync(reprocess.JobId, cancellationToken);
+                _logger.LogInformation("Reprocessing queued after schema change JobId={JobId} ReviewId={ReviewId} DocumentId={DocumentId}", reprocess.JobId, superseded.ReviewId, old.DocumentId);
+                break;
             case ReviewCompleted completed when _exportJobs is not null:
                 await _exportJobs.HandleAsync(completed, cancellationToken);
                 break;

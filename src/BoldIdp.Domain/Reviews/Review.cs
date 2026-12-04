@@ -108,7 +108,7 @@ public sealed class Review
     /// <summary>Removes one event after it has been durably handled, so a partially failed drain never repeats it (D-S004R-08-03).</summary>
     public void AcknowledgeDomainEvent(ReviewDomainEvent domainEvent) => _events.Remove(domainEvent);
 
-    public bool IsTerminal => ReviewStatus is ReviewStatus.Approved or ReviewStatus.Rejected;
+    public bool IsTerminal => ReviewStatus is ReviewStatus.Approved or ReviewStatus.Rejected or ReviewStatus.Superseded;
 
     public string? SchemaName { get; private set; }
     public string? SchemaVersion { get; private set; }
@@ -560,28 +560,23 @@ public sealed class Review
         Raise(new ReviewRejected(Id, TenantId, reviewerId, reason, requiresReExtraction, notes, now));
     }
 
-    /// <summary>The reject reason recorded when a schema change sends a document back for processing.</summary>
+    /// <summary>The reason recorded when a schema change sends a document back for processing.</summary>
     public const string SchemaChangedReason = "Schema changed";
 
     /// <summary>
-    /// NeedsReview/InReview -> Rejected with re-extraction, done by the system when the document's schema changed: the document is
-    /// processed again against the new schema and gets a fresh review. Works whoever holds the lock; the draft is kept for audit.
+    /// NeedsReview/InReview -> Superseded, done by the system when the document's schema changed: the document is processed again
+    /// against the new schema and gets a fresh review. Not a rejection. Works whoever holds the lock; the draft is kept for audit.
     /// </summary>
     public void CloseForSchemaChange(string notes, DateTime now)
     {
         EnsureNotTerminal();
-        ReviewStatus = ReviewStatus.Rejected;
-        RejectionReason = SchemaChangedReason;
-        RequiresReExtraction = true;
+        var before = ReviewStatus;
+        ReviewStatus = ReviewStatus.Superseded;
         Notes = notes;
-        RejectedBy = Guid.Empty;
-        RejectedAt = now;
-        RejectionComments = notes;
         CompletedAt = now;
-        CompletedBy = Guid.Empty;
         Lock = null;
         UpdatedAt = now;
-        Raise(new ReviewRejected(Id, TenantId, Guid.Empty, SchemaChangedReason, true, notes, now));
+        Raise(new ReviewSuperseded(Id, TenantId, before, SchemaChangedReason, notes, now));
     }
 
     /// <summary>Assigns an unassigned review in NeedsReview/InReview; never changes state (S-004R §2.7).</summary>
