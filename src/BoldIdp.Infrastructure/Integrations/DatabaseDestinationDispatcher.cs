@@ -91,7 +91,8 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
 
             await Execute(connection, tx, BuildCreateTable(target, table, columns), null, ct);
             if (addMissingColumns) await AddMissingColumnsAsync(connection, tx, target, target.Table, columns, ct);
-            await InsertRowAsync(connection, tx, target, table, columns, values, null, ct);
+            var textColumns = await TextColumnsAsync(connection, tx, target, target.Table, ct);
+            await InsertRowAsync(connection, tx, target, table, columns, values, null, ct, textColumns);
 
             var written = new List<string>();
             foreach (var child in children)
@@ -104,9 +105,10 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
                 all.AddRange(child.Columns);
                 await Execute(connection, tx, BuildCreateTable(childTarget, childName, all), null, ct);
                 if (addMissingColumns) await AddMissingColumnsAsync(connection, tx, target, child.Table, all, ct);
+                var childText = await TextColumnsAsync(connection, tx, target, child.Table, ct);
                 foreach (var row in child.Rows)
                 {
-                    await InsertRowAsync(connection, tx, target, childName, all, row, (child.LinkColumn, child.LinkValue), ct);
+                    await InsertRowAsync(connection, tx, target, childName, all, row, (child.LinkColumn, child.LinkValue), ct, childText);
                     childRows++;
                 }
 
@@ -144,7 +146,29 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task InsertRowAsync(DbConnection connection, DbTransaction tx, DatabaseTarget target, string table, IReadOnlyList<ColumnMapping> columns, IReadOnlyDictionary<string, object?> values, (string Column, object? Value)? link, CancellationToken ct)
+    /// <summary>
+    /// The text columns of a table (char, varchar, text...). A number, date or yes/no value written into one of them is sent in its
+    /// plain invariant form (2026-01-15), not the database's own conversion of a typed value.
+    /// </summary>
+    private static async Task<HashSet<string>> TextColumnsAsync(DbConnection connection, DbTransaction tx, DatabaseTarget target, string tableName, CancellationToken ct)
+    {
+        var text = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using var q = connection.CreateCommand();
+        q.Transaction = tx;
+        q.CommandText = "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table";
+        AddParameter(q, "schema", target.Schema);
+        AddParameter(q, "table", tableName);
+        await using var r = await q.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var type = r.GetString(1);
+            if (type.Contains("char", StringComparison.OrdinalIgnoreCase) || type.Contains("text", StringComparison.OrdinalIgnoreCase)) text.Add(r.GetString(0));
+        }
+
+        return text;
+    }
+
+    private static async Task InsertRowAsync(DbConnection connection, DbTransaction tx, DatabaseTarget target, string table, IReadOnlyList<ColumnMapping> columns, IReadOnlyDictionary<string, object?> values, (string Column, object? Value)? link, CancellationToken ct, IReadOnlySet<string>? textColumns = null)
     {
         var names = string.Join(", ", columns.Select(c => Quote(target.DbType, c.Target)));
         var parameters = string.Join(", ", columns.Select((_, i) => $"@p{i}"));
@@ -158,6 +182,7 @@ FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {p}schema AND c.TABLE_N
                 {
                     values.TryGetValue(columns[i].Source, out value);
                     value = FieldFormatter.Apply(value, columns[i].Format);
+                    if (textColumns is not null && textColumns.Contains(columns[i].Target)) value = FieldFormatter.AsText(value);
                 }
 
                 AddParameter(cmd, $"p{i}", value ?? DBNull.Value);

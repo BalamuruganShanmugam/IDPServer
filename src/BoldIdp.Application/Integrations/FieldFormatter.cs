@@ -1,22 +1,58 @@
 namespace BoldIdp.Application.Integrations;
 
 using System.Globalization;
+using System.Text.RegularExpressions;
+using BoldIdp.Domain.SchemaPackages;
 
 /// <summary>
-/// Per-field export formats: "number:2" (decimal places), "date:yyyy-MM-dd", "upper", "lower", "trim".
-/// A value that cannot be formatted is sent unchanged.
+/// Value conversions for database export. A column's conversion comes from the schema type of its field:
+/// "number", "integer", "date" and "boolean" turn the reviewed text into a typed value ("$1,250.00" -> 1250.00, "15/01/2026" -> 2026-01-15).
+/// Blank text becomes null; text that cannot be read is passed unchanged, so the database reports it instead of losing it.
+/// The older display formats ("number:2", "date:yyyy-MM-dd", "upper", "lower", "trim") are still understood.
 /// </summary>
-public static class FieldFormatter
+public static partial class FieldFormatter
 {
+    public const string NumberType = "number";
+    public const string IntegerType = "integer";
+    public const string DateType = "date";
+    public const string BooleanType = "boolean";
+
+    /// <summary>The conversion for a schema field type; null for text (sent as reviewed).</summary>
+    public static string? TypeFor(FieldDataType? type) => type switch
+    {
+        FieldDataType.Number or FieldDataType.Decimal => NumberType,
+        FieldDataType.Integer => IntegerType,
+        FieldDataType.Date => DateType,
+        FieldDataType.Boolean => BooleanType,
+        _ => null,
+    };
+
+    private static readonly string[] DateFormats =
+    [
+        "yyyy-MM-dd", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm:ssZ", "yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd",
+        "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "d-M-yyyy", "dd.MM.yyyy", "d.M.yyyy",
+        "dd MMM yyyy", "d MMM yyyy", "dd-MMM-yyyy", "d-MMM-yyyy", "dd MMMM yyyy", "d MMMM yyyy",
+        "MMM d, yyyy", "MMMM d, yyyy", "MMM dd, yyyy", "MMMM dd, yyyy",
+        "MM/dd/yyyy", "M/d/yyyy",
+    ];
+
     public static object? Apply(object? value, string? format)
     {
         if (value is null || string.IsNullOrWhiteSpace(format)) return value;
         var text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
         var f = format.Trim();
+
+        switch (f.ToLowerInvariant())
+        {
+            case NumberType: return value is decimal ? value : string.IsNullOrWhiteSpace(text) ? null : ParseNumber(text) is { } n ? n : value;
+            case IntegerType: return string.IsNullOrWhiteSpace(text) ? null : ParseNumber(text) is { } i ? decimal.ToInt64(Math.Round(i, 0, MidpointRounding.AwayFromZero)) : value;
+            case DateType: return value is DateTime ? value : string.IsNullOrWhiteSpace(text) ? null : ParseDate(text) is { } d ? d : value;
+            case BooleanType: return value is bool ? value : string.IsNullOrWhiteSpace(text) ? null : ParseBoolean(text) is { } b ? b : value;
+        }
+
         if (f.StartsWith("number:", StringComparison.OrdinalIgnoreCase) && int.TryParse(f[7..], out var places) && places is >= 0 and <= 10)
         {
-            var cleaned = text.Replace(",", string.Empty).Trim();
-            if (!decimal.TryParse(cleaned, NumberStyles.Number | NumberStyles.AllowCurrencySymbol, CultureInfo.InvariantCulture, out var n)) return value;
+            if (ParseNumber(text) is not { } n) return value;
             // "Number, 2 decimals" always has two decimals (1250 -> 1250.00): the rounded value is re-read with exactly that scale.
             var rounded = Math.Round(n, places, MidpointRounding.AwayFromZero);
             return decimal.Parse(rounded.ToString("F" + places, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
@@ -26,7 +62,7 @@ public static class FieldFormatter
         {
             try
             {
-                return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d.ToString(f[5..], CultureInfo.InvariantCulture) : value;
+                return ParseDate(text) is { } d ? d.ToString(f[5..], CultureInfo.InvariantCulture) : value;
             }
             catch (FormatException)
             {
@@ -43,13 +79,59 @@ public static class FieldFormatter
         };
     }
 
-    /// <summary>The column type used when a column has to be created for a field with this format.</summary>
+    /// <summary>"$1,250.00", "1 250", "(30.00)" and "30.00-" read as numbers; anything else is null.</summary>
+    public static decimal? ParseNumber(string text)
+    {
+        var t = text.Trim();
+        var negative = (t.StartsWith('(') && t.EndsWith(')')) || t.EndsWith('-');
+        t = NonNumeric().Replace(t, string.Empty).Replace(",", string.Empty).TrimEnd('-');
+        if (t.Length == 0 || !decimal.TryParse(t, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)) return null;
+        return negative && n > 0 ? -n : n;
+    }
+
+    /// <summary>ISO dates first, then day-first, then month-first forms; null when none fits.</summary>
+    public static DateTime? ParseDate(string text)
+    {
+        var t = text.Trim();
+        if (DateTime.TryParseExact(t, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var exact)) return exact;
+        return DateTime.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var loose) ? loose : null;
+    }
+
+    public static bool? ParseBoolean(string text) => text.Trim().ToLowerInvariant() switch
+    {
+        "true" or "yes" or "y" or "1" or "x" or "checked" or "selected" or "on" => true,
+        "false" or "no" or "n" or "0" or "unchecked" or "not selected" or "off" => false,
+        _ => null,
+    };
+
+    /// <summary>The column type used when a column has to be created for a field with this conversion.</summary>
     public static string SqlTypeFor(string? format, bool postgres, string textType)
     {
-        var f = (format ?? string.Empty).Trim();
-        if (f.StartsWith("number:", StringComparison.OrdinalIgnoreCase) && int.TryParse(f[7..], out var places) && places is >= 0 and <= 10)
+        var f = (format ?? string.Empty).Trim().ToLowerInvariant();
+        switch (f)
+        {
+            case NumberType: return postgres ? "numeric(18,4)" : "decimal(18,4)";
+            case IntegerType: return "bigint";
+            case DateType: return "date";
+            case BooleanType: return postgres ? "boolean" : "bit";
+        }
+
+        if (f.StartsWith("number:", StringComparison.Ordinal) && int.TryParse(f[7..], out var places) && places is >= 0 and <= 10)
             return postgres ? $"numeric(18,{places})" : $"decimal(18,{places})";
-        if (f.Equals("date:yyyy-MM-dd", StringComparison.OrdinalIgnoreCase)) return "date";
+        if (f == "date:yyyy-mm-dd") return "date";
         return textType;
     }
+
+    /// <summary>A typed value written into a text column: the plain invariant form (2026-01-15, 1250.5, true).</summary>
+    public static object? AsText(object? value) => value switch
+    {
+        null => null,
+        DateTime d => d.TimeOfDay == TimeSpan.Zero ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : d.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture),
+        bool b => b ? "true" : "false",
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        _ => value,
+    };
+
+    [GeneratedRegex("[^0-9.,-]")]
+    private static partial Regex NonNumeric();
 }

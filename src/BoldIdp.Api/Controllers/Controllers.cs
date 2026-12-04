@@ -364,6 +364,23 @@ public sealed class DocumentsController : ControllerBase
         return response is null ? NotFound() : Ok(response);
     }
 
+    /// <summary>
+    /// "Export Data": the document's data shaped like its schema, as json, xml, csv or xlsx. Destination field mappings are not applied.
+    /// Approved values once approved; before that the current review values, or the extracted values.
+    /// </summary>
+    [HttpGet("{id:guid}/export/{format}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExportData([FromRoute] Guid id, [FromRoute] string format, [FromServices] BoldIdp.Application.Exports.DocumentDataExport exporter, CancellationToken cancellationToken)
+    {
+        if (!BoldIdp.Application.Exports.DocumentDataExport.Formats.Contains(format.ToLowerInvariant()))
+            return BadRequest(new { error = "Format must be json, xml, csv or xlsx." });
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var file = await exporter.ExportAsync(BoldIdp.Application.TenantGuard.EnsureTenant(viewerContext.TenantId), id, format, cancellationToken);
+        return file is null ? NotFound(new { error = "This document has no data to export yet." }) : File(file.Content, file.ContentType, file.FileName);
+    }
+
     /// <summary>Exports the document history as CSV or JSON.</summary>
     [HttpGet("{id:guid}/history/export/{format}")]
     [ProducesResponseType(StatusCodes.Status200OK)]

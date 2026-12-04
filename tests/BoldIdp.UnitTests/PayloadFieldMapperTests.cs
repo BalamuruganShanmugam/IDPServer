@@ -40,7 +40,7 @@ public sealed class PayloadFieldMapperTests
     }
 
     [Fact]
-    public void Renames_drops_and_formats_fields_including_table_columns_and_group_members()
+    public void Renames_and_drops_fields_including_table_columns_and_group_members()
     {
         var rules = PayloadFieldMapper.Resolve(Config("""
             {"invoiceNumber":{"name":"InvoiceNo"},"vendorName":{"exclude":true},"totalAmount":{"format":"number:2"},
@@ -49,13 +49,14 @@ public sealed class PayloadFieldMapperTests
             """), "Purchase Invoice");
         var mapped = PayloadFieldMapper.Apply(Payload(), rules);
 
+        // Formats saved by older mappings are ignored: values are sent as reviewed.
         Assert.Equal(["InvoiceNo", "totalAmount", "Lines", "Payment"], mapped.Keys);
-        Assert.Equal("1250.00", mapped["totalAmount"]);
+        Assert.Equal("1250", mapped["totalAmount"]);
         var lines = Assert.IsType<List<object?>>(mapped["Lines"]);
         Assert.Equal(["Amt"], ((IReadOnlyDictionary<string, object?>)lines[0]!).Keys);
-        Assert.Equal("3.00", ((IReadOnlyDictionary<string, object?>)lines[0]!)["Amt"]);
-        Assert.Equal("7.46", ((IReadOnlyDictionary<string, object?>)lines[1]!)["Amt"]);
-        Assert.Equal("15/01/2026", ((IReadOnlyDictionary<string, object?>)mapped["Payment"]!)["dueDate"]);
+        Assert.Equal("3", ((IReadOnlyDictionary<string, object?>)lines[0]!)["Amt"]);
+        Assert.Equal("7.456", ((IReadOnlyDictionary<string, object?>)lines[1]!)["Amt"]);
+        Assert.Equal("2026-01-15", ((IReadOnlyDictionary<string, object?>)mapped["Payment"]!)["dueDate"]);
     }
 
     [Fact]

@@ -27,6 +27,12 @@ public enum SchemaPackageOutcome
 /// <summary>Result of a package mutation. <see cref="Errors"/> carries the failure reasons for the client.</summary>
 public sealed record SchemaPackageResult(SchemaPackageOutcome Outcome, SchemaPackageDetailDto? Package, IReadOnlyList<string> Errors)
 {
+    /// <summary>On a successful save that changed fields: what changed, the schema it belongs to and the schema versions before and after.</summary>
+    public IReadOnlyList<BoldIdp.Application.SchemaPackages.SchemaFieldChange> FieldChanges { get; init; } = [];
+    public string? SchemaName { get; init; }
+    public string? FromSchemaVersion { get; init; }
+    public string? ToSchemaVersion { get; init; }
+
     public static SchemaPackageResult Ok(SchemaPackageDetailDto package) => new(SchemaPackageOutcome.Success, package, []);
     public static SchemaPackageResult Fail(SchemaPackageOutcome outcome, params string[] errors) => new(outcome, null, errors);
 }
@@ -730,7 +736,9 @@ public sealed record PackageContentChange(SavePackageRequest Content) : PackageA
 
 /// <summary>Saves one artifact (or the whole package). <see cref="ExpectedVersion"/> is the package version the caller edited (If-Match).</summary>
 public sealed record CreateBlankPackageCommand(CreateBlankPackageRequest Request, bool CanManage) : IRequest<SchemaPackageResult>;
-public sealed record SaveArtifactCommand(string PackageId, string? ExpectedVersion, PackageArtifactChange Change, bool CanManage, bool ConfirmBreakingChanges = false) : IRequest<SchemaPackageResult>;
+/// <param name="NotRenamed">Old field paths that the person said are not renamed: a removal plus a new field.</param>
+public sealed record SaveArtifactCommand(string PackageId, string? ExpectedVersion, PackageArtifactChange Change, bool CanManage, bool ConfirmBreakingChanges = false,
+    IReadOnlyCollection<string>? NotRenamed = null) : IRequest<SchemaPackageResult>;
 public sealed record DuplicatePackageCommand(string PackageId, DuplicatePackageRequest? Request, bool CanManage) : IRequest<SchemaPackageResult>;
 public sealed record DuplicatePackageAdvancedCommand(string PackageId, DuplicatePackageAdvancedRequest Request, bool CanManage) : IRequest<SchemaPackageResult>;
 public sealed record GetDuplicateTemplateQuery(string PackageId) : IRequest<DuplicationTemplateDto?>;
@@ -837,7 +845,7 @@ internal static class PackageRules
     {
         var result = errors.GroupBy(e => e).Select(g => g.Count() > 1 ? $"{g.Key} (x{g.Count()})" : g.Key).ToList();
         if (errors.Any(e => e.Contains("unknown field", StringComparison.OrdinalIgnoreCase) || e.Contains("Unknown schema field", StringComparison.Ordinal)))
-            result.Add("A field is still used by a rule, mapping or test. Update or remove those first, then delete the field.");
+            result.Add("A field is still used by a business rule. Update or remove the rule first, then delete the field.");
         return result;
     }
 
@@ -1078,6 +1086,13 @@ public sealed class SaveArtifactCommandHandler : IRequestHandler<SaveArtifactCom
         if (candidate.Equals(existing))
             return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(record, request.CanManage));
 
+        // Fields renamed or removed are renamed or dropped in the package's own export mapping, validation rules, tests and
+        // classification fields, so those never block the save.
+        var fieldChanges = candidate.Schema.Equals(existing.Schema)
+            ? []
+            : BoldIdp.Application.SchemaPackages.SchemaChangeAnalyzer.FindChanges(existing.Schema, candidate.Schema, request.NotRenamed);
+        candidate = BoldIdp.Application.SchemaPackages.PackageFieldReferences.Reconcile(candidate, fieldChanges);
+
         var errors = PackageRules.Check(candidate);
         if (errors.Count > 0) return new SchemaPackageResult(SchemaPackageOutcome.Invalid, null, errors);
 
@@ -1098,14 +1113,20 @@ public sealed class SaveArtifactCommandHandler : IRequestHandler<SaveArtifactCom
         if (!candidate.Schema.Equals(existing.Schema))
             metadata = metadata with { SchemaVersion = new SchemaVersion(PackageRules.BumpMinor(existing.SchemaVersion)) };
 
-        var replacement = record with { Package = request.Change.Apply(existing, metadata) };
+        var replacement = record with { Package = BoldIdp.Application.SchemaPackages.PackageFieldReferences.Reconcile(request.Change.Apply(existing, metadata), fieldChanges) };
         if (!await _packages.ReplaceAsync(record, replacement, ct)) return PackageRules.ConcurrentChange();
         PackageRules.AuditPackage(_logger, _context, existing.PackageId.Value, "Artifact Updated",
             $"{request.Change.GetType().Name.Replace("ArtifactChange", "")};version={replacement.Package.PackageVersion.Value}", replacement.Package.UpdatedDate);
         AuditRuleChanges(existing, replacement.Package);
         if (!replacement.Package.Classifier.Equals(existing.Classifier))
             PackageRules.AuditClassifier(_logger, _context, existing.PackageId.Value, "Updated", replacement.Package.UpdatedDate);
-        return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(replacement, request.CanManage));
+        return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(replacement, request.CanManage)) with
+        {
+            FieldChanges = fieldChanges,
+            SchemaName = existing.SchemaName,
+            FromSchemaVersion = existing.SchemaVersion.Value,
+            ToSchemaVersion = replacement.Package.SchemaVersion.Value,
+        };
     }
 
     private void AuditRuleChanges(SchemaPackage before, SchemaPackage after)

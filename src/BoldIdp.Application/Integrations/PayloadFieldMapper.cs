@@ -1,16 +1,18 @@
 namespace BoldIdp.Application.Integrations;
 
-using System.Globalization;
 using System.Text.Json;
 
-/// <summary>One mapping rule of a REST or SFTP destination: the outbound name, the value format, and whether the field is left out.</summary>
+/// <summary>
+/// One mapping rule of a REST or SFTP destination: the outbound name and whether the field is left out. Values are sent as reviewed;
+/// <see cref="Format"/> is read from older saved mappings only and is no longer applied.
+/// </summary>
 public sealed record FieldMappingRule(string? Name, string? Format, bool Exclude);
 
 /// <summary>
 /// Field mapping for destinations that send the schema-shaped payload (REST API and SFTP).
 /// The destination's "fieldMappings" setting holds one rule set per document schema, keyed by dotted schema path:
 /// <c>invoiceNumber</c>, a group <c>Payment</c> and its member <c>Payment.dueDate</c>, a table <c>LineItems</c> and its column
-/// <c>LineItems.amount</c>. Array rows add no path segment. A field with no rule is sent unchanged, so a destination without
+/// <c>LineItems.amount</c>. Array rows add no path segment. Values are sent as reviewed. A field with no rule is sent unchanged, so a destination without
 /// mappings sends exactly the stored payload.
 /// </summary>
 public static class PayloadFieldMapper
@@ -39,7 +41,7 @@ public static class PayloadFieldMapper
         return rules;
     }
 
-    /// <summary>Renames, formats and drops fields of the payload by the rules, keeping its nesting.</summary>
+    /// <summary>Renames and drops fields of the payload by the rules, keeping its nesting. Values are not changed.</summary>
     public static Dictionary<string, object?> Apply(IReadOnlyDictionary<string, object?> payload, IReadOnlyDictionary<string, FieldMappingRule> rules)
     {
         ArgumentNullException.ThrowIfNull(payload);
@@ -60,26 +62,19 @@ public static class PayloadFieldMapper
             // Names are checked when the destination is saved; a clash that slips through keeps both values.
             var target = name;
             for (var i = 2; result.ContainsKey(target); i++) target = $"{name}_{i}";
-            result[target] = MapValue(value, path, rule?.Format, rules);
+            result[target] = MapValue(value, path, rules);
         }
 
         return result;
     }
 
-    private static object? MapValue(object? value, string path, string? format, IReadOnlyDictionary<string, FieldMappingRule> rules) => value switch
+    private static object? MapValue(object? value, string path, IReadOnlyDictionary<string, FieldMappingRule> rules) => value switch
     {
         IReadOnlyDictionary<string, object?> obj => MapObject(obj, path, rules),
-        string text => Format(text, format),
-        IEnumerable<object?> list => list.Select(item => MapValue(item, path, format, rules)).ToList(),
-        _ => Format(value, format),
+        string => value,
+        IEnumerable<object?> list => list.Select(item => MapValue(item, path, rules)).ToList(),
+        _ => value,
     };
-
-    private static object? Format(object? value, string? format)
-    {
-        if (value is null || string.IsNullOrWhiteSpace(format)) return value;
-        var formatted = FieldFormatter.Apply(value, format);
-        return formatted is null ? null : Convert.ToString(formatted, CultureInfo.InvariantCulture);
-    }
 
     private static string Normalize(string name) => System.Text.RegularExpressions.Regex.Replace(name, "[^A-Za-z0-9]", string.Empty).ToLowerInvariant();
 }

@@ -46,8 +46,10 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
             case "XML":
                 return Encoding.UTF8.GetBytes(BoldIdp.Application.Exports.StructuredPayload.ToXml(payload).ToString());
             case "CSV":
-            case "EXCEL":
                 return Encoding.UTF8.GetBytes(BoldIdp.Application.Exports.StructuredPayload.ToCsv(payload));
+            case "EXCEL":
+                // A real workbook: a Document sheet of field values and one sheet per table.
+                return BoldIdp.Application.Exports.XlsxWriter.Build(BoldIdp.Application.Exports.DocumentDataExport.Sheets(payload));
             default:
                 return JsonSerializer.SerializeToUtf8Bytes(payload, new JsonSerializerOptions { WriteIndented = true });
         }

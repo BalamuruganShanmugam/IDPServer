@@ -72,7 +72,7 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(corsOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .WithExposedHeaders("Content-Disposition", "Content-Length", "Content-Range", "Accept-Ranges", "X-Correlation-Id", "ETag");
+            .WithExposedHeaders("Content-Disposition", "Content-Length", "Content-Range", "Accept-Ranges", "X-Correlation-Id", "ETag", "X-Destinations-Updated", "X-Documents-Reprocessing");
     });
 });
 

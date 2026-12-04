@@ -560,6 +560,30 @@ public sealed class Review
         Raise(new ReviewRejected(Id, TenantId, reviewerId, reason, requiresReExtraction, notes, now));
     }
 
+    /// <summary>The reject reason recorded when a schema change sends a document back for processing.</summary>
+    public const string SchemaChangedReason = "Schema changed";
+
+    /// <summary>
+    /// NeedsReview/InReview -> Rejected with re-extraction, done by the system when the document's schema changed: the document is
+    /// processed again against the new schema and gets a fresh review. Works whoever holds the lock; the draft is kept for audit.
+    /// </summary>
+    public void CloseForSchemaChange(string notes, DateTime now)
+    {
+        EnsureNotTerminal();
+        ReviewStatus = ReviewStatus.Rejected;
+        RejectionReason = SchemaChangedReason;
+        RequiresReExtraction = true;
+        Notes = notes;
+        RejectedBy = Guid.Empty;
+        RejectedAt = now;
+        RejectionComments = notes;
+        CompletedAt = now;
+        CompletedBy = Guid.Empty;
+        Lock = null;
+        UpdatedAt = now;
+        Raise(new ReviewRejected(Id, TenantId, Guid.Empty, SchemaChangedReason, true, notes, now));
+    }
+
     /// <summary>Assigns an unassigned review in NeedsReview/InReview; never changes state (S-004R §2.7).</summary>
     public void Assign(Guid reviewerId, Guid assignedBy, DateTime now, string? notes = null)
     {

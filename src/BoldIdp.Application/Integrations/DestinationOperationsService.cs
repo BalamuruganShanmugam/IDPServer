@@ -20,15 +20,51 @@ public sealed class DestinationOperationsService
         ["totalAmount"] = 110.00m,
     };
 
+    /// <summary>The schema types of the sample document, so a database sample gets typed columns like a real delivery.</summary>
+    private static readonly IReadOnlyDictionary<string, string?> SampleTypes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["invoiceDate"] = FieldFormatter.DateType,
+        ["netAmount"] = FieldFormatter.NumberType,
+        ["taxAmount"] = FieldFormatter.NumberType,
+        ["totalAmount"] = FieldFormatter.NumberType,
+    };
+
     private readonly IRestDestinationDispatcher _rest;
     private readonly IDatabaseDestinationDispatcher _db;
     private readonly ISftpDestinationDispatcher _sftp;
+    private readonly BoldIdp.Application.Exports.IExportMappingResolver? _schemas;
 
-    public DestinationOperationsService(IRestDestinationDispatcher rest, IDatabaseDestinationDispatcher db, ISftpDestinationDispatcher sftp)
+    public DestinationOperationsService(IRestDestinationDispatcher rest, IDatabaseDestinationDispatcher db, ISftpDestinationDispatcher sftp,
+        BoldIdp.Application.Exports.IExportMappingResolver? schemas = null)
     {
         _rest = rest;
         _db = db;
         _sftp = sftp;
+        _schemas = schemas;
+    }
+
+    /// <summary>
+    /// The database conversion of every field of a schema, keyed by dotted path ("totalAmount", "LineItems.Amount"): numbers, dates and
+    /// yes/no values are written typed, text as reviewed. Empty when the schema package cannot be found.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, string?>> SchemaTypesAsync(string? schemaName, CancellationToken ct)
+    {
+        var types = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (_schemas is null || string.IsNullOrWhiteSpace(schemaName)) return types;
+        var package = (await _schemas.ResolveAsync(schemaName, ct)).Package;
+        if (package is null) return types;
+        void Walk(IEnumerable<BoldIdp.Domain.SchemaPackages.FieldDefinition> fields, string prefix)
+        {
+            foreach (var f in fields)
+            {
+                var path = prefix.Length == 0 ? f.Name : $"{prefix}.{f.Name}";
+                types[path] = FieldFormatter.TypeFor(f.DataType);
+                Walk(f.Children, path);
+            }
+        }
+
+        Walk(package.Schema.Fields, string.Empty);
+        return types;
     }
 
     public static Dictionary<string, string> ParseConfig(string json)
@@ -106,11 +142,8 @@ public sealed class DestinationOperationsService
                     Get(c, "authType", "None"), Get(c, "secret"), headers, mapped, Get(c, "tokenUrl"), Get(c, "clientId")), ct);
                 return new DestinationOperationResult(r.Success, r.Message);
             case IntegrationDestinationType.SqlDatabase:
-                var cols = Get(c, "mode") == "existing" && !string.IsNullOrWhiteSpace(Get(c, "columnMap"))
-                    ? MapColumns(c, SampleDocument.Keys, Get(c, "dbType") == "PostgreSQL" ? "varchar(500)" : "nvarchar(500)")
-                    : SampleDocument.Keys.Select(k => new ColumnMapping(k, k, k.EndsWith("Amount") ? "decimal(18,2)" : "nvarchar(200)", k == "invoiceNumber")).ToList();
-                if (Get(c, "dbType") == "PostgreSQL" && Get(c, "mode") != "existing") cols = cols.Select(x => x with { Type = x.Type.StartsWith("nvarchar") ? "varchar(200)" : "numeric(18,2)" }).ToList();
-                var d = await _db.InsertAsync(tenantId, DbTarget(c), cols, SampleDocument, ct, Get(c, "addMissingColumns") == "true");
+                var cols = MapColumns(c, SampleDocument.Keys, Get(c, "dbType") == "PostgreSQL" ? "varchar(500)" : "nvarchar(500)", SampleTypes);
+                var d = await _db.InsertAsync(tenantId, DbTarget(c), cols, SampleDocument, ct, AddsMissingColumns(c));
                 return new DestinationOperationResult(d.Success, d.Message);
             case IntegrationDestinationType.SFTP:
                 var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
@@ -142,7 +175,7 @@ public sealed class DestinationOperationsService
 
         var c = ParseConfig(configJson);
         if (type == IntegrationDestinationType.SqlDatabase) c = ResolveSchemaMapping(c, schemaName);
-        // REST and SFTP: the destination's field mapping for the document's schema renames, formats and drops fields.
+        // REST and SFTP: the destination's field mapping for the document's schema renames and drops fields; values go as reviewed.
         else payload = PayloadFieldMapper.Apply(payload, PayloadFieldMapper.Resolve(c, schemaName));
         switch (type)
         {
@@ -158,8 +191,10 @@ public sealed class DestinationOperationsService
                 var text = Get(c, "dbType") == "PostgreSQL" ? "varchar(500)" : "nvarchar(500)";
                 // ABBYY: the main table holds the document's single values; tables and groups go to child tables.
                 var main = payload.Where(p => p.Value is null or string).ToDictionary(p => p.Key, p => p.Value);
-                var cols = MapColumns(c, main.Keys, text);
-                var d = await _db.InsertAsync(tenantId, DbTarget(c), cols, main, ct, Get(c, "addMissingColumns") == "true", BuildChildren(c, root, text));
+                // Values are written typed by the schema type of their field (numbers, dates, yes/no), text as reviewed.
+                var types = await SchemaTypesAsync(schemaName, ct);
+                var cols = MapColumns(c, main.Keys, text, types);
+                var d = await _db.InsertAsync(tenantId, DbTarget(c), cols, main, ct, AddsMissingColumns(c), BuildChildren(c, root, text, types));
                 return new DestinationOperationResult(d.Success, d.Message);
             case IntegrationDestinationType.SFTP:
                 var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
@@ -192,7 +227,7 @@ public sealed class DestinationOperationsService
 
         resolved["mode"] = "create";
         resolved["table"] = UniqueColumnName(schemaName, new HashSet<string>());
-        foreach (var key in new[] { "columnMap", "columnNames", "columnFormats", "childTables" }) resolved.Remove(key);
+        foreach (var key in new[] { "columnMap", "columnNames", "columnFormats", "childTables", "excludedFields" }) resolved.Remove(key);
         return resolved;
     }
 
@@ -203,15 +238,34 @@ public sealed class DestinationOperationsService
         catch (JsonException) { return new(); }
     }
 
-    private static ColumnMapping Column(string source, string target, string? format, bool pg, string textType) =>
-        new(source, target, FieldFormatter.SqlTypeFor(format, pg, textType), false, string.IsNullOrWhiteSpace(format) ? null : format);
+    /// <summary>
+    /// Existing Tables mode adds missing columns only when asked. Create Tables mode owns its tables, so a field added to the schema
+    /// later gets its column on the next delivery instead of failing the insert.
+    /// </summary>
+    private static bool AddsMissingColumns(Dictionary<string, string> c) => Get(c, "addMissingColumns") == "true" || Get(c, "mode") != "existing";
 
-    /// <summary>Uses the saved columnMap (source field to table column) in Existing Table mode; otherwise every field maps to a column of the same name. columnFormats holds per-field formats.</summary>
-    private static List<ColumnMapping> MapColumns(Dictionary<string, string> config, IEnumerable<string> fields, string textType)
+    /// <summary>A column whose value conversion and created type follow the schema type of its field.</summary>
+    private static ColumnMapping Column(string source, string target, string? conversion, bool pg, string textType) =>
+        new(source, target, FieldFormatter.SqlTypeFor(conversion, pg, textType), false, conversion);
+
+    private static string? TypeOf(IReadOnlyDictionary<string, string?>? types, string path) =>
+        types is null ? null : types.TryGetValue(path, out var t) ? t : types.FirstOrDefault(x => Normalize(x.Key) == Normalize(path)).Value;
+
+    private static HashSet<string> ParseList(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return new(StringComparer.OrdinalIgnoreCase);
+        try { return new HashSet<string>((JsonSerializer.Deserialize<List<string>>(raw) ?? new()).Select(Normalize), StringComparer.OrdinalIgnoreCase); }
+        catch (JsonException) { return new(StringComparer.OrdinalIgnoreCase); }
+    }
+
+    /// <summary>
+    /// Uses the saved columnMap (source field to table column) in Existing Table mode; otherwise every field not listed in
+    /// "excludedFields" maps to a column of the same name. Each column's conversion and created type follow its field's schema type.
+    /// </summary>
+    private static List<ColumnMapping> MapColumns(Dictionary<string, string> config, IEnumerable<string> fields, string textType, IReadOnlyDictionary<string, string?>? types = null)
     {
         var pg = Get(config, "dbType") == "PostgreSQL";
-        var formats = ParseMap(Get(config, "columnFormats"));
-        string? FormatOf(string k) => formats.FirstOrDefault(x => Normalize(x.Key) == Normalize(k)).Value;
+        string? FormatOf(string k) => TypeOf(types, k);
         var raw = Get(config, "columnMap");
         var fieldList = fields.ToList();
         if (Get(config, "mode") == "existing" && !string.IsNullOrWhiteSpace(raw))
@@ -225,8 +279,10 @@ public sealed class DestinationOperationsService
         // New table: a column name chosen by the user wins, otherwise the field name is made safe.
         var overrides = ParseMap(Get(config, "columnNames")).Where(o => !string.IsNullOrWhiteSpace(o.Value))
             .GroupBy(o => Normalize(o.Key)).ToDictionary(g => g.Key, g => g.First().Value.Trim());
+        var excluded = ParseList(Get(config, "excludedFields"));
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        return fieldList.Select(k => Column(k, UniqueColumnName(overrides.TryGetValue(Normalize(k), out var chosen) ? chosen : k, used), FormatOf(k), pg, textType)).ToList();
+        return fieldList.Where(k => !excluded.Contains(Normalize(k)))
+            .Select(k => Column(k, UniqueColumnName(overrides.TryGetValue(Normalize(k), out var chosen) ? chosen : k, used), FormatOf(k), pg, textType)).ToList();
     }
 
     private static string Normalize(string name) => System.Text.RegularExpressions.Regex.Replace(name, "[^A-Za-z0-9]", string.Empty).ToLowerInvariant();
@@ -243,15 +299,16 @@ public sealed class DestinationOperationsService
     }
 
     /// <summary>One child-table setting of "childTables", keyed by the schema path of the table or group it exports.</summary>
-    private sealed record ChildTableSetting(string? Table, string? KeyColumn, Dictionary<string, string>? ColumnMap, Dictionary<string, string>? Formats);
+    private sealed record ChildTableSetting(string? Table, string? KeyColumn, Dictionary<string, string>? ColumnMap, List<string>? Excluded = null);
 
     /// <summary>
     /// Child tables for one delivery, following ABBYY FlexiCapture database export: every schema table and group configured in
     /// "childTables" goes to its own table, one row per table row (a group is one row), linked to the main row by the document key
     /// (linkField) in the key column. Rows come from the schema-shaped payload (FR-7D.5). A setting with no table name or no mapped
-    /// column is skipped. In Create Tables mode a blank column name means the default (the field name made safe).
+    /// column is skipped. In Create Tables mode a blank column name means the default (the field name made safe) and a column listed
+    /// in "excluded" is left out. Column types follow the schema types in <paramref name="types"/>.
     /// </summary>
-    internal static IReadOnlyList<DatabaseChildTable> BuildChildren(Dictionary<string, string> config, JsonElement root, string textType)
+    internal static IReadOnlyList<DatabaseChildTable> BuildChildren(Dictionary<string, string> config, JsonElement root, string textType, IReadOnlyDictionary<string, string?>? types = null)
     {
         Dictionary<string, ChildTableSetting> settings;
         try { settings = JsonSerializer.Deserialize<Dictionary<string, ChildTableSetting>>(Get(config, "childTables", "{}"), JsonSerializerOptions.Web) ?? new(); }
@@ -268,12 +325,12 @@ public sealed class DestinationOperationsService
             // Create Tables mode: a column left blank gets the field's own name made safe, as on the main table.
             // Existing Tables mode: a blank column is not mapped.
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var excluded = new HashSet<string>(setting.Excluded ?? new(), StringComparer.OrdinalIgnoreCase);
             var map = create
-                ? (setting.ColumnMap ?? new()).ToDictionary(m => m.Key, m => UniqueColumnName(string.IsNullOrWhiteSpace(m.Value) ? m.Key : m.Value.Trim(), used))
+                ? (setting.ColumnMap ?? new()).Where(m => !excluded.Contains(m.Key)).ToDictionary(m => m.Key, m => UniqueColumnName(string.IsNullOrWhiteSpace(m.Value) ? m.Key : m.Value.Trim(), used))
                 : (setting.ColumnMap ?? new()).Where(m => !string.IsNullOrWhiteSpace(m.Value)).ToDictionary(m => m.Key, m => m.Value.Trim());
             if (table.Length == 0 || map.Count == 0) continue;
-            var formats = setting.Formats ?? new();
-            var columns = map.Select(m => Column(m.Key, m.Value, formats.TryGetValue(m.Key, out var f) ? f : null, pg, textType)).ToList();
+            var columns = map.Select(m => Column(m.Key, m.Value, TypeOf(types, $"{source}.{m.Key}"), pg, textType)).ToList();
 
             var rows = new List<IReadOnlyDictionary<string, object?>>();
             Collect(root, source.Split('.'), 0, rows);

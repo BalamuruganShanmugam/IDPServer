@@ -99,8 +99,31 @@ public sealed class SchemaPackagesController : ControllerBase
     [HttpPut("{packageId}/schema", Name = "SaveSchemaArtifact")]
     [Authorize(Policy = SchemaPermissions.Manage)]
     [ProducesResponseType(typeof(SchemaPackageDetailDto), StatusCodes.Status200OK)]
-    public Task<IActionResult> SaveSchema(string packageId, [FromBody] BoldIdp.Domain.SchemaPackages.SchemaDefinition body, CancellationToken ct) =>
-        SaveAndAuditAsync(packageId, new SchemaArtifactChange(body), ct);
+    public Task<IActionResult> SaveSchema(string packageId, [FromBody] BoldIdp.Domain.SchemaPackages.SchemaDefinition body,
+        [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct) =>
+        SaveAndAuditAsync(packageId, new SchemaArtifactChange(body), ct, changes, notRenamed);
+
+    /// <summary>
+    /// What saving this schema would change across the application, without saving: the field changes, each destination whose field
+    /// mapping follows them, and how many documents under review are processed again. <paramref name="notRenamed"/> lists old field
+    /// paths that are a removal plus a new field rather than a rename.
+    /// </summary>
+    [HttpPost("{packageId}/schema/impact", Name = "PreviewSchemaChangeImpact")]
+    [Authorize(Policy = SchemaPermissions.Manage)]
+    [ProducesResponseType(typeof(BoldIdp.Application.SchemaPackages.SchemaChangeImpact), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SchemaChangeImpact(string packageId, [FromBody] BoldIdp.Domain.SchemaPackages.SchemaDefinition body,
+        [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct)
+    {
+        var impact = await changes.PreviewAsync(packageId, body, notRenamed ?? [], ct);
+        return impact is null ? NotFound() : Ok(impact);
+    }
+
+    /// <summary>Documents a schema change sent back for processing that have not finished yet; optionally for one schema.</summary>
+    [HttpGet("reprocessing", Name = "GetSchemaChangeReprocessing")]
+    [ProducesResponseType(typeof(IReadOnlyList<BoldIdp.Application.SchemaPackages.ReprocessingDocument>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Reprocessing([FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string? schemaName, CancellationToken ct) =>
+        Ok(await changes.ReprocessingAsync(string.IsNullOrWhiteSpace(schemaName) ? null : schemaName, ct));
 
     /// <summary>Returns the business rules of schema.json. Missing rules load as an empty list.</summary>
     [HttpGet("{packageId}/schema/rules", Name = "GetSchemaRules")]
@@ -681,8 +704,9 @@ public sealed class SchemaPackagesController : ControllerBase
     [HttpPut("{packageId}", Name = "SaveSchemaPackage")]
     [Authorize(Policy = SchemaPermissions.Manage)]
     [ProducesResponseType(typeof(SchemaPackageDetailDto), StatusCodes.Status200OK)]
-    public Task<IActionResult> Save(string packageId, [FromBody] SavePackageRequest body, CancellationToken ct) =>
-        SaveAndAuditAsync(packageId, new PackageContentChange(body), ct);
+    public Task<IActionResult> Save(string packageId, [FromBody] SavePackageRequest body,
+        [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct) =>
+        SaveAndAuditAsync(packageId, new PackageContentChange(body), ct, changes, notRenamed);
 
     private async Task<IActionResult> SaveAsync(string packageId, PackageArtifactChange change, CancellationToken ct) =>
         ToResult(await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage, ConfirmBreakingChanges), ct));
@@ -1074,13 +1098,24 @@ public sealed class SchemaPackagesController : ControllerBase
         }
     }
 
-    /// <summary>S06: SaveAsync plus a Schema Updated event on success. Used only by Save and SaveSchema.</summary>
-    private async Task<IActionResult> SaveAndAuditAsync(string packageId, PackageArtifactChange change, CancellationToken ct)
+    /// <summary>
+    /// S06: SaveAsync plus a Schema Updated event on success. Used only by Save and SaveSchema. When fields changed, destination field
+    /// mappings follow and the schema's documents under review are processed again; the counts come back in X-Destinations-Updated
+    /// and X-Documents-Reprocessing.
+    /// </summary>
+    private async Task<IActionResult> SaveAndAuditAsync(string packageId, PackageArtifactChange change, CancellationToken ct,
+        BoldIdp.Application.SchemaPackages.SchemaChangeService? changes = null, IReadOnlyCollection<string>? notRenamed = null)
     {
-        var result = await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage, ConfirmBreakingChanges), ct);
+        var result = await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage, ConfirmBreakingChanges, notRenamed), ct);
         if (result.Outcome == SchemaPackageOutcome.Success)
         {
             await AuditSchemaAsync(AdminAuditActions.SchemaUpdated, result.Package, null, ct);
+            if (changes is not null && result.FieldChanges.Count > 0 && result.SchemaName is not null)
+            {
+                var outcome = await changes.ApplyAsync(result.SchemaName, result.FieldChanges, result.FromSchemaVersion, result.ToSchemaVersion, ct);
+                Response.Headers["X-Destinations-Updated"] = outcome.DestinationsUpdated.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Response.Headers["X-Documents-Reprocessing"] = outcome.DocumentsReprocessing.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
         }
 
         return ToResult(result);

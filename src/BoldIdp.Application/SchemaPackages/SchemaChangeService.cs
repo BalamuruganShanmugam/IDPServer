@@ -1,0 +1,183 @@
+using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Integrations;
+using BoldIdp.Application.Reviews.Audit;
+using BoldIdp.Application.Reviews.Locking;
+using BoldIdp.Domain.Integrations;
+using BoldIdp.Domain.Reviews;
+using BoldIdp.Domain.SchemaPackages;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace BoldIdp.Application.SchemaPackages;
+
+public sealed record SchemaFieldChangeDto(string Kind, string Path, string? NewPath, string? OldType, string? NewType, string Text);
+
+public sealed record DestinationImpact(Guid Id, string Name, string Type, bool Enabled, IReadOnlyList<string> Notes);
+
+/// <summary>Documents of the schema waiting for review or being reviewed: they are processed again after the change.</summary>
+public sealed record ReprocessImpact(int UnderReview, int WithSavedEdits, int OpenNow);
+
+/// <summary>What saving a schema change does, shown before the person confirms.</summary>
+public sealed record SchemaChangeImpact(
+    string SchemaName,
+    IReadOnlyList<SchemaFieldChangeDto> Changes,
+    IReadOnlyList<DestinationImpact> Destinations,
+    ReprocessImpact Documents,
+    bool Reprocesses);
+
+public sealed record SchemaChangeOutcome(int DestinationsUpdated, int DocumentsReprocessing);
+
+public sealed record ReprocessingDocument(Guid DocumentId, string FileName, string? SchemaName, string Status, string Stage, int Progress, DateTime QueuedAt);
+
+/// <summary>
+/// Applies a saved schema change across the application. Field changes (added, removed, renamed or retyped fields) update the field
+/// mappings of every destination and send the schema's documents that are waiting for review, or being reviewed, back for processing
+/// against the new schema. Approved documents are not touched. Rules, keywords and descriptions are not field changes.
+/// </summary>
+public sealed class SchemaChangeService
+{
+    // Saved destinations live under the integrations tenant; reviews under the document tenant.
+    private static readonly Guid DestinationTenant = new("00000000-0000-0000-0000-000000000001");
+
+    private readonly ISchemaPackageRepository _packages;
+    private readonly IIntegrationDestinationRepository _destinations;
+    private readonly IReviewRepository _reviews;
+    private readonly ReviewLockService _locks;
+    private readonly ReviewEventDrain _drain;
+    private readonly BoldIdp.Domain.IDocumentRepository _documents;
+    private readonly TimeProvider _time;
+    private readonly ILogger<SchemaChangeService> _logger;
+
+    public SchemaChangeService(ISchemaPackageRepository packages, IIntegrationDestinationRepository destinations, IReviewRepository reviews,
+        ReviewLockService locks, ReviewEventDrain drain, BoldIdp.Domain.IDocumentRepository documents, TimeProvider? time = null, ILogger<SchemaChangeService>? logger = null)
+    {
+        _packages = packages;
+        _destinations = destinations;
+        _reviews = reviews;
+        _locks = locks;
+        _drain = drain;
+        _documents = documents;
+        _time = time ?? TimeProvider.System;
+        _logger = logger ?? NullLogger<SchemaChangeService>.Instance;
+    }
+
+    private static Guid ReviewTenant => TenantGuard.EnsureTenant((Guid?)null);
+
+    public static SchemaFieldChangeDto ToDto(SchemaFieldChange c) => new(c.Kind.ToString(), c.Path, c.NewPath, c.OldType, c.NewType, c.Describe());
+
+    /// <summary>Null when the package is unknown.</summary>
+    public async Task<SchemaChangeImpact?> PreviewAsync(string packageId, SchemaDefinition candidate, IReadOnlyCollection<string> notRenamed, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var record = await _packages.GetAsync(new PackageId(packageId), ct);
+        if (record is null) return null;
+        var schemaName = record.Package.SchemaName;
+        var changes = SchemaChangeAnalyzer.FindChanges(record.Package.Schema, candidate, notRenamed);
+
+        var destinations = new List<DestinationImpact>();
+        if (changes.Count > 0)
+        {
+            foreach (var d in await _destinations.GetAllByTenantAsync(DestinationTenant, ct))
+            {
+                var result = DestinationSchemaReconciler.Reconcile(d.DestinationType, d.ConfigurationJson, schemaName, changes);
+                if (result.Notes.Count > 0) destinations.Add(new DestinationImpact(d.Id, d.Name, d.DestinationType.ToString(), d.IsEnabled, result.Notes));
+            }
+        }
+
+        var active = changes.Count > 0 ? await ActiveReviewsAsync(schemaName, ct) : [];
+        var now = _time.GetUtcNow().UtcDateTime;
+        var documents = new ReprocessImpact(active.Count, active.Count(r => r.DraftData is not null), active.Count(r => r.Lock is { } l && !l.IsExpired(now)));
+        return new SchemaChangeImpact(schemaName, changes.Select(ToDto).ToList(), destinations, documents, changes.Count > 0);
+    }
+
+    /// <summary>Runs after the schema was saved. A destination or review that fails is logged and skipped; the others still update.</summary>
+    public async Task<SchemaChangeOutcome> ApplyAsync(string schemaName, IReadOnlyList<SchemaFieldChange> changes, string? fromVersion, string? toVersion, CancellationToken ct)
+    {
+        if (changes.Count == 0) return new SchemaChangeOutcome(0, 0);
+
+        var updated = 0;
+        foreach (var d in await _destinations.GetAllByTenantAsync(DestinationTenant, ct))
+        {
+            var result = DestinationSchemaReconciler.Reconcile(d.DestinationType, d.ConfigurationJson, schemaName, changes);
+            if (!result.Changed) continue;
+            try
+            {
+                d.ConfigurationJson = result.ConfigJson;
+                d.UpdatedAtUtc = _time.GetUtcNow();
+                await _destinations.UpdateAsync(d, ct);
+                updated++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Schema change: destination {DestinationId} could not be updated for schema {Schema}.", d.Id, schemaName);
+            }
+        }
+
+        var notes = $"The {schemaName} schema changed{(fromVersion is null || toVersion is null ? string.Empty : $" (v{fromVersion} to v{toVersion})")}: " +
+                    string.Join("; ", changes.Select(c => c.Describe())) + ". The document is processed again against the new schema.";
+        if (notes.Length > 2000) notes = notes[..1997] + "...";
+        var reprocessing = 0;
+        foreach (var review in await ActiveReviewsAsync(schemaName, ct))
+        {
+            try
+            {
+                var closed = await _locks.RunExclusiveAsync(review.TenantId, review.Id, async (current, now) =>
+                {
+                    if (current.ReviewStatus is not (ReviewStatus.NeedsReview or ReviewStatus.InReview)) return false;
+                    current.CloseForSchemaChange(notes, now);
+                    await _reviews.UpdateAsync(current, ct);
+                    // Publishes ReviewRejected: the review consumer queues the re-extraction job and the document status follows.
+                    await _drain.DrainAsync(current, BoldIdp.SharedKernel.CorrelationContext.Current is { Length: > 0 } c ? c : Guid.NewGuid().ToString("N"), ct);
+                    return true;
+                }, ct);
+                if (closed) reprocessing++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Schema change: review {ReviewId} could not be sent back for processing.", review.Id);
+            }
+        }
+
+        _logger.LogInformation("Schema {Schema} changed: {Destinations} destination(s) updated, {Documents} document(s) sent back for processing.", schemaName, updated, reprocessing);
+        return new SchemaChangeOutcome(updated, reprocessing);
+    }
+
+    /// <summary>
+    /// Documents sent back for processing by a schema change that have not finished yet (no new review, not ready, not failed).
+    /// Optionally for one schema.
+    /// </summary>
+    public async Task<IReadOnlyList<ReprocessingDocument>> ReprocessingAsync(string? schemaName, CancellationToken ct)
+    {
+        var since = _time.GetUtcNow().UtcDateTime.AddDays(-2);
+        var closed = (await _reviews.ListAsync(ReviewTenant, ReviewStatus.Rejected, ct))
+            .Where(r => r.RejectionReason == Review.SchemaChangedReason && r.CompletedAt >= since)
+            .Where(r => schemaName is null || Same(r.SchemaName, schemaName))
+            .GroupBy(r => r.DocumentId)
+            .Select(g => g.OrderByDescending(r => r.CompletedAt).First())
+            .ToList();
+
+        var result = new List<ReprocessingDocument>();
+        foreach (var review in closed)
+        {
+            var document = await _documents.GetByIdAsync(review.DocumentId, ct);
+            if (document is null) continue;
+            var waiting = document.Status is BoldIdp.Domain.DocumentStatus.Rejected or BoldIdp.Domain.DocumentStatus.Processing or BoldIdp.Domain.DocumentStatus.Uploaded;
+            if (!waiting) continue;
+            result.Add(new ReprocessingDocument(document.Id, document.DisplayFileName, review.SchemaName, document.Status.ToString(), document.CurrentStage.ToString(),
+                document.Status == BoldIdp.Domain.DocumentStatus.Processing ? document.Progress : 0, review.CompletedAt ?? review.UpdatedAt));
+        }
+
+        return result;
+    }
+
+    private async Task<List<Review>> ActiveReviewsAsync(string schemaName, CancellationToken ct)
+    {
+        var all = await _reviews.ListAsync(ReviewTenant, null, ct);
+        return all.Where(r => r.ReviewStatus is ReviewStatus.NeedsReview or ReviewStatus.InReview && Same(r.SchemaName, schemaName)).ToList();
+    }
+
+    private static bool Same(string? a, string? b) =>
+        a is not null && b is not null && Normalize(a) == Normalize(b);
+
+    private static string Normalize(string v) => new string(v.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+}
