@@ -16,8 +16,10 @@ public static class FieldFormatter
         if (f.StartsWith("number:", StringComparison.OrdinalIgnoreCase) && int.TryParse(f[7..], out var places) && places is >= 0 and <= 10)
         {
             var cleaned = text.Replace(",", string.Empty).Trim();
-            return decimal.TryParse(cleaned, NumberStyles.Number | NumberStyles.AllowCurrencySymbol, CultureInfo.InvariantCulture, out var n)
-                ? Math.Round(n, places, MidpointRounding.AwayFromZero) : value;
+            if (!decimal.TryParse(cleaned, NumberStyles.Number | NumberStyles.AllowCurrencySymbol, CultureInfo.InvariantCulture, out var n)) return value;
+            // "Number, 2 decimals" always has two decimals (1250 -> 1250.00): the rounded value is re-read with exactly that scale.
+            var rounded = Math.Round(n, places, MidpointRounding.AwayFromZero);
+            return decimal.Parse(rounded.ToString("F" + places, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
         }
 
         if (f.StartsWith("date:", StringComparison.OrdinalIgnoreCase))

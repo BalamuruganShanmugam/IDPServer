@@ -77,9 +77,25 @@ public sealed class DestinationOperationsService
         }
     }
 
-    public async Task<DestinationOperationResult> SampleAsync(Guid tenantId, IntegrationDestinationType type, string configJson, CancellationToken ct)
+    public async Task<DestinationOperationResult> SampleAsync(Guid tenantId, IntegrationDestinationType type, string configJson, CancellationToken ct, string? samplePayloadJson = null, string? schemaName = null)
     {
         var c = ParseConfig(configJson);
+        // REST and SFTP send what the wizard previews: the chosen document's payload (or the fixed sample) through the field mapping.
+        IReadOnlyDictionary<string, object?> sample = SampleDocument;
+        if (!string.IsNullOrWhiteSpace(samplePayloadJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(samplePayloadJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object) sample = BoldIdp.Application.Exports.StructuredPayload.ToTree(doc.RootElement);
+            }
+            catch (JsonException)
+            {
+                return new DestinationOperationResult(false, "The sample payload is not valid JSON.");
+            }
+        }
+
+        var mapped = PayloadFieldMapper.Apply(sample, PayloadFieldMapper.Resolve(c, schemaName));
         switch (type)
         {
             case IntegrationDestinationType.RESTWebhook:
@@ -87,7 +103,7 @@ public sealed class DestinationOperationsService
                 try { headers = JsonSerializer.Deserialize<Dictionary<string, string>>(Get(c, "headers", "{}")) ?? new(); }
                 catch (JsonException) { return new DestinationOperationResult(false, "Custom headers must be valid JSON."); }
                 var r = await _rest.SendAsync(tenantId, new RestDeliveryRequest(Get(c, "url"), Get(c, "method", "POST"), Get(c, "format", "JSON"),
-                    Get(c, "authType", "None"), Get(c, "secret"), headers, SampleDocument, Get(c, "tokenUrl"), Get(c, "clientId")), ct);
+                    Get(c, "authType", "None"), Get(c, "secret"), headers, mapped, Get(c, "tokenUrl"), Get(c, "clientId")), ct);
                 return new DestinationOperationResult(r.Success, r.Message);
             case IntegrationDestinationType.SqlDatabase:
                 var cols = Get(c, "mode") == "existing" && !string.IsNullOrWhiteSpace(Get(c, "columnMap"))
@@ -98,7 +114,7 @@ public sealed class DestinationOperationsService
                 return new DestinationOperationResult(d.Success, d.Message);
             case IntegrationDestinationType.SFTP:
                 var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
-                    Get(c, "namingPattern", "{docType}_{id}_{date:yyyyMMdd_HHmmss}.{ext}"), "Invoice", "SAMPLE", false, SampleDocument, null), ct);
+                    Get(c, "namingPattern", "{docType}_{id}_{date:yyyyMMdd_HHmmss}.{ext}"), "Invoice", "SAMPLE", false, mapped, null), ct);
                 return new DestinationOperationResult(s.Success, s.Message);
             default:
                 return new DestinationOperationResult(false, $"Sending a sample to {type} is not supported here.");
@@ -122,10 +138,12 @@ public sealed class DestinationOperationsService
             return new DestinationOperationResult(false, "The payload is not valid JSON.");
         }
 
-        var payload = BoldIdp.Application.Exports.StructuredPayload.ToTree(root);
+        IReadOnlyDictionary<string, object?> payload = BoldIdp.Application.Exports.StructuredPayload.ToTree(root);
 
         var c = ParseConfig(configJson);
         if (type == IntegrationDestinationType.SqlDatabase) c = ResolveSchemaMapping(c, schemaName);
+        // REST and SFTP: the destination's field mapping for the document's schema renames, formats and drops fields.
+        else payload = PayloadFieldMapper.Apply(payload, PayloadFieldMapper.Resolve(c, schemaName));
         switch (type)
         {
             case IntegrationDestinationType.RESTWebhook:
@@ -231,7 +249,7 @@ public sealed class DestinationOperationsService
     /// Child tables for one delivery, following ABBYY FlexiCapture database export: every schema table and group configured in
     /// "childTables" goes to its own table, one row per table row (a group is one row), linked to the main row by the document key
     /// (linkField) in the key column. Rows come from the schema-shaped payload (FR-7D.5). A setting with no table name or no mapped
-    /// column is skipped.
+    /// column is skipped. In Create Tables mode a blank column name means the default (the field name made safe).
     /// </summary>
     internal static IReadOnlyList<DatabaseChildTable> BuildChildren(Dictionary<string, string> config, JsonElement root, string textType)
     {
@@ -240,13 +258,19 @@ public sealed class DestinationOperationsService
         catch (JsonException) { settings = new(); }
 
         var pg = Get(config, "dbType") == "PostgreSQL";
+        var create = Get(config, "mode") != "existing";
         var linkField = Get(config, "linkField", "invoiceNumber");
         var linkValue = root.EnumerateObject().FirstOrDefault(p => Normalize(p.Name) == Normalize(linkField)).Value is { ValueKind: JsonValueKind.String } lv ? lv.GetString() : null;
         var children = new List<DatabaseChildTable>();
         foreach (var (source, setting) in settings)
         {
             var table = setting.Table?.Trim() ?? string.Empty;
-            var map = (setting.ColumnMap ?? new()).Where(m => !string.IsNullOrWhiteSpace(m.Value)).ToDictionary(m => m.Key, m => m.Value.Trim());
+            // Create Tables mode: a column left blank gets the field's own name made safe, as on the main table.
+            // Existing Tables mode: a blank column is not mapped.
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var map = create
+                ? (setting.ColumnMap ?? new()).ToDictionary(m => m.Key, m => UniqueColumnName(string.IsNullOrWhiteSpace(m.Value) ? m.Key : m.Value.Trim(), used))
+                : (setting.ColumnMap ?? new()).Where(m => !string.IsNullOrWhiteSpace(m.Value)).ToDictionary(m => m.Key, m => m.Value.Trim());
             if (table.Length == 0 || map.Count == 0) continue;
             var formats = setting.Formats ?? new();
             var columns = map.Select(m => Column(m.Key, m.Value, formats.TryGetValue(m.Key, out var f) ? f : null, pg, textType)).ToList();

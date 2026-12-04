@@ -302,7 +302,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     public async Task<IActionResult> SendSample([FromBody] AdHocDestinationRequest request, CancellationToken ct)
     {
         if (!TryParseType(request.DestinationType, out var type)) return BadRequest(new { error = "Unknown destination type." });
-        return Ok(ToResponse(await _operations.SampleAsync(ResolveTenantId(), type, request.ConfigurationJson, ct)));
+        return Ok(ToResponse(await _operations.SampleAsync(ResolveTenantId(), type, request.ConfigurationJson, ct, request.SamplePayloadJson, request.SchemaName)));
     }
 
     /// <summary>Recently approved documents of the tenant, newest first, for the wizard preview picker.</summary>
@@ -316,15 +316,18 @@ public sealed class IntegrationDestinationsController : ControllerBase
         {
             var document = await _documents.GetByIdAsync(review.DocumentId, ct);
             if (document is null || document.TenantId != tenantId) continue;
-            items.Add(new { documentId = document.Id, fileName = document.DisplayFileName, approvedAt = review.CompletedAt });
+            items.Add(new { documentId = document.Id, fileName = document.DisplayFileName, schemaName = document.SchemaName, approvedAt = review.CompletedAt });
         }
 
         return Ok(items);
     }
 
-    /// <summary>The approved field values of one document, used to build the wizard preview. Read-only.</summary>
+    /// <summary>
+    /// The approved field values of one document, used to build the wizard preview. Read-only. "payload" is the schema-shaped
+    /// payload the export sends (FR-7D.5), before any destination field mapping; null when the document's schema package is gone.
+    /// </summary>
     [HttpGet("preview-documents/{documentId:guid}")]
-    public async Task<IActionResult> PreviewDocument(Guid documentId, CancellationToken ct)
+    public async Task<IActionResult> PreviewDocument(Guid documentId, [FromServices] BoldIdp.Application.Exports.IExportMappingResolver resolver, CancellationToken ct)
     {
         var tenantId = ResolveTenantId();
         var review = (await _reviews.GetByDocumentIdAsync(tenantId, documentId, ct))
@@ -334,7 +337,18 @@ public sealed class IntegrationDestinationsController : ControllerBase
         var fields = review.ApprovedData!.Fields
             .GroupBy(f => f.FieldName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First().FieldValue ?? string.Empty);
-        return Ok(new { documentId, fields });
+
+        var document = await _documents.GetByIdAsync(documentId, ct);
+        var package = (await resolver.ResolveAsync(document?.SchemaName, ct)).Package;
+        System.Text.Json.Nodes.JsonObject? payload = null;
+        if (package is not null)
+        {
+            // The same values the export sends: the best value of each single-value field, shaped like the schema.
+            var losing = BoldIdp.Application.Reviews.Workspace.BestValue.LosingIds(review.OriginalFields, package.Schema);
+            payload = BoldIdp.Application.Exports.StructuredPayload.Build(package.Schema, review.ApprovedData!.Fields.Where(f => !losing.Contains(f.Id)).ToList());
+        }
+
+        return Ok(new { documentId, schemaName = document?.SchemaName, fields, payload });
     }
 
     /// <summary>Lists the columns of an existing database table.</summary>

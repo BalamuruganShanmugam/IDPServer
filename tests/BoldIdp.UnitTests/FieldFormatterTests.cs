@@ -8,6 +8,8 @@ public class FieldFormatterTests
     [Theory]
     [InlineData("1,234.5678", "number:2", "1234.57")]
     [InlineData("10", "number:0", "10")]
+    [InlineData("1250", "number:2", "1250.00")]
+    [InlineData("10.5", "number:4", "10.5000")]
     public void Rounds_numbers(string input, string format, string expected) =>
         Assert.Equal(expected, ((decimal)FieldFormatter.Apply(input, format)!).ToString(System.Globalization.CultureInfo.InvariantCulture));
 

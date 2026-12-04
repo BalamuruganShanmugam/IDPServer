@@ -156,10 +156,58 @@ public sealed class DestinationDeliveryTests
     [Fact]
     public async Task A_child_table_without_a_table_name_or_columns_is_skipped_and_a_missing_key_column_is_DocumentKey()
     {
-        var skipped = """{"LineItems":{"table":"","columnMap":{"Amount":"Amount"}},"Payment":{"table":"POs","columnMap":{"Iban":""}}}""";
+        var skipped = """{"LineItems":{"table":"","columnMap":{"Amount":"Amount"}},"Payment":{"table":"POs","columnMap":{}}}""";
         Assert.Empty((await Deliver(Cfg(skipped), Structured)).Children!);
+        var existingBlank = """{"Payment":{"table":"POs","columnMap":{"Iban":""}}}""";
+        Assert.Empty((await Deliver(Cfg(existingBlank).Replace("\"mode\":\"create\"", "\"mode\":\"existing\""), Structured)).Children!);
         var keyless = """{"LineItems":{"table":"Lines","columnMap":{"Amount":"Amount"}}}""";
         Assert.Equal("DocumentKey", (await Deliver(Cfg(keyless), Structured)).Children!.Single().LinkColumn);
+    }
+
+    [Fact]
+    public async Task New_child_tables_use_the_field_name_for_a_blank_column()
+    {
+        var children = """{"LineItems":{"table":"Lines","keyColumn":"InvoiceNo","columnMap":{"Description":"","Amount":"LineAmount"},"formats":{"Description":"upper"}}}""";
+        var lines = (await Deliver(Cfg(children), Structured)).Children!.Single();
+        Assert.Equal(["Description", "LineAmount"], lines.Columns.Select(c => c.Target));
+        Assert.Equal("upper", lines.Columns.Single(c => c.Target == "Description").Format);
+    }
+
+    private const string MappedRest = "{\"url\":\"https://x.test\",\"format\":\"JSON\",\"fieldMappings\":\"{\\\"Invoice\\\":{\\\"InvoiceNumber\\\":{\\\"name\\\":\\\"InvoiceNo\\\"},\\\"Payment\\\":{\\\"exclude\\\":true},\\\"LineItems.Amount\\\":{\\\"format\\\":\\\"number:2\\\"}}}\"}";
+
+    [Fact]
+    public async Task Rest_and_sftp_delivery_apply_the_field_mapping_of_the_documents_schema()
+    {
+        var rest = new FakeRest();
+        var sftp = new FakeSftp();
+        var ops = Create(rest, sftp, new FakeDb());
+        Assert.True((await ops.DeliverAsync(Guid.NewGuid(), IntegrationDestinationType.RESTWebhook, MappedRest, Structured, Guid.NewGuid(), Guid.NewGuid(), default, "invoice")).Success);
+        Assert.Equal(["InvoiceNo", "TotalAmount", "LineItems"], rest.Last!.Payload.Keys);
+        var lines = Assert.IsType<List<object?>>(rest.Last.Payload["LineItems"]);
+        Assert.Equal("7.50", ((IReadOnlyDictionary<string, object?>)lines[1]!)["Amount"]);
+
+        var sftpConfig = MappedRest.Replace("\"url\":\"https://x.test\"", "\"host\":\"h\",\"username\":\"u\",\"destDir\":\"/out\"");
+        Assert.True((await ops.DeliverAsync(Guid.NewGuid(), IntegrationDestinationType.SFTP, sftpConfig, Structured, Guid.NewGuid(), Guid.NewGuid(), default, "Invoice")).Success);
+        Assert.Equal(["InvoiceNo", "TotalAmount", "LineItems"], sftp.Last!.Payload.Keys);
+
+        // Another schema has no mapping: its payload is sent unchanged.
+        await ops.DeliverAsync(Guid.NewGuid(), IntegrationDestinationType.RESTWebhook, MappedRest, Structured, Guid.NewGuid(), Guid.NewGuid(), default, "Receipt");
+        Assert.Equal(["InvoiceNumber", "TotalAmount", "LineItems", "Payment"], rest.Last!.Payload.Keys);
+    }
+
+    [Fact]
+    public async Task The_sample_sends_the_previewed_payload_through_the_field_mapping()
+    {
+        var rest = new FakeRest();
+        var ops = Create(rest, new FakeSftp(), new FakeDb());
+        var result = await ops.SampleAsync(Guid.NewGuid(), IntegrationDestinationType.RESTWebhook, MappedRest, default, Structured, "Invoice");
+        Assert.True(result.Success);
+        Assert.Equal(["InvoiceNo", "TotalAmount", "LineItems"], rest.Last!.Payload.Keys);
+
+        // Without a previewed payload the fixed sample is sent, as before.
+        await ops.SampleAsync(Guid.NewGuid(), IntegrationDestinationType.RESTWebhook, "{\"url\":\"https://x.test\"}", default);
+        Assert.Equal("INV-SAMPLE-001", rest.Last!.Payload["invoiceNumber"]);
+        Assert.False((await ops.SampleAsync(Guid.NewGuid(), IntegrationDestinationType.RESTWebhook, MappedRest, default, "{bad", "Invoice")).Success);
     }
 
     [Fact]

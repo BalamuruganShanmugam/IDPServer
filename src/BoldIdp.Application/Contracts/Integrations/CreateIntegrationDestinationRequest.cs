@@ -142,4 +142,10 @@ public sealed record AdHocDestinationRequest
 {
     public required string DestinationType { get; init; }
     public required string ConfigurationJson { get; init; }
+
+    /// <summary>REST and SFTP sample only: the schema-shaped payload the wizard previews, before field mapping. Fixed sample data when empty.</summary>
+    public string? SamplePayloadJson { get; init; }
+
+    /// <summary>REST and SFTP sample only: the document schema whose field mapping is applied to the sample.</summary>
+    public string? SchemaName { get; init; }
 }
