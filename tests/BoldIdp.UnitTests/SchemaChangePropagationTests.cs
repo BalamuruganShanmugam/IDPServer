@@ -46,6 +46,46 @@ public sealed class SchemaChangePropagationTests
         Assert.Empty(SchemaChangeAnalyzer.FindBreakingChanges(Schema(Leaf("A")), Schema(Leaf("A"), Leaf("B"))));
     }
 
+    [Fact]
+    public void Aliases_confidence_required_display_name_and_rules_are_changes_that_reprocess_but_not_breaking()
+    {
+        var before = new SchemaDefinition("Invoice", "Invoice",
+            [new FieldDefinition("Total", FieldDataType.Number, false, ["Amount"], 1, "Total"), Table("LineItems", new FieldDefinition("Qty", FieldDataType.Number, false, null, 1))],
+            [new SchemaRuleDefinition("positive", SchemaRuleType.CustomExpression, SchemaRuleSeverity.Error, "Total > 0", "Total must be positive"),
+             new SchemaRuleDefinition("old", SchemaRuleType.CustomExpression, SchemaRuleSeverity.Warning, "Total < 1000000", "Too big")]);
+        var after = new SchemaDefinition("Invoice", "Invoice",
+            [new FieldDefinition("Total", FieldDataType.Number, true, ["Amount", "Grand Total"], 2, "Invoice Total", confidenceThreshold: 90),
+             Table("Lines", new FieldDefinition("Qty", FieldDataType.Number, false, ["Quantity"], 1))],
+            [new SchemaRuleDefinition("positive", SchemaRuleType.CustomExpression, SchemaRuleSeverity.Error, "Total >= 0", "Total must be positive"),
+             new SchemaRuleDefinition("new", SchemaRuleType.CustomExpression, SchemaRuleSeverity.Warning, "Total != 0", "Zero total")]);
+
+        var changes = SchemaChangeAnalyzer.FindChanges(before, after);
+
+        Assert.Equal(
+        [
+            "Renamed: LineItems to Lines",
+            "Settings changed: Total (aliases, confidence default to 90, now required, display name)",
+            "Settings changed: Lines.Qty (aliases)",
+            "Rule edited: positive",
+            "Rule added: new",
+            "Rule removed: old",
+        ], changes.Select(c => c.Describe()));
+        Assert.Equal(["Renamed: LineItems to Lines"], SchemaChangeAnalyzer.FindBreakingChanges(before, after));
+        // Display order alone is not a change.
+        Assert.Empty(SchemaChangeAnalyzer.FindChanges(Schema(new FieldDefinition("A", FieldDataType.String, false, null, 1)), Schema(new FieldDefinition("A", FieldDataType.String, false, null, 5))));
+    }
+
+    [Fact]
+    public void Settings_and_rule_changes_leave_destination_mappings_alone()
+    {
+        var config = """{"url":"https://x","fieldMappings":"{\"Invoice\":{\"Total\":{\"name\":\"amount\"}}}"}""";
+        var result = DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.RESTWebhook, config, "Invoice",
+            [new SchemaFieldChange(SchemaFieldChangeKind.SettingsChanged, "Total", Detail: "aliases"), new SchemaFieldChange(SchemaFieldChangeKind.RuleChanged, "Total", Detail: "edited")]);
+        Assert.False(result.Changed);
+        Assert.Empty(result.Notes);
+        Assert.Equal("Total", PackageFieldReferences.Map("Total", [new SchemaFieldChange(SchemaFieldChangeKind.RuleChanged, "Total", Detail: "removed")]));
+    }
+
     // ---- package references --------------------------------------------------------------------------------------
 
     [Fact]

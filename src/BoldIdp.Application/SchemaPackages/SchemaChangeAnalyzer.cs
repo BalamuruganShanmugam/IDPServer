@@ -8,10 +8,19 @@ public enum SchemaFieldChangeKind
     Removed = 1,
     Renamed = 2,
     TypeChanged = 3,
+
+    /// <summary>A field's matching settings changed: aliases, confidence threshold, required or display name.</summary>
+    SettingsChanged = 4,
+
+    /// <summary>A business rule was added, removed or edited. <c>Path</c> holds the rule id.</summary>
+    RuleChanged = 5,
 }
 
-/// <summary>One field-level change between two versions of a schema. Paths are dotted ("Payment.dueDate", "LineItems.Amount").</summary>
-public sealed record SchemaFieldChange(SchemaFieldChangeKind Kind, string Path, string? NewPath = null, string? OldType = null, string? NewType = null)
+/// <summary>
+/// One change between two versions of a schema. Paths are dotted ("Payment.dueDate", "LineItems.Amount"). <c>Detail</c> says what
+/// changed for <see cref="SchemaFieldChangeKind.SettingsChanged"/> and <see cref="SchemaFieldChangeKind.RuleChanged"/>.
+/// </summary>
+public sealed record SchemaFieldChange(SchemaFieldChangeKind Kind, string Path, string? NewPath = null, string? OldType = null, string? NewType = null, string? Detail = null)
 {
     /// <summary>The wording shown to people: "Renamed: a to b", "Removed: a", "Type changed: a (string to number)", "Added: a".</summary>
     public string Describe() => Kind switch
@@ -19,18 +28,21 @@ public sealed record SchemaFieldChange(SchemaFieldChangeKind Kind, string Path, 
         SchemaFieldChangeKind.Renamed => $"Renamed: {Path} to {NewPath}",
         SchemaFieldChangeKind.Removed => $"Removed: {Path}",
         SchemaFieldChangeKind.TypeChanged => $"Type changed: {Path} ({OldType} to {NewType})",
+        SchemaFieldChangeKind.SettingsChanged => $"Settings changed: {Path} ({Detail})",
+        SchemaFieldChangeKind.RuleChanged => $"Rule {Detail}: {Path}",
         _ => $"Added: {Path}",
     };
 
-    /// <summary>A change that can affect documents and mappings made with the old schema (everything but an added field).</summary>
-    public bool IsBreaking => Kind != SchemaFieldChangeKind.Added;
+    /// <summary>A change that can break mappings or stored values made with the old schema: a field removed, renamed or retyped.</summary>
+    public bool IsBreaking => Kind is SchemaFieldChangeKind.Removed or SchemaFieldChangeKind.Renamed or SchemaFieldChangeKind.TypeChanged;
 }
 
 /// <summary>
-/// Lists the field changes between two schemas: added, removed, renamed or changed in type. Fields are compared by dotted path, so table
-/// columns and group members are covered. Editing keywords, display name, order or Required is not a field change. A removed and an
-/// added field of the same type under the same parent, one each, are reported as a rename, unless the caller lists the old path in
-/// <c>notRenamed</c> (the person said it is really a removal plus a new field). Pure.
+/// Lists the changes between two schemas: fields added, removed, renamed or changed in type; field settings changed (aliases,
+/// confidence threshold, required, display name); business rules added, removed or edited. Fields are compared by dotted path, so table
+/// columns and group members are covered. Display order alone is not a change. A removed and an added field of the same type under the
+/// same parent, one each, are reported as a rename, unless the caller lists the old path in <c>notRenamed</c> (the person said it is
+/// really a removal plus a new field). Pure.
 /// </summary>
 public static class SchemaChangeAnalyzer
 {
@@ -82,12 +94,55 @@ public static class SchemaChangeAnalyzer
             if (now.TryGetValue(key, out var n) && o.Field.DataType != n.Field.DataType)
                 changes.Add(new SchemaFieldChange(SchemaFieldChangeKind.TypeChanged, o.Path, null, TypeName(o.Field.DataType), TypeName(n.Field.DataType)));
 
+        // Settings of every field that still exists; a renamed field, or one under a renamed table or group, is compared with its old self.
+        var renames = changes.Where(c => c.Kind == SchemaFieldChangeKind.Renamed).ToList();
+        foreach (var (key, n) in now)
+        {
+            var rename = renames.FirstOrDefault(r => string.Equals(key, r.NewPath, StringComparison.OrdinalIgnoreCase) || key.StartsWith(r.NewPath + ".", StringComparison.OrdinalIgnoreCase));
+            var oldKey = rename is null ? key : rename.Path + key[rename.NewPath!.Length..];
+            if (!old.TryGetValue(oldKey, out var o)) continue;
+            var detail = SettingsDifference(o.Field, n.Field, renamed: string.Equals(key, rename?.NewPath, StringComparison.OrdinalIgnoreCase));
+            if (detail is not null) changes.Add(new SchemaFieldChange(SchemaFieldChangeKind.SettingsChanged, n.Path, Detail: detail));
+        }
+
         // Added fields under a newly added parent are covered by the parent.
         var addedPaths = added.Where(a => !pairedAdds.Contains(a.Key)).Select(a => a.Key).ToList();
         foreach (var path in addedPaths.Where(p => !addedPaths.Any(q => p.StartsWith(q + ".", StringComparison.OrdinalIgnoreCase))))
             changes.Add(new SchemaFieldChange(SchemaFieldChangeKind.Added, now[path].Path));
 
+        changes.AddRange(RuleChanges(before.Rules, after.Rules));
         return changes;
+    }
+
+    /// <summary>What changed in a field's matching settings, in words ("aliases, required"); null when nothing did.</summary>
+    private static string? SettingsDifference(FieldDefinition o, FieldDefinition n, bool renamed)
+    {
+        var parts = new List<string>();
+        if (!o.Hints.Select(h => h.Trim()).OrderBy(h => h, StringComparer.OrdinalIgnoreCase)
+                .SequenceEqual(n.Hints.Select(h => h.Trim()).OrderBy(h => h, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
+            parts.Add("aliases");
+        if (o.ConfidenceThreshold != n.ConfidenceThreshold)
+            parts.Add($"confidence {(o.ConfidenceThreshold?.ToString() ?? "default")} to {(n.ConfidenceThreshold?.ToString() ?? "default")}");
+        if (o.Required != n.Required) parts.Add(n.Required ? "now required" : "no longer required");
+        // A rename usually brings a new display name with it; that is part of the rename, not a separate change.
+        if (!renamed && !string.Equals(o.DisplayName, n.DisplayName, StringComparison.Ordinal)) parts.Add("display name");
+        if (!renamed && !string.Equals(o.Name, n.Name, StringComparison.Ordinal)) parts.Add("name letter case");
+        return parts.Count == 0 ? null : string.Join(", ", parts);
+    }
+
+    /// <summary>Business rules added, removed or edited, compared by id.</summary>
+    private static IEnumerable<SchemaFieldChange> RuleChanges(IReadOnlyList<SchemaRuleDefinition> before, IReadOnlyList<SchemaRuleDefinition> after)
+    {
+        var old = before.GroupBy(r => r.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var now = after.GroupBy(r => r.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, rule) in now)
+        {
+            if (!old.TryGetValue(id, out var was)) yield return new SchemaFieldChange(SchemaFieldChangeKind.RuleChanged, rule.Id, Detail: "added");
+            else if (!was.Equals(rule)) yield return new SchemaFieldChange(SchemaFieldChangeKind.RuleChanged, rule.Id, Detail: "edited");
+        }
+
+        foreach (var (id, rule) in old)
+            if (!now.ContainsKey(id)) yield return new SchemaFieldChange(SchemaFieldChangeKind.RuleChanged, rule.Id, Detail: "removed");
     }
 
     private static string RenamedParent(string parent, List<(string From, string To)> renamed)
