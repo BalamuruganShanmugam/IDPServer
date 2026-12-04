@@ -14,8 +14,8 @@ public sealed class MappingDefinitionTests
 
     private static SchemaDefinition Schema() => new("Invoice Processing", "Invoice", new[]
     {
-        new FieldDefinition("InvoiceDate", FieldDataType.Date, true, null, null, null, 1),
-        new FieldDefinition("VendorName", FieldDataType.String, true, null, null, null, 2)
+        new FieldDefinition("InvoiceDate", FieldDataType.Date, true, null, 1),
+        new FieldDefinition("VendorName", FieldDataType.String, true, null, 2)
     });
 
     [Fact]

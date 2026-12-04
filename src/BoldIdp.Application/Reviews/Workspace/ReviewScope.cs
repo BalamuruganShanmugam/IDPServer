@@ -26,6 +26,7 @@ public static class ReviewScope
         if (package is null) return null;
 
         var placements = ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
+        var originalIds = originals.Select(f => f.Id).ToHashSet();
         var extracted = originals.Where(f => !string.IsNullOrWhiteSpace(f.FieldValue)).Select(f => f.Id).ToHashSet();
         // REQ-1: a single-value field keeps its best value; the other candidates are out of scope (chosen on the original extraction).
         var candidates = BestValue.LosingIds(originals, package.Schema);
@@ -36,7 +37,8 @@ public static class ReviewScope
             var placement = placements[i];
             if (placement.SchemaPath is null || candidates.Contains(effective[i].Id)) continue;
             if (placement.Required) required.Add(effective[i].Id);
-            if (placement.Required || extracted.Contains(effective[i].Id)) visible.Add(effective[i].Id);
+            // A cell the reviewer added (not among the originals) is always shown, so a new row can be filled in.
+            if (placement.Required || extracted.Contains(effective[i].Id) || placement.RowIndex is not null || !originalIds.Contains(effective[i].Id)) visible.Add(effective[i].Id);
         }
 
         var placedPaths = placements.Where(p => p.SchemaPath is not null).Select(p => p.SchemaPath!).ToHashSet(StringComparer.OrdinalIgnoreCase);

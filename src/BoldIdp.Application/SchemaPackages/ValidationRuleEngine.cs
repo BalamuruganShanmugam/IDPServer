@@ -10,8 +10,7 @@ public sealed record ValidationFieldInput(string FieldName, string? Value, decim
 
 /// <summary>
 /// A failed rule. <see cref="Code"/> is the rule type (for example "pattern") or "minimumConfidence". With a schema (FR-7D.6),
-/// <see cref="SchemaPath"/> is the failing field's schema path and <see cref="RowIndex"/> its 1-based row in a table, list or
-/// repeating group, so the review screen marks exactly that cell.
+/// <see cref="SchemaPath"/> is the failing field's schema path and <see cref="RowIndex"/> its 1-based row in a table, so the review screen marks exactly that cell.
 /// </summary>
 public sealed record ValidationViolation(string FieldName, string RuleId, string Code, ValidationSeverity Severity, string Message, string? SchemaPath = null, int? RowIndex = null);
 
@@ -27,11 +26,18 @@ public static class ValidationRuleEngine
     public const string NumberKind = "number";
     public const string ConfidenceKind = "confidence";
 
+    /// <summary>
+    /// Table-level rules are Custom rules whose field name is the table and whose "kind" is one of these. <c>minRows</c> and <c>maxRows</c> take "value";
+    /// <c>rowFormula</c> takes "left" (column names), "operator" (+ - * /), "result" (a column name) and an optional "tolerance" (default 0.01): in every row, the left columns combined must equal the result.
+    /// </summary>
+    public const string MinRowsKind = "minRows";
+    public const string MaxRowsKind = "maxRows";
+    public const string RowFormulaKind = "rowFormula";
+
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
 
     /// <summary>
-    /// Rules against the schema, as ABBYY runs them (FR-7D.6): a rule names a schema field by path; a rule on a table column, list or
-    /// repeating-group member runs once per row; "required" on a column checks every existing row; "columnSum" compares a column's
+    /// Rules against the schema, as ABBYY runs them (FR-7D.6): a rule names a schema field by path; a rule on a table column runs once per row; "required" on a column checks every existing row; "columnSum" compares a column's
     /// total with a single field. Fields are placed by <see cref="BoldIdp.Application.Reviews.Workspace.ReviewFieldStructure"/>.
     /// A rule whose field is not in the schema is matched by extracted name, as without a schema.
     /// </summary>
@@ -62,8 +68,16 @@ public static class ValidationRuleEngine
 
         var violations = new List<ValidationViolation>();
         var unmatched = new List<ValidationRuleDefinition>();
+        var tables = TablesByPath(schema);
+        AddRequiredTableViolations(tables, byPath, violations);
         foreach (var rule in rules.Where(r => r.Enabled))
         {
+            if (IsTableRule(rule) && tables.Keys.FirstOrDefault(t => Key(t) == Key(rule.FieldName)) is { } tablePath)
+            {
+                violations.AddRange(CheckTableRule(rule, tablePath, tables[tablePath], byPath));
+                continue;
+            }
+
             var path = Resolve(rule.FieldName);
             if (path is null)
             {
@@ -92,22 +106,114 @@ public static class ValidationRuleEngine
         return violations;
     }
 
-    // Leaf paths of the schema, true when the field repeats (a table column, a multiple-items field, a repeating-group member).
+    private static bool IsTableRule(ValidationRuleDefinition rule) =>
+        rule.RuleType == ValidationRuleType.Custom && TryString(rule.Parameters, KindParameter, out var kind) && kind is MinRowsKind or MaxRowsKind or RowFormulaKind;
+
+    // Table path -> the table's column names.
+    private static Dictionary<string, (bool Required, List<string> Columns)> TablesByPath(SchemaDefinition schema)
+    {
+        var result = new Dictionary<string, (bool, List<string>)>(StringComparer.OrdinalIgnoreCase);
+        void Walk(IReadOnlyList<FieldDefinition> fields, string? parent)
+        {
+            foreach (var f in fields)
+            {
+                var path = parent is null ? f.Name : $"{parent}.{f.Name}";
+                if (f.DataType == FieldDataType.Table) result[path] = (f.Required, f.Children.Select(c => c.Name).ToList());
+                else if (f.DataType == FieldDataType.Object) Walk(f.Children, path);
+            }
+        }
+
+        Walk(schema.Fields, null);
+        return result;
+    }
+
+    // A row exists when any of its cells was extracted, even with an empty value.
+    private static List<int> RowsOf(string tablePath, List<string> columns, Dictionary<string, List<(ValidationFieldInput Input, int? Row)>> byPath) =>
+        columns.SelectMany(c => byPath.TryGetValue(Key($"{tablePath}.{c}"), out var cells) ? cells : [])
+            .Where(c => c.Row is not null).Select(c => c.Row!.Value).Distinct().OrderBy(r => r).ToList();
+
+    // A required table with no rows used to pass: there were no cells to be required.
+    private static void AddRequiredTableViolations(Dictionary<string, (bool Required, List<string> Columns)> tables,
+        Dictionary<string, List<(ValidationFieldInput Input, int? Row)>> byPath, List<ValidationViolation> into)
+    {
+        foreach (var (path, table) in tables)
+        {
+            if (table.Required && RowsOf(path, table.Columns, byPath).Count == 0)
+                into.Add(new ValidationViolation(path, "table:required", "requiredTable", ValidationSeverity.Error, $"{path} is required but has no rows.", path));
+        }
+    }
+
+    private static IEnumerable<ValidationViolation> CheckTableRule(ValidationRuleDefinition rule, string tablePath, (bool Required, List<string> Columns) table,
+        Dictionary<string, List<(ValidationFieldInput Input, int? Row)>> byPath)
+    {
+        var rows = RowsOf(tablePath, table.Columns, byPath);
+        TryString(rule.Parameters, KindParameter, out var kind);
+        if (kind == MinRowsKind && TryDecimal(rule.Parameters, "value", out var min) && rows.Count < min)
+            yield return Violation(rule, tablePath, "minRows", $"{tablePath} has {rows.Count} row(s); at least {min:0} required.") with { SchemaPath = tablePath };
+        else if (kind == MaxRowsKind && TryDecimal(rule.Parameters, "value", out var max) && rows.Count > max)
+            yield return Violation(rule, tablePath, "maxRows", $"{tablePath} has {rows.Count} row(s); at most {max:0} allowed.") with { SchemaPath = tablePath };
+        else if (kind == RowFormulaKind)
+        {
+            foreach (var v in CheckRowFormula(rule, tablePath, table.Columns, rows, byPath)) yield return v;
+        }
+    }
+
+    private static IEnumerable<ValidationViolation> CheckRowFormula(ValidationRuleDefinition rule, string tablePath, List<string> columns, List<int> rows,
+        Dictionary<string, List<(ValidationFieldInput Input, int? Row)>> byPath)
+    {
+        var p = rule.Parameters;
+        if (!p.TryGetValue("left", out var left) || left.ValueKind != JsonValueKind.Array || !TryString(p, "operator", out var op) || op.Length != 1 || "+-*/".IndexOf(op[0]) < 0
+            || !TryString(p, "result", out var result))
+            yield break;
+        var leftNames = left.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList();
+        if (leftNames.Count < 2 || !columns.Contains(result, StringComparer.OrdinalIgnoreCase) || leftNames.Any(n => !columns.Contains(n, StringComparer.OrdinalIgnoreCase))) yield break;
+        var tolerance = TryDecimal(p, "tolerance", out var t) ? t : 0.01m;
+
+        ValidationFieldInput? Cell(string column, int row) =>
+            byPath.TryGetValue(Key($"{tablePath}.{column}"), out var cells) ? cells.FirstOrDefault(c => c.Row == row).Input : null;
+
+        foreach (var row in rows)
+        {
+            var operands = new List<decimal>();
+            var readable = true;
+            foreach (var name in leftNames)
+            {
+                var value = Cell(name, row)?.Value;
+                if (value is null || !TryNumber(value, out var n)) { readable = false; break; }
+                operands.Add(n);
+            }
+
+            var resultCell = Cell(result, row);
+            if (!readable || resultCell?.Value is null || !TryNumber(resultCell.Value, out var expected)) continue;
+            var calculated = operands[0];
+            foreach (var n in operands.Skip(1))
+            {
+                if (op[0] == '/' && n == 0) { calculated = decimal.MaxValue; break; }
+                calculated = op[0] switch { '+' => calculated + n, '-' => calculated - n, '*' => calculated * n, _ => calculated / n };
+            }
+
+            if (calculated == decimal.MaxValue || Math.Abs(calculated - expected) > tolerance)
+                yield return Violation(rule, resultCell.FieldName, "rowFormula",
+                    $"{tablePath} (row {row}): {string.Join($" {op} ", leftNames)} should equal {result}.") with { SchemaPath = $"{tablePath}.{columns.First(c => string.Equals(c, result, StringComparison.OrdinalIgnoreCase))}", RowIndex = row };
+        }
+    }
+
+    // Leaf paths of the schema, true when the field repeats (a table column).
     private static Dictionary<string, bool> RepeatingByPath(SchemaDefinition schema)
     {
         var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        void Walk(IReadOnlyList<FieldDefinition> fields, string? parent, bool repeating)
+        void Walk(IReadOnlyList<FieldDefinition> fields, string? parent)
         {
             foreach (var f in fields)
             {
                 var path = parent is null ? f.Name : $"{parent}.{f.Name}";
                 if (f.DataType == FieldDataType.Table) foreach (var c in f.Children) result[$"{path}.{c.Name}"] = true;
-                else if (f.DataType == FieldDataType.Object) Walk(f.Children, path, repeating || f.MultipleItems);
-                else result[path] = repeating || f.MultipleItems || f.DataType == FieldDataType.Array;
+                else if (f.DataType == FieldDataType.Object) Walk(f.Children, path);
+                else result[path] = false;
             }
         }
 
-        Walk(schema.Fields, null, false);
+        Walk(schema.Fields, null);
         return result;
     }
 

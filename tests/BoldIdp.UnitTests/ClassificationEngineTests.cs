@@ -209,6 +209,16 @@ public sealed class ClassificationEngineTests
     }
 
     [Fact]
+    public void Regex_Patterns_Run_On_The_Original_Text_So_Punctuation_Can_Match()
+    {
+        var c = new ClassifierDefinition(null, [@"INV-\d{4}", @"Receipt\s*#\d+"], null, 0.5, null, null);
+        var src = new StubSource(Pkg("Invoice", "Invoice Processing", c));
+        Assert.Equal("Invoice", Engine(src).Classify(Doc(["Ref INV-1234 attached"])).DocumentType);
+        Assert.Equal("Invoice", Engine(src).Classify(Doc(["Receipt #42"])).DocumentType);
+        Assert.Equal("Unknown", Engine(src).Classify(Doc(["Ref INV 1234 attached"])).DocumentType);
+    }
+
+    [Fact]
     public void Invalid_And_Catastrophic_Regex_Never_Throw_Or_Hang()
     {
         var c = new ClassifierDefinition([new KeywordDefinition("invoice", 0.9)], ["(a+)+$", "["], null, 0.5, null, null);

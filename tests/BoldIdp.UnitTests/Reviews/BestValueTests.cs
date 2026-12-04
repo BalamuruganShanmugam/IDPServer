@@ -12,15 +12,14 @@ namespace BoldIdp.UnitTests.Reviews;
 /// <summary>REQ-1 (FR-7D.7): a single-value field keeps one best value; the other candidates never show, count, block or export.</summary>
 public sealed class BestValueTests
 {
-    private static FieldDefinition Leaf(string name, int order, FieldDataType type = FieldDataType.String, bool required = false, bool multiple = false) =>
-        new(name, type, required, null, null, null, order, multipleItems: multiple);
+    private static FieldDefinition Leaf(string name, int order, FieldDataType type = FieldDataType.String, bool required = false) =>
+        new(name, type, required, null, order);
 
     private static readonly SchemaDefinition Schema = new("Invoice Processing", "Invoice",
     [
         Leaf("InvoiceNumber", 1, required: true),
         Leaf("InvoiceDate", 2, FieldDataType.Date),
-        Leaf("PoNumbers", 3, multiple: true),
-        new FieldDefinition("LineItems", FieldDataType.Table, false, null, null, null, 4, children: [Leaf("Amount", 1, FieldDataType.Currency)]),
+        new FieldDefinition("LineItems", FieldDataType.Table, false, null, 4, children: [Leaf("Amount", 1, FieldDataType.Number)]),
     ]);
 
     // The system Invoice package: InvoiceNumber is a required single-value field there too.
@@ -53,9 +52,9 @@ public sealed class BestValueTests
     }
 
     [Fact]
-    public void Multiple_Items_And_Table_Rows_Are_Never_Candidates()
+    public void Table_Rows_Are_Never_Candidates()
     {
-        var fields = new[] { F("PoNumbers", "PO-1", 0.5m), F("PoNumbers", "PO-2", 0.9m), F("Amount", "3", 0.5m), F("Amount", "7", 0.9m) };
+        var fields = new[] { F("Amount", "3", 0.5m), F("Amount", "7", 0.9m) };
         Assert.Empty(BestValue.LosingIds(fields, Schema));
     }
 

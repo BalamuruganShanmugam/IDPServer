@@ -172,20 +172,20 @@ public static class MappingDefinitionChecks
     }
 
     /// <summary>
-    /// Schema fields an export mapping can name (FR-7D.6): every top-level field, and the members of non-repeating groups by dotted
-    /// path. Table columns and repeating-group members travel inside their table or group.
+    /// Schema fields an export mapping can name (FR-7D.6): every top-level field, and the members of groups by dotted
+    /// path. Table columns travel inside their table.
     /// </summary>
     public static IEnumerable<string> MappableFields(SchemaDefinition schema)
     {
         ArgumentNullException.ThrowIfNull(schema);
         IEnumerable<string> Members(IReadOnlyList<FieldDefinition> fields, string parent) =>
-            fields.SelectMany(f => f.DataType == FieldDataType.Object && !f.MultipleItems
+            fields.SelectMany(f => f.DataType == FieldDataType.Object
                 ? new[] { $"{parent}.{f.Name}" }.Concat(Members(f.Children, $"{parent}.{f.Name}"))
                 : [$"{parent}.{f.Name}"]);
         foreach (var field in schema.Fields)
         {
             yield return field.Name;
-            if (field.DataType == FieldDataType.Object && !field.MultipleItems)
+            if (field.DataType == FieldDataType.Object)
                 foreach (var member in Members(field.Children, field.Name)) yield return member;
         }
     }

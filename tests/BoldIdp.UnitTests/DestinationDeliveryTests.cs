@@ -108,7 +108,7 @@ public sealed class DestinationDeliveryTests
     }
 
     // FR-7D.5 / ABBYY FlexiCapture database export: the payload is shaped like the schema; single values go to the main table and each
-    // schema table, group and multiple-items field to its own table, linked by the document key; nested rows also carry their item number.
+    // schema table and group to its own table, linked by the document key.
     private static string Cfg(string childTables, string extra = "") =>
         "{\"dbType\":\"SQL Server\",\"mode\":\"create\",\"table\":\"Invoices\",\"linkField\":\"InvoiceNumber\"" + extra + ",\"childTables\":" + System.Text.Json.JsonSerializer.Serialize(childTables) + "}";
 
@@ -122,11 +122,8 @@ public sealed class DestinationDeliveryTests
 
     private const string Structured = """
         {"InvoiceNumber":"A-1","TotalAmount":"10.5",
-         "PoNumbers":["PO-1","PO-2"],
          "LineItems":[{"Description":"Pen","Amount":"3"},{"Description":"Ink","Amount":"7.5"}],
-         "Payment":{"Iban":"DE89"},
-         "Accounts":[{"AccountNumber":"111","Transactions":[{"Date":"2026-01-01"},{"Date":"2026-01-02"}]},
-                     {"AccountNumber":"222","Transactions":[{"Date":"2026-02-01"}]}]}
+         "Payment":{"Iban":"DE89"}}
         """;
 
     [Fact]
@@ -140,11 +137,10 @@ public sealed class DestinationDeliveryTests
     }
 
     [Fact]
-    public async Task Each_table_list_and_group_goes_to_its_own_child_table()
+    public async Task Each_table_and_group_goes_to_its_own_child_table()
     {
         var children = """
             {"LineItems":{"table":"InvoiceLines","keyColumn":"InvoiceNo","columnMap":{"Description":"Descr","Amount":"LineAmount"},"formats":{"Amount":"number:2"}},
-             "PoNumbers":{"table":"InvoicePOs","keyColumn":"InvoiceNo","columnMap":{"PoNumbers":"PoNumber"}},
              "Payment":{"table":"InvoicePayment","keyColumn":"InvoiceNo","columnMap":{"Iban":"Iban"}}}
             """;
         var db = await Deliver(Cfg(children), Structured);
@@ -154,32 +150,13 @@ public sealed class DestinationDeliveryTests
         Assert.Equal(["Descr", "LineAmount"], lines.Columns.Select(c => c.Target));
         Assert.Equal("number:2", lines.Columns.Single(c => c.Target == "LineAmount").Format);
         Assert.Equal(["Pen", "Ink"], lines.Rows.Select(r => r["Description"]));
-        Assert.Equal(["PO-1", "PO-2"], db.Children!.Single(c => c.Table == "InvoicePOs").Rows.Select(r => r["PoNumbers"]));
         Assert.Equal("DE89", Assert.Single(db.Children!.Single(c => c.Table == "InvoicePayment").Rows)["Iban"]);
-    }
-
-    [Fact]
-    public async Task A_repeating_group_and_its_nested_table_link_rows_by_item_number_as_in_abbyy()
-    {
-        var children = """
-            {"Accounts":{"table":"Accounts","keyColumn":"InvoiceNo","columnMap":{"AccountNumber":"AccountNumber"},"itemColumn":"AccountItem"},
-             "Accounts.Transactions":{"table":"AccountTransactions","keyColumn":"InvoiceNo","columnMap":{"Date":"TxnDate"},"itemColumn":"AccountItem"}}
-            """;
-        var db = await Deliver(Cfg(children), Structured);
-
-        var accounts = db.Children!.Single(c => c.Table == "Accounts");
-        Assert.Contains(accounts.Columns, c => c is { Target: "AccountItem", Type: "int" });
-        Assert.Equal([("111", 1), ("222", 2)], accounts.Rows.Select(r => ((string)r["AccountNumber"]!, (int)r[accounts.Columns.Single(c => c.Target == "AccountItem").Source]!)));
-
-        var txns = db.Children!.Single(c => c.Table == "AccountTransactions");
-        var item = txns.Columns.Single(c => c.Target == "AccountItem").Source;
-        Assert.Equal([("2026-01-01", 1), ("2026-01-02", 1), ("2026-02-01", 2)], txns.Rows.Select(r => ((string)r["Date"]!, (int)r[item]!)));
     }
 
     [Fact]
     public async Task A_child_table_without_a_table_name_or_columns_is_skipped_and_a_missing_key_column_is_DocumentKey()
     {
-        var skipped = """{"LineItems":{"table":"","columnMap":{"Amount":"Amount"}},"PoNumbers":{"table":"POs","columnMap":{"PoNumbers":""}}}""";
+        var skipped = """{"LineItems":{"table":"","columnMap":{"Amount":"Amount"}},"Payment":{"table":"POs","columnMap":{"Iban":""}}}""";
         Assert.Empty((await Deliver(Cfg(skipped), Structured)).Children!);
         var keyless = """{"LineItems":{"table":"Lines","columnMap":{"Amount":"Amount"}}}""";
         Assert.Equal("DocumentKey", (await Deliver(Cfg(keyless), Structured)).Children!.Single().LinkColumn);

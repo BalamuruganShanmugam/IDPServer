@@ -10,7 +10,7 @@ namespace BoldIdp.UnitTests;
 public sealed class SchemaFieldMatcherTests
 {
     private static FieldDefinition Leaf(string name, int order, string? description = null, string? displayName = null) =>
-        new(name, FieldDataType.String, false, description is null ? null : [description], null, null, order, displayName);
+        new(name, FieldDataType.String, false, description is null ? null : [description], order, displayName);
 
     private static readonly SchemaDefinition Schema = new("Invoice Processing", "Invoice",
     [
@@ -18,9 +18,9 @@ public sealed class SchemaFieldMatcherTests
         Leaf("BillToName", 2, displayName: "Bill To Name"),
         Leaf("Description", 3),
         Leaf("Reference", 4, "Ref, Bill No"),
-        new FieldDefinition("LineItems", FieldDataType.Table, false, null, null, null, 5,
+        new FieldDefinition("LineItems", FieldDataType.Table, false, null, 5,
             children: [Leaf("Description", 1), Leaf("Quantity", 2), Leaf("Amount", 3, "Line Total")]),
-        new FieldDefinition("Payment", FieldDataType.Object, false, null, null, null, 6, children: [Leaf("Iban", 1, "Account No")]),
+        new FieldDefinition("Payment", FieldDataType.Object, false, null, 6, children: [Leaf("Iban", 1, "Account No")]),
     ]);
 
     private static IReadOnlyList<string?> Match(params Label[] labels) => SchemaFieldMatcher.Match(labels, Schema).Paths;
@@ -73,11 +73,86 @@ public sealed class SchemaFieldMatcherTests
         Assert.Equal(("Unknown Thing", (string?)null), (fields[1].Name, fields[1].SourceLabel));
     }
 
+    [Theory]
+    [InlineData("Inv No", "InvoiceNumber")]
+    [InlineData("Ref.", "Reference")]
+    [InlineData("PO Number", "PurchaseOrderNumber")]
+    [InlineData("Bill Addr", "BillAddress")]
+    [InlineData("Desc", "Description")]
+    [InlineData("Tot Amt", "TotalAmount")]
+    [InlineData("Bal", "Balance")]
+    [InlineData("Acct No", "AccountNumber")]
+    [InlineData("Ph", "Phone")]
+    public void More_Abbreviations_Match_Field_Names(string label, string fieldName)
+    {
+        var schema = new SchemaDefinition("S", "T", [Leaf(fieldName, 1)]);
+        Assert.Equal([fieldName], SchemaFieldMatcher.Match([new Label(label, null)], schema).Paths);
+    }
+
     [Fact]
     public void Keys_Split_CamelCase_And_Expand_Abbreviations()
     {
         Assert.Equal("invoicenumber", SchemaFieldMatcher.Key("InvoiceNumber"));
         Assert.Equal("totalamount", SchemaFieldMatcher.Key("Total Amt."));
-        Assert.Equal("invnumber", SchemaFieldMatcher.Key("Inv #"));
+        Assert.Equal("invoicenumber", SchemaFieldMatcher.Key("Inv #"));
     }
+
+    [Theory]
+    [InlineData("InvoiceNumber", 1.00)]
+    [InlineData("Invoice Number", 1.00)]
+    [InlineData("invoice number", 0.95)]
+    [InlineData("INVOICE_NUMBER", 0.95)]
+    [InlineData("Invoice No.", 0.90)]
+    [InlineData("Bill No", 0.90)]
+    [InlineData("bill  no", 0.85)]
+    [InlineData("Inv #", 0.90)]
+    public void Match_Quality_Follows_How_Closely_The_Label_Is_The_Field(string label, double expected) =>
+        Assert.Equal((decimal)expected, SchemaFieldMatcher.MatchQuality(label, (FieldDefinition)Schema.Fields[0]));
+
+    [Theory]
+    [InlineData(0.9, 1.00, FieldDataType.String, "INV-1", 0.9)]
+    [InlineData(0.9, 0.85, FieldDataType.String, "INV-1", 0.76)]
+    [InlineData(0.9, 1.00, FieldDataType.Decimal, "abc", 0.63)]
+    [InlineData(0.0, 1.00, FieldDataType.Date, "2024-05-01", 0.5)]
+    public void Confidence_Is_Engine_Score_Times_Match_Quality(double engine, double quality, FieldDataType type, string value, double expected) =>
+        Assert.Equal((decimal)expected, SchemaFieldMatcher.Score((decimal)engine, (decimal)quality, type, value));
+
+    [Fact]
+    public void Apply_Scores_A_Keyword_Match_Lower_Than_A_Name_Match()
+    {
+        var fields = new List<ExtractedField>
+        {
+            new() { Name = "InvoiceNumber", Value = "A1", Confidence = 0.9m },
+            new() { Name = "Inv #", Value = "A2", Confidence = 0.9m },
+        };
+        SchemaFieldMatcher.Apply(fields, Schema);
+        Assert.Equal(0.9m, fields[0].Confidence);
+        Assert.Equal(0.81m, fields[1].Confidence);
+    }
+
+    [Theory]
+    [InlineData("InvoiceNumber", 1.00)]
+    [InlineData("invoice number", 0.95)]
+    [InlineData("INVOICE_NUMBER", 0.95)]
+    [InlineData("Invoice No.", 0.90)]
+    [InlineData("Bill No", 0.90)]
+    [InlineData("bill  NO", 0.85)]
+    public void Match_Quality_Follows_How_The_Label_Matched(string label, double expected)
+    {
+        var field = Leaf("InvoiceNumber", 1, "Inv #, Bill No");
+        Assert.Equal((decimal)expected, SchemaFieldMatcher.MatchQuality(label, field));
+    }
+
+    [Fact]
+    public void Match_Quality_Is_Lowest_For_Any_Other_Match() =>
+        Assert.Equal(0.80m, SchemaFieldMatcher.MatchQuality("Totally Different", Leaf("InvoiceNumber", 1, "Inv #")));
+
+    [Fact]
+    public void A_Misspelled_Table_Header_Matches_The_Closest_Column() =>
+        Assert.Equal(["LineItems.Description", "LineItems.Quantity", "LineItems.Amount"],
+            Match(new("Descriptin", "t1"), new("Quantty", "t1"), new("Amoun", "t1")));
+
+    [Fact]
+    public void A_Misspelled_Label_Outside_A_Table_Is_Not_Guessed() =>
+        Assert.Equal([null], Match(new Label("Invoce Numbr", null)));
 }

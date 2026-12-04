@@ -268,15 +268,16 @@ public sealed class Review
 
     /// <summary>Persists partial progress (S-004R §2.3). Requires an unexpired lock owned by the caller; extends it.</summary>
     public void SaveDraft(Guid reviewerId, IEnumerable<FieldChange> changes, string? notes, TimeSpan lockDuration, DateTime now, bool canManage = false,
-        ReviewFieldScope? scope = null)
+        ReviewFieldScope? scope = null, ReviewRowEdits? rows = null)
     {
         EnsureCanWrite(reviewerId, now, requireInReview: false, "save a draft", canManage);
 
         var incoming = changes.ToList();
         // Validate before any mutation so a rejected save never leaves a half-started review behind.
+        var known = BaseFields().Select(f => f.Id).ToHashSet();
         foreach (var change in incoming)
         {
-            if (_originalFields.All(f => f.Id != change.FieldId))
+            if (!known.Contains(change.FieldId))
             {
                 throw new ReviewDomainException(ReviewFailureKind.Validation, $"Unknown fieldId '{change.FieldId}'.");
             }
@@ -290,7 +291,7 @@ public sealed class Review
         var notesBefore = DraftData?.Notes;
         var effectiveBefore = BuildEffective(DraftData?.Changes, approving: false).ToDictionary(f => f.Id);
         var merged = new Dictionary<Guid, FieldChange>(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>());
-        var originals = _originalFields.ToDictionary(f => f.Id);
+        var originals = BaseFields().ToDictionary(f => f.Id);
 
         foreach (var change in incoming)
         {
@@ -317,14 +318,31 @@ public sealed class Review
             }
         }
 
-        DraftData = new ReviewDraftData(merged, notes);
+        var added = (DraftData?.Added ?? []).ToList();
+        var deleted = (DraftData?.Deleted ?? []).ToHashSet();
+        var renames = new Dictionary<Guid, string>(DraftData?.Renames ?? new Dictionary<Guid, string>());
+        if (rows is not null)
+        {
+            added.AddRange(rows.Added);
+            foreach (var id in rows.Deleted)
+            {
+                // A cell the reviewer added is simply dropped; an extracted one is remembered as deleted. Either way its edits go with it.
+                if (added.RemoveAll(a => a.Id == id) == 0) deleted.Add(id);
+                merged.Remove(id);
+                renames.Remove(id);
+            }
+
+            foreach (var (id, name) in rows.Renames) renames[id] = name;
+        }
+
+        DraftData = new ReviewDraftData(merged, notes, added, deleted, renames);
         Notes = notes;
         RefreshSummary(scope);
 
         var effectiveAfter = GetEffectiveFields().ToDictionary(f => f.Id);
         foreach (var id in incoming.Select(c => c.FieldId).Distinct())
         {
-            RaiseFieldEvents(reviewerId, effectiveBefore[id], effectiveAfter[id], now);
+            if (effectiveBefore.TryGetValue(id, out var before) && effectiveAfter.TryGetValue(id, out var after)) RaiseFieldEvents(reviewerId, before, after, now);
         }
 
         Lock = Lock! with { ExpiresAt = now.Add(lockDuration) };
@@ -347,7 +365,7 @@ public sealed class Review
         EnsureCanWrite(reviewerId, now, requireInReview: true, "approve", canManage);
 
         var merged = new Dictionary<Guid, FieldChange>(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>());
-        var originals = _originalFields.ToDictionary(f => f.Id);
+        var originals = BaseFields().ToDictionary(f => f.Id);
         var effectiveBefore = BuildEffective(merged, approving: false).ToDictionary(f => f.Id);
 
         foreach (var change in changes ?? Array.Empty<FieldChange>())
@@ -371,7 +389,7 @@ public sealed class Review
         }
 
         var approved = BuildEffective(merged, approving: true);
-        DraftData = merged.Count > 0 || DraftData is not null ? new ReviewDraftData(merged, notes ?? DraftData?.Notes) : null;
+        DraftData = merged.Count > 0 || DraftData is not null ? new ReviewDraftData(merged, notes ?? DraftData?.Notes, DraftData?.Added, DraftData?.Deleted, DraftData?.Renames) : null;
         ApprovedData = new ReviewApprovedData(approved, notes ?? DraftData?.Notes);
 
         foreach (var field in approved)
@@ -625,7 +643,8 @@ public sealed class Review
         }
     }
 
-    private void RefreshSummary(ReviewFieldScope? scope = null)
+    /// <summary>Recounts the stored issue count and confidence over the fields in <paramref name="scope"/> (all fields when null).</summary>
+    public void RefreshSummary(ReviewFieldScope? scope = null)
     {
         var effective = GetEffectiveFields();
         var summary = ReviewSummaryCalculator.Calculate(scope is null ? effective : effective.Where(f => scope.Visible.Contains(f.Id)).ToList());
@@ -687,9 +706,13 @@ public sealed class Review
     private List<DocumentExtractionField> BuildEffective(IReadOnlyDictionary<Guid, FieldChange>? changes, bool approving)
     {
         var result = new List<DocumentExtractionField>(_originalFields.Count);
-        foreach (var original in _originalFields)
+        var deleted = DraftData?.Deleted;
+        var renames = DraftData?.Renames;
+        foreach (var original in BaseFields())
         {
+            if (deleted is not null && deleted.Contains(original.Id)) continue;
             var field = Clone(original);
+            if (renames is not null && renames.TryGetValue(original.Id, out var pinned)) field.FieldName = pinned;
             if (changes is not null && changes.TryGetValue(original.Id, out var change))
             {
                 var same = string.Equals(change.FieldValue ?? string.Empty, original.FieldValue ?? string.Empty, StringComparison.Ordinal);
@@ -711,6 +734,9 @@ public sealed class Review
 
         return result;
     }
+
+    /// <summary>The extracted fields followed by the cells the reviewer added: what every edit is measured against.</summary>
+    private IEnumerable<DocumentExtractionField> BaseFields() => _originalFields.Concat(DraftData?.Added ?? []);
 
     private static DocumentExtractionField Clone(DocumentExtractionField f) => new()
     {

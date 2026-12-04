@@ -9,19 +9,19 @@ namespace BoldIdp.Infrastructure.Persistence;
 /// <summary>The saved draft of a review (changes by field plus notes) as one JSON column. The class builds itself from its constructor, so it is written out by hand.</summary>
 internal sealed class ReviewDraftConverter : ValueConverter<ReviewDraftData, string>
 {
-    private sealed record Stored(Dictionary<Guid, FieldChange>? Changes, string? Notes);
+    private sealed record Stored(Dictionary<Guid, FieldChange>? Changes, string? Notes, List<DocumentExtractionField>? Added = null, List<Guid>? Deleted = null, Dictionary<Guid, string>? Renames = null);
 
     public ReviewDraftConverter() : base(draft => ToJson(draft), json => FromJson(json))
     {
     }
 
     internal static string ToJson(ReviewDraftData draft) =>
-        JsonSerializer.Serialize(new Stored(draft.Changes.ToDictionary(x => x.Key, x => x.Value), draft.Notes), JsonColumn.Serializer.Options);
+        JsonSerializer.Serialize(new Stored(draft.Changes.ToDictionary(x => x.Key, x => x.Value), draft.Notes, draft.Added.ToList(), draft.Deleted.ToList(), draft.Renames.ToDictionary(x => x.Key, x => x.Value)), JsonColumn.Serializer.Options);
 
     internal static ReviewDraftData FromJson(string json)
     {
         var stored = JsonSerializer.Deserialize<Stored>(json, JsonColumn.Serializer.Options) ?? new Stored(null, null);
-        return new ReviewDraftData(stored.Changes ?? new Dictionary<Guid, FieldChange>(), stored.Notes);
+        return new ReviewDraftData(stored.Changes ?? new Dictionary<Guid, FieldChange>(), stored.Notes, stored.Added, stored.Deleted, stored.Renames);
     }
 }
 

@@ -6,7 +6,7 @@ namespace BoldIdp.UnitTests;
 
 public sealed class SchemaRulesTests
 {
-    private static FieldDefinition F(string name, FieldDataType t, int order) => new(name, t, false, null, null, null, order);
+    private static FieldDefinition F(string name, FieldDataType t, int order) => new(name, t, false, null, order);
 
     private static SchemaDefinition Schema(params SchemaRuleDefinition[] rules) => new("S", "D",
         [F("openingBalance", FieldDataType.Decimal, 1), F("invoiceDate", FieldDataType.Date, 2), F("dueDate", FieldDataType.Date, 3),

@@ -28,7 +28,7 @@ public sealed class ExportRuntimeTests
     private static async Task<ExportMappingResolution> ResolveAsync(string? name, params MappingDefinition[] mappings)
     {
         var repo = new InMemorySchemaPackageRepository(new EmptySource());
-        var fields = new[] { new FieldDefinition("Vendor", FieldDataType.String, true, null, null, null, 0), new FieldDefinition("Unmapped", FieldDataType.String, false, null, null, null, 1) };
+        var fields = new[] { new FieldDefinition("Vendor", FieldDataType.String, true, null, 0), new FieldDefinition("Unmapped", FieldDataType.String, false, null, 1) };
         await repo.AddAsync(new SchemaPackage(
             new PackageMetadata(new PackageId("pkg-1"), new PackageVersion("3.0.0"), new SchemaVersion("1.0"), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, SchemaSource.System, true),
             "Invoice", "Invoice Processing", new SchemaDefinition("Invoice Processing", "Invoice", fields),

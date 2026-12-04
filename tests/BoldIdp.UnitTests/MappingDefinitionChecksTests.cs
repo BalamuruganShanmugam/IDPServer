@@ -35,7 +35,7 @@ public sealed class MappingDefinitionChecksTests
         var schema = new SchemaDefinition(
             "Invoice",
             "Invoice",
-            [new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, null, null, 1)]);
+            [new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, 1)]);
 
         var mapping = new MappingDefinition(
             MappingDestination.SAP,

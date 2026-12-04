@@ -337,8 +337,6 @@ public sealed class SchemaPackageValidator : ISchemaPackageValidator
             f.Add(Error(Code.DuplicateFieldName, $"Duplicate field name: {g.Key}.", SchemaFile, Cat.Schema));
         foreach (var g in schema.Fields.GroupBy(x => x.DisplayOrder).Where(g => g.Count() > 1))
             f.Add(Error(Code.DuplicateDisplayOrder, $"Duplicate display order: {g.Key}.", SchemaFile, Cat.Schema));
-        foreach (var field in schema.Fields.Where(x => x.Pattern is not null))
-            CheckRegex(field.Pattern!, $"{SchemaFile}#{field.Name}", Code.InvalidFieldPattern, Cat.Schema, f);
         foreach (var error in SchemaRuleChecks.Check(schema))
             f.Add(Error(Code.InvalidSchema, error, SchemaFile, Cat.Schema));
     }

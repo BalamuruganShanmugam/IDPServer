@@ -8,12 +8,98 @@ using BoldIdp.Application.Reviews.Errors;
 using BoldIdp.Application.Reviews.Workspace;
 using BoldIdp.Application.Abstractions.Repositories;
 using BoldIdp.Domain.Reviews;
+using DocumentExtractionField = BoldIdp.Domain.DocumentExtractionField;
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace BoldIdp.Application.Reviews.Drafts;
+
+public static class ReviewRowEditor
+{
+    private const string ReviewerSource = "Reviewer";
+
+    /// <summary>
+    /// Works out the cells to add and delete for the requested row operations on the review's current fields. Cells of a touched table
+    /// are first pinned to their row by name ("Table.Column (n)"), so deleting a row never renumbers the rows after it; a new row is
+    /// numbered after the highest existing one and gets an empty cell for every column.
+    /// </summary>
+    public static ReviewRowEdits Build(IReadOnlyList<DocumentExtractionField> effective, BoldIdp.Domain.SchemaPackages.SchemaDefinition? schema, IReadOnlyList<RowOperationDto> operations, DateTime now)
+    {
+        if (schema is null)
+        {
+            throw new ReviewDomainException(ReviewFailureKind.Validation, "Rows can only be added or deleted when the review has a schema.");
+        }
+
+        var working = effective.ToList();
+        var added = new List<DocumentExtractionField>();
+        var deleted = new HashSet<Guid>();
+        var renames = new Dictionary<Guid, string>();
+        var extractionId = effective.Select(f => f.ExtractionId).FirstOrDefault();
+
+        foreach (var op in operations)
+        {
+            var columns = ReviewFieldStructure.TableColumns(schema, op.TablePath)
+                ?? throw new ReviewDomainException(ReviewFailureKind.Validation, $"Unknown table '{op.TablePath}'.");
+            var prefix = columns.Count > 0 ? columns[0][..columns[0].LastIndexOf('.')] : op.TablePath;
+            var placements = ReviewFieldStructure.Place(working.Select(f => f.FieldName).ToList(), schema);
+            var cells = new List<(int Index, int Row)>();
+            for (var i = 0; i < working.Count; i++)
+            {
+                if (placements[i] is { SchemaPath: { } path, RowIndex: { } row } && path.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase))
+                {
+                    cells.Add((i, row));
+                }
+            }
+
+            foreach (var (index, row) in cells)
+            {
+                var pinned = $"{placements[index].SchemaPath} ({row})";
+                if (working[index].FieldName == pinned) continue;
+                working[index] = new DocumentExtractionField { Id = working[index].Id, FieldName = pinned };
+                renames[working[index].Id] = pinned;
+            }
+
+            if (op.Operation == "Add")
+            {
+                var row = cells.Count == 0 ? 1 : cells.Max(c => c.Row) + 1;
+                foreach (var column in columns)
+                {
+                    var cell = new DocumentExtractionField
+                    {
+                        Id = Guid.NewGuid(),
+                        ExtractionId = extractionId,
+                        FieldName = $"{column} ({row})",
+                        FieldValue = string.Empty,
+                        Confidence = 1m,
+                        Source = ReviewerSource,
+                        ValidationStatus = nameof(FieldValidationStatus.Validated),
+                        CreatedAtUtc = now,
+                    };
+                    added.Add(cell);
+                    working.Add(cell);
+                }
+            }
+            else
+            {
+                var gone = cells.Where(c => c.Row == op.RowIndex).Select(c => working[c.Index].Id).ToHashSet();
+                if (gone.Count == 0)
+                {
+                    throw new ReviewDomainException(ReviewFailureKind.Validation, $"Table '{op.TablePath}' has no row {op.RowIndex}.");
+                }
+
+                foreach (var id in gone) deleted.Add(id);
+                working.RemoveAll(f => gone.Contains(f.Id));
+                added.RemoveAll(f => gone.Contains(f.Id));
+            }
+        }
+
+        // A cell added and deleted in the same save never existed; a pin for a deleted cell is moot.
+        foreach (var id in deleted) renames.Remove(id);
+        return new ReviewRowEdits(added, deleted, renames);
+    }
+}
 
 public static class ReviewFieldChangeMapper
 {
@@ -65,14 +151,15 @@ public sealed record SaveReviewDraftCommand(
     IReadOnlyList<ModifiedFieldDto>? ModifiedFields,
     string? Notes,
     string? RowVersion,
-    Guid? CorrelationId = null) : IRequest<SaveReviewDraftResponse>;
+    Guid? CorrelationId = null,
+    IReadOnlyList<RowOperationDto>? RowOperations = null) : IRequest<SaveReviewDraftResponse>;
 
 public sealed class SaveReviewDraftCommandValidator : AbstractValidator<SaveReviewDraftCommand>
 {
     public SaveReviewDraftCommandValidator()
     {
         RuleFor(x => x.ReviewId).NotEmpty().OverridePropertyName("reviewId").WithErrorCode("Required");
-        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.SaveReviewDraftRequestValidator().Validate(new SaveReviewDraftRequest(x.ModifiedFields, x.Notes, x.RowVersion, x.CorrelationId)), ctx));
+        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.SaveReviewDraftRequestValidator().Validate(new SaveReviewDraftRequest(x.ModifiedFields, x.Notes, x.RowVersion, x.CorrelationId, x.RowOperations)), ctx));
     }
 }
 
@@ -116,7 +203,14 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
             // FR-7D.4: the stored counts the queue shows cover only the fields the reviewer sees.
             var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
             var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
-            review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage, scope);
+            var rows = request.RowOperations is { Count: > 0 } ops ? ReviewRowEditor.Build(review.GetEffectiveFields(), package?.Schema, ops, now) : null;
+            review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage, scope, rows);
+            if (rows is not null)
+            {
+                // Added and deleted cells change what the reviewer sees, so the stored counts are judged on the new set.
+                review.RefreshSummary(BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields));
+            }
+
             await _reviews.UpdateAsync(review, cancellationToken);
             await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
             _logger.LogInformation(

@@ -31,6 +31,13 @@ public sealed class DatabaseDocumentRepository : IDocumentRepository
         return await db.Documents.AsNoTracking().OrderByDescending(x => x.UploadedAtUtc).ToListAsync(cancellationToken);
     }
 
+    public async Task<bool> AnyForSchemaAsync(string schemaName, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        var name = schemaName.ToLower();
+        return await db.Documents.AsNoTracking().AnyAsync(x => x.SchemaName != null && x.SchemaName.ToLower() == name, cancellationToken);
+    }
+
     public async Task<DocumentCounts> CountAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);

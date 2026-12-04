@@ -203,7 +203,7 @@ public sealed class ReviewsController : ControllerBase
     {
         var caller = _principal.Resolve(User);
         var result = await _mediator.Send(
-            new SaveReviewDraftCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId),
+            new SaveReviewDraftCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId, body.RowOperations),
             cancellationToken);
         Response.Headers.ETag = $"\"{result.RowVersion}\"";
         return Ok(result);

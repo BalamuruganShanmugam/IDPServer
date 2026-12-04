@@ -60,23 +60,19 @@ public sealed class PackageRoundTripTests
     [Fact]
     public void FieldDefinition_With_Lists_RoundTrips_Equal()
     {
-        var f = new FieldDefinition("Status", FieldDataType.String, true, new[] { "h1", "h2" }, "^[A-Z]+$", new[] { "OPEN", "CLOSED" }, 3);
+        var f = new FieldDefinition("Status", FieldDataType.String, true, new[] { "h1", "h2" }, 3);
         var b = RoundTrip(f);
         Assert.Equal(f, b);
         Assert.Equal(f.GetHashCode(), b.GetHashCode());
-        Assert.Equal(new[] { "OPEN", "CLOSED" }, b.AllowedValues);
         Assert.Equal(new[] { "h1", "h2" }, b.Hints);
     }
 
     [Fact]
-    public void FieldDefinition_Equality_Is_Order_Sensitive_And_Distinguishes_Null_From_Empty()
+    public void FieldDefinition_Equality_Is_Order_Sensitive()
     {
-        var a = new FieldDefinition("S", FieldDataType.String, false, new[] { "a", "b" }, null, new[] { "x", "y" }, 1);
-        var reordered = new FieldDefinition("S", FieldDataType.String, false, new[] { "a", "b" }, null, new[] { "y", "x" }, 1);
-        var noAllowed = new FieldDefinition("S", FieldDataType.String, false, new[] { "a", "b" }, null, null, 1);
-        var emptyAllowed = new FieldDefinition("S", FieldDataType.String, false, new[] { "a", "b" }, null, Array.Empty<string>(), 1);
+        var a = new FieldDefinition("S", FieldDataType.String, false, new[] { "a", "b" }, 1);
+        var reordered = new FieldDefinition("S", FieldDataType.String, false, new[] { "b", "a" }, 1);
         Assert.NotEqual(a, reordered);
-        Assert.NotEqual(noAllowed, emptyAllowed);
     }
 
     [Fact] public void ClassifierDefinition_RoundTrips_Equal() { var c = Pkg("Invoice").Classifier; var b = RoundTrip(c); Assert.Equal(c, b); Assert.Equal(c.GetHashCode(), b.GetHashCode()); }

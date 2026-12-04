@@ -33,21 +33,22 @@ public sealed class ReviewPackagePinningTests
         [ReviewReason.LowConfidence], [Field("Invoice Number", "INV-1", 0.99m, FieldValidationStatus.Validated)], Now);
 
     [Fact]
-    public async Task A_Pinned_Review_Keeps_Its_Version_After_The_Package_Changes()
+    public async Task A_Review_Sees_The_Current_Schema_After_The_Package_Changes()
     {
         var versions = new InMemoryPackageVersionStore();
         var packages = new Packages(Version("1.0.1"));
         var review = NewInvoiceReview();
         await ReviewPackages.PinAsync(versions, review, packages.Current, default);
 
-        // Rename InvoiceNumber in the new version: the open review still sees the old schema.
+        // Rename InvoiceNumber in the new version: the open review sees the new schema too.
         var renamed = new SchemaDefinition(Library.Schema.SchemaName, Library.Schema.DocumentType,
-            Library.Schema.Fields.Select(f => f.Name == "InvoiceNumber" ? new FieldDefinition("InvoiceNo", f.DataType, f.Required, f.Hints, f.Pattern, f.AllowedValues, f.DisplayOrder) : f).ToList());
+            Library.Schema.Fields.Select(f => f.Name == "InvoiceNumber" ? new FieldDefinition("InvoiceNo", f.DataType, f.Required, f.Hints, f.DisplayOrder) : f).ToList());
         packages.Current = Version("1.0.2", renamed);
 
         var resolved = await ReviewPackages.ResolveAsync(versions, packages, review, default);
-        Assert.Equal("1.0.1", resolved!.PackageVersion.Value);
-        Assert.Contains(resolved.Schema.Fields, f => f.Name == "InvoiceNumber");
+        Assert.Equal("1.0.2", resolved!.PackageVersion.Value);
+        Assert.DoesNotContain(resolved.Schema.Fields, f => f.Name == "InvoiceNumber");
+        Assert.Contains(resolved.Schema.Fields, f => f.Name == "InvoiceNo");
 
         var newReview = NewInvoiceReview();
         await ReviewPackages.PinAsync(versions, newReview, packages.Current, default);
@@ -55,7 +56,7 @@ public sealed class ReviewPackagePinningTests
     }
 
     [Fact]
-    public async Task A_Review_Created_Before_Pinning_Is_Pinned_To_The_Current_Version_On_First_Use()
+    public async Task A_Review_Without_A_Pin_Uses_The_Current_Version()
     {
         var versions = new InMemoryPackageVersionStore();
         var packages = new Packages(Version("2.0.0"));
@@ -64,8 +65,7 @@ public sealed class ReviewPackagePinningTests
 
         Assert.Equal("2.0.0", (await ReviewPackages.ResolveAsync(versions, packages, review, default))!.PackageVersion.Value);
         packages.Current = Version("2.0.1");
-        Assert.Equal("2.0.0", (await ReviewPackages.ResolveAsync(versions, packages, review, default))!.PackageVersion.Value);
-        Assert.Equal(1, await versions.CountPinsAsync(Library.PackageId.Value, "2.0.0"));
+        Assert.Equal("2.0.1", (await ReviewPackages.ResolveAsync(versions, packages, review, default))!.PackageVersion.Value);
     }
 
     [Fact]

@@ -178,13 +178,13 @@ public sealed class SchemaPackageArtifactContractTests : IClassFixture<WebApplic
         var f = FieldsOf(bank);
         Assert.All(f.Values, x => Assert.False(string.IsNullOrWhiteSpace(x.GetProperty("displayName").GetString())));
         Assert.Equal("Opening Balance", f["OpeningBalance"].GetProperty("displayName").GetString());
-        Assert.Equal("currency", f["OpeningBalance"].GetProperty("dataType").GetString());
+        Assert.Equal("number", f["OpeningBalance"].GetProperty("dataType").GetString());
         Assert.Equal("date", f["StatementStartDate"].GetProperty("dataType").GetString());
         // Transaction values live only as columns of the Transactions table (FR-7D.1), not as top-level fields.
         Assert.False(f.ContainsKey("TransactionDate"));
         var columns = f["Transactions"].GetProperty("children").EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString()!);
         Assert.Equal("date", columns["Date"].GetProperty("dataType").GetString());
-        Assert.Equal("currency", columns["Amount"].GetProperty("dataType").GetString());
+        Assert.Equal("number", columns["Amount"].GetProperty("dataType").GetString());
 
         var copy = await JsonAsync(await c.PostAsJsonAsync($"{Base}/{bankId}/duplicate", new { schemaName = "Metadata Copy" }));
         Assert.Equal(bank.GetProperty("schema").GetProperty("fields").GetRawText(), copy.GetProperty("schema").GetProperty("fields").GetRawText());
@@ -252,9 +252,9 @@ public sealed class SchemaPackageArtifactContractTests : IClassFixture<WebApplic
         var f = FieldsOf((await JsonAsync(res)).GetProperty("package"));
 
         Assert.Equal(("Invoice Date", "date"), (f["InvoiceDate"].GetProperty("displayName").GetString(), f["InvoiceDate"].GetProperty("dataType").GetString()));
-        Assert.Equal(("Tax Amount", "currency"), (f["TaxAmount"].GetProperty("displayName").GetString(), f["TaxAmount"].GetProperty("dataType").GetString()));
+        Assert.Equal(("Tax Amount", "number"), (f["TaxAmount"].GetProperty("displayName").GetString(), f["TaxAmount"].GetProperty("dataType").GetString()));
         Assert.Equal(("Supplier", "string"), (f["VendorName"].GetProperty("displayName").GetString(), f["VendorName"].GetProperty("dataType").GetString()));
         Assert.Equal("string", f["InvoiceTotal"].GetProperty("dataType").GetString());   // explicit string is not overwritten
-        Assert.Equal("currency", f["TotalAmount"].GetProperty("dataType").GetString());
+        Assert.Equal("number", f["TotalAmount"].GetProperty("dataType").GetString());
     }
 }

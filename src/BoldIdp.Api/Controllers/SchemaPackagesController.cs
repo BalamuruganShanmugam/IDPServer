@@ -43,6 +43,9 @@ public sealed class SchemaPackagesController : ControllerBase
         }
     }
 
+    /// <summary>True when the caller sent <c>X-Confirm-Breaking-Changes: true</c> to accept removed, renamed or retyped fields.</summary>
+    private bool ConfirmBreakingChanges => string.Equals(Request.Headers["X-Confirm-Breaking-Changes"].ToString(), "true", StringComparison.OrdinalIgnoreCase);
+
     [HttpPost(Name = "CreateSchemaPackage")]
     [Authorize(Policy = SchemaPermissions.Manage)]
     [ProducesResponseType(typeof(SchemaPackageDetailDto), StatusCodes.Status201Created)]
@@ -682,7 +685,7 @@ public sealed class SchemaPackagesController : ControllerBase
         SaveAndAuditAsync(packageId, new PackageContentChange(body), ct);
 
     private async Task<IActionResult> SaveAsync(string packageId, PackageArtifactChange change, CancellationToken ct) =>
-        ToResult(await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage), ct));
+        ToResult(await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage, ConfirmBreakingChanges), ct));
 
     // ---- Lifecycle --------------------------------------------------------------------------------------------
 
@@ -803,6 +806,13 @@ public sealed class SchemaPackagesController : ControllerBase
 
         return ToResult(result);
     }
+
+    /// <summary>Puts a built-in schema package back to its shipped definition. Needs the breaking-changes confirmation when documents used it.</summary>
+    [HttpPost("{packageId}/reset", Name = "ResetSchemaPackage")]
+    [Authorize(Policy = SchemaPermissions.Manage)]
+    [ProducesResponseType(typeof(SchemaPackageDetailDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Reset(string packageId, CancellationToken cancellationToken) =>
+        ToResult(await _mediator.Send(new ResetPackageCommand(packageId, CanManage, ConfirmBreakingChanges), cancellationToken));
 
     /// <summary>Restores an archived package. It comes back disabled.</summary>
     [HttpPost("{packageId}/restore", Name = "RestoreSchemaPackage")]
@@ -1067,7 +1077,7 @@ public sealed class SchemaPackagesController : ControllerBase
     /// <summary>S06: SaveAsync plus a Schema Updated event on success. Used only by Save and SaveSchema.</summary>
     private async Task<IActionResult> SaveAndAuditAsync(string packageId, PackageArtifactChange change, CancellationToken ct)
     {
-        var result = await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage), ct);
+        var result = await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage, ConfirmBreakingChanges), ct);
         if (result.Outcome == SchemaPackageOutcome.Success)
         {
             await AuditSchemaAsync(AdminAuditActions.SchemaUpdated, result.Package, null, ct);
@@ -1090,6 +1100,7 @@ public sealed class SchemaPackagesController : ControllerBase
             SchemaPackageOutcome.Immutable => StatusCodes.Status403Forbidden,
             SchemaPackageOutcome.Archived => StatusCodes.Status409Conflict,
             SchemaPackageOutcome.Conflict => StatusCodes.Status409Conflict,
+            SchemaPackageOutcome.BreakingChange => StatusCodes.Status409Conflict,
             SchemaPackageOutcome.PreconditionRequired => StatusCodes.Status428PreconditionRequired,
             SchemaPackageOutcome.VersionMismatch => StatusCodes.Status412PreconditionFailed,
             _ => StatusCodes.Status422UnprocessableEntity

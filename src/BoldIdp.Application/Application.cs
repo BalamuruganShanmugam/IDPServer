@@ -32,6 +32,11 @@ public static class DependencyInjection
         services.AddOptions<BoldIdp.Application.Processing.ClassificationOptions>().BindConfiguration(BoldIdp.Application.Processing.ClassificationOptions.SectionName).ValidateOnStart();
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Processing.ClassificationOptions>, BoldIdp.Application.Processing.ClassificationOptionsValidator>();
         services.AddSingleton<BoldIdp.Application.Processing.IClassificationEngine>(sp => Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<BoldIdp.Application.Processing.RuleBasedClassificationEngine>(sp, sp.GetRequiredService<BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource>()));
+        services.AddSingleton<BoldIdp.Application.Processing.SmartDocumentTypeClassifier>(sp =>
+        {
+            var detector = sp.GetService<BoldIdp.Application.Processing.IDocumentTypeDetector>();
+            return detector is null ? null! : Microsoft.Extensions.DependencyInjection.ActivatorUtilities.CreateInstance<BoldIdp.Application.Processing.SmartDocumentTypeClassifier>(sp, sp.GetRequiredService<BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource>());
+        });
         services.AddSingleton<BoldIdp.Application.Processing.ISchemaMatchEngine>(sp => new BoldIdp.Application.Processing.StaticSchemaMatchEngine(sp.GetRequiredService<BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource>()));
         services.AddSingleton<BoldIdp.Application.Processing.ISchemaResolver, BoldIdp.Application.Processing.DocumentSchemaResolver>();
         services.AddSingleton<BoldIdp.Application.SchemaPackages.IPackageIdGenerator, BoldIdp.Application.SchemaPackages.GuidPackageIdGenerator>();

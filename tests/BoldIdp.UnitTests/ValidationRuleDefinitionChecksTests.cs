@@ -20,7 +20,7 @@ public sealed class ValidationRuleDefinitionChecksTests
             true,
             ValidationSeverity.Error);
 
-        var errors = ValidationRuleDefinitionChecks.Check(rule, [new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, null, null, 1)]);
+        var errors = ValidationRuleDefinitionChecks.Check(rule, [new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, 1)]);
 
         Assert.Contains(errors, x => x.Contains("unknown field", StringComparison.OrdinalIgnoreCase));
     }
@@ -40,7 +40,7 @@ public sealed class ValidationRuleDefinitionChecksTests
             true,
             ValidationSeverity.Error);
 
-        var errors = ValidationRuleDefinitionChecks.Check(rule, [new FieldDefinition("InvoiceNumber", FieldDataType.Number, true, null, null, null, 1)]);
+        var errors = ValidationRuleDefinitionChecks.Check(rule, [new FieldDefinition("InvoiceNumber", FieldDataType.Number, true, null, 1)]);
 
         Assert.Contains(errors, x => x.Contains("min <= max", StringComparison.OrdinalIgnoreCase));
     }
@@ -60,7 +60,7 @@ public sealed class ValidationRuleDefinitionChecksTests
             true,
             ValidationSeverity.Error);
 
-        var errors = ValidationRuleDefinitionChecks.Check(rule, [new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, null, null, 1)]);
+        var errors = ValidationRuleDefinitionChecks.Check(rule, [new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, 1)]);
 
         Assert.Contains(errors, x => x.Contains("dependent field", StringComparison.OrdinalIgnoreCase));
     }

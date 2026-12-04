@@ -19,7 +19,9 @@ public enum SchemaPackageOutcome
     /// <summary>The caller did not state which package version it edited.</summary>
     PreconditionRequired,
     /// <summary>The package changed since the caller read it.</summary>
-    VersionMismatch
+    VersionMismatch,
+    /// <summary>The change removes, renames or retypes fields that processed documents may use, and was not confirmed.</summary>
+    BreakingChange
 }
 
 /// <summary>Result of a package mutation. <see cref="Errors"/> carries the failure reasons for the client.</summary>
@@ -128,11 +130,8 @@ public sealed record UpdateSchemaFieldRequest(
     FieldDataType? DataType,
     bool? Required,
     IReadOnlyList<string>? Hints,
-    string? Pattern,
-    IReadOnlyList<string>? AllowedValues,
     int? DisplayOrder,
     string? DisplayName = null,
-    bool? MultipleItems = null,
     IReadOnlyList<FieldDefinition>? Children = null);
 
 public sealed record AddKeywordRequest(KeywordDefinition Keyword);
@@ -367,12 +366,9 @@ public sealed record UpdateSchemaFieldArtifactChange(string FieldId, UpdateSchem
             Request.DataType ?? existing.DataType,
             Request.Required ?? existing.Required,
             Request.Hints ?? existing.Hints,
-            Request.Pattern ?? existing.Pattern,
-            Request.AllowedValues ?? existing.AllowedValues,
             Request.DisplayOrder ?? existing.DisplayOrder,
             // A renamed field keeps a custom label; a label that was just the generated one follows the new name.
             Request.DisplayName ?? (existing.DisplayName == SchemaFieldMetadata.DisplayNameFrom(existing.Name) ? null : existing.DisplayName),
-            Request.MultipleItems ?? existing.MultipleItems,
             Request.Children ?? existing.Children);
 
         if (!string.Equals(existing.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)
@@ -734,7 +730,7 @@ public sealed record PackageContentChange(SavePackageRequest Content) : PackageA
 
 /// <summary>Saves one artifact (or the whole package). <see cref="ExpectedVersion"/> is the package version the caller edited (If-Match).</summary>
 public sealed record CreateBlankPackageCommand(CreateBlankPackageRequest Request, bool CanManage) : IRequest<SchemaPackageResult>;
-public sealed record SaveArtifactCommand(string PackageId, string? ExpectedVersion, PackageArtifactChange Change, bool CanManage) : IRequest<SchemaPackageResult>;
+public sealed record SaveArtifactCommand(string PackageId, string? ExpectedVersion, PackageArtifactChange Change, bool CanManage, bool ConfirmBreakingChanges = false) : IRequest<SchemaPackageResult>;
 public sealed record DuplicatePackageCommand(string PackageId, DuplicatePackageRequest? Request, bool CanManage) : IRequest<SchemaPackageResult>;
 public sealed record DuplicatePackageAdvancedCommand(string PackageId, DuplicatePackageAdvancedRequest Request, bool CanManage) : IRequest<SchemaPackageResult>;
 public sealed record GetDuplicateTemplateQuery(string PackageId) : IRequest<DuplicationTemplateDto?>;
@@ -742,6 +738,8 @@ public sealed record SetPackageEnabledCommand(string PackageId, bool Enabled, bo
 /// <summary>Soft delete: archives the package with who/when/why. Nothing is removed.</summary>
 public sealed record ArchivePackageCommand(string PackageId, string? Reason, string ActorId, bool CanManage) : IRequest<SchemaPackageResult>;
 public sealed record RestorePackageCommand(string PackageId, bool CanManage) : IRequest<SchemaPackageResult>;
+/// <summary>Puts a built-in package back to its shipped definition. Custom packages have no default and are refused.</summary>
+public sealed record ResetPackageCommand(string PackageId, bool CanManage, bool ConfirmBreakingChanges = false) : IRequest<SchemaPackageResult>;
 
 public sealed record ValidatePackageResponse(bool IsValid, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings, IReadOnlyList<string> Info);
 public sealed record ValidatePackageQuery(string PackageId) : IRequest<ValidatePackageResponse?>;
@@ -831,7 +829,16 @@ internal static class PackageRules
 
         errors.AddRange(p.Documentation.CheckValidationErrors());
 
-        return errors;
+        return Collapse(errors);
+    }
+
+    // The same message from several mappings is shown once with a count, followed by what to do about a missing field.
+    private static List<string> Collapse(List<string> errors)
+    {
+        var result = errors.GroupBy(e => e).Select(g => g.Count() > 1 ? $"{g.Key} (x{g.Count()})" : g.Key).ToList();
+        if (errors.Any(e => e.Contains("unknown field", StringComparison.OrdinalIgnoreCase) || e.Contains("Unknown schema field", StringComparison.Ordinal)))
+            result.Add("A field is still used by a rule, mapping or test. Update or remove those first, then delete the field.");
+        return result;
     }
 
     public static List<string> CheckCreateRequest(CreateBlankPackageRequest request)
@@ -1020,7 +1027,7 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
 
         // Starter content so the package passes the activation checks: one field and the schema name as a classifier keyword.
         // Both are edited in the workspace like any other field or keyword.
-        var schema = new SchemaDefinition(name, documentType, [new FieldDefinition("DocumentNumber", FieldDataType.String, false, null, null, null, 1, "Document Number")]);
+        var schema = new SchemaDefinition(name, documentType, [new FieldDefinition("DocumentNumber", FieldDataType.String, false, null, 1, "Document Number")]);
         var classifier = new ClassifierDefinition([new KeywordDefinition(name)], [], [], 0.5, [], LlmEscalationDefinition.Disabled);
         var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], []);
 
@@ -1038,10 +1045,12 @@ public sealed class SaveArtifactCommandHandler : IRequestHandler<SaveArtifactCom
 
     private readonly ILogger<SaveArtifactCommandHandler>? _logger;
     private readonly BoldIdp.Application.Reviews.Audit.IAuditRequestContext? _context;
+    private readonly BoldIdp.Domain.IDocumentRepository? _documents;
 
     public SaveArtifactCommandHandler(ISchemaPackageRepository packages, TimeProvider clock,
-        ILogger<SaveArtifactCommandHandler>? logger = null, BoldIdp.Application.Reviews.Audit.IAuditRequestContext? context = null)
-    { _packages = packages; _clock = clock; _logger = logger; _context = context; }
+        ILogger<SaveArtifactCommandHandler>? logger = null, BoldIdp.Application.Reviews.Audit.IAuditRequestContext? context = null,
+        BoldIdp.Domain.IDocumentRepository? documents = null)
+    { _packages = packages; _clock = clock; _logger = logger; _context = context; _documents = documents; }
 
     public async Task<SchemaPackageResult> Handle(SaveArtifactCommand request, CancellationToken ct)
     {
@@ -1071,6 +1080,14 @@ public sealed class SaveArtifactCommandHandler : IRequestHandler<SaveArtifactCom
 
         var errors = PackageRules.Check(candidate);
         if (errors.Count > 0) return new SchemaPackageResult(SchemaPackageOutcome.Invalid, null, errors);
+
+        // A removed, renamed or retyped field affects documents already processed; it needs the caller's explicit confirmation.
+        // With no document processed for this schema there is nothing to affect, so the edit goes through. Without a document store, ask.
+        if (!request.ConfirmBreakingChanges)
+        {
+            var breaking = BoldIdp.Application.SchemaPackages.SchemaChangeAnalyzer.FindBreakingChanges(existing.Schema, candidate.Schema);
+            if (breaking.Count > 0 && (_documents is null || await _documents.AnyForSchemaAsync(existing.SchemaName, ct))) return new SchemaPackageResult(SchemaPackageOutcome.BreakingChange, null, breaking);
+        }
 
         // Every content change bumps the package patch version. A changed field contract also bumps the schema minor version (D8).
         var metadata = existing.Metadata with
@@ -1406,6 +1423,64 @@ public sealed class RestorePackageCommandHandler : IRequestHandler<RestorePackag
         var replacement = record with { Archive = null };
         if (!await _packages.ReplaceAsync(record, replacement, ct)) return PackageRules.ConcurrentChange();
         PackageRules.AuditClassifier(_logger, _context, record.Package.PackageId.Value, "Restored", (_clock ?? TimeProvider.System).GetUtcNow());
+        return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(replacement, request.CanManage));
+    }
+}
+
+public sealed class ResetPackageCommandHandler : IRequestHandler<ResetPackageCommand, SchemaPackageResult>
+{
+    private readonly ISchemaPackageRepository _packages;
+    private readonly ISchemaPackageSource _defaults;
+    private readonly TimeProvider _clock;
+    private readonly BoldIdp.Domain.IDocumentRepository? _documents;
+
+    public ResetPackageCommandHandler(ISchemaPackageRepository packages, ISchemaPackageSource defaults, TimeProvider clock,
+        BoldIdp.Domain.IDocumentRepository? documents = null)
+    { _packages = packages; _defaults = defaults; _clock = clock; _documents = documents; }
+
+    public async Task<SchemaPackageResult> Handle(ResetPackageCommand request, CancellationToken ct)
+    {
+        var (record, failure) = await PackageRules.LoadMutableAsync(_packages, request.PackageId, ct);
+        if (failure is not null) return failure;
+        var existing = record!.Package;
+
+        var shipped = existing.SchemaSource == SchemaSource.System
+            ? _defaults.GetAll().FirstOrDefault(p => p.PackageId == existing.PackageId)
+            : null;
+        if (shipped is null)
+            return SchemaPackageResult.Fail(SchemaPackageOutcome.Immutable, "Only built-in schemas have a default to reset to.");
+
+        // Keep the package's identity and on/off state; everything that defines the schema comes back from the shipped definition.
+        var content = shipped.Metadata with { Enabled = existing.Enabled, CreatedDate = existing.CreatedDate };
+        var candidate = new SchemaPackage(content, shipped.DocumentType, shipped.SchemaName, shipped.Schema, shipped.Classifier,
+            shipped.Documentation, shipped.Mappings, shipped.Tests, shipped.ValidationRules, shipped.TestAssetFiles, shipped.ReviewSettings);
+
+        var unchanged = new SchemaPackage(existing.Metadata, candidate.DocumentType, candidate.SchemaName, candidate.Schema, candidate.Classifier,
+            candidate.Documentation, candidate.Mappings, candidate.Tests, candidate.ValidationRules, candidate.TestAssetFiles, candidate.ReviewSettings);
+        if (unchanged.Equals(existing))
+            return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(record, request.CanManage));
+
+        if (!request.ConfirmBreakingChanges)
+        {
+            var breaking = SchemaChangeAnalyzer.FindBreakingChanges(existing.Schema, candidate.Schema);
+            if (breaking.Count > 0 && (_documents is null || await _documents.AnyForSchemaAsync(existing.SchemaName, ct)))
+                return new SchemaPackageResult(SchemaPackageOutcome.BreakingChange, null, breaking);
+        }
+
+        var metadata = existing.Metadata with
+        {
+            PackageVersion = new PackageVersion(PackageRules.BumpPatch(existing.PackageVersion)),
+            UpdatedDate = _clock.GetUtcNow()
+        };
+        if (!candidate.Schema.Equals(existing.Schema))
+            metadata = metadata with { SchemaVersion = new SchemaVersion(PackageRules.BumpMinor(existing.SchemaVersion)) };
+
+        var replacement = record with
+        {
+            Package = new SchemaPackage(metadata, candidate.DocumentType, candidate.SchemaName, candidate.Schema, candidate.Classifier,
+                candidate.Documentation, candidate.Mappings, candidate.Tests, candidate.ValidationRules, candidate.TestAssetFiles, candidate.ReviewSettings)
+        };
+        if (!await _packages.ReplaceAsync(record, replacement, ct)) return PackageRules.ConcurrentChange();
         return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(replacement, request.CanManage));
     }
 }

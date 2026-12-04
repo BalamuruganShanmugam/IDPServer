@@ -90,16 +90,15 @@ public sealed class CreateExportJobHandler
 
         var review = await _reviews.GetAsync(completed.TenantId, completed.ReviewId, cancellationToken);
         // FR-7D.5: the payload is shaped like the schema; tables, lists and groups keep their rows and items.
-        // REQ-2: shape and mapping come from the version the review was pinned to.
-        var pinned = review is null ? null : await PinnedAsync(review, cancellationToken);
-        var schemaDef = (pinned ?? resolution.Package!).Schema;
+        // Schema edits apply to every review, so shape and mapping come from the current package.
+        var schemaDef = resolution.Package!.Schema;
         var values = review?.ApprovedData?.Fields is { } approved ? StructuredPayload.Build(schemaDef, BestOnly(approved, review.OriginalFields, schemaDef)) : null;
         if (values is null)
         {
             return await FailAsync(completed.DocumentId, schemaName, mappingId, mappingVersion, destinationId, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
         }
 
-        var built = _payloads.Build(pinned?.Mappings.FirstOrDefault(m => m.Destination == BoldIdp.Domain.SchemaPackages.MappingDestination.CustomApi) ?? resolution.Mapping!, values);
+        var built = _payloads.Build(resolution.Mapping!, values);
         if (!built.Success)
         {
             return await FailAsync(completed.DocumentId, schemaName, mappingId, mappingVersion, destinationId, correlationId, ExportFailureReasons.MappingValidationFailure, createdBy, now, cancellationToken);
@@ -131,8 +130,8 @@ public sealed class CreateExportJobHandler
 
         // FR-7D.5: the payload is shaped like the document's schema. Without a schema package there is no shape to follow and the
         // document cannot be exported.
-        // REQ-2: the version the review was pinned to; the current package only for reviews never pinned.
-        var package = await PinnedAsync(review, cancellationToken) ?? (await _resolver.ResolveAsync(document?.SchemaName, cancellationToken)).Package;
+        // Schema edits apply to every review, so the current package is used; the pinned copy only if the package is gone.
+        var package = (await _resolver.ResolveAsync(document?.SchemaName, cancellationToken)).Package ?? await PinnedAsync(review, cancellationToken);
         if (package is null)
         {
             return await FailAsync(completed.DocumentId, schemaName, null, null, null, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);

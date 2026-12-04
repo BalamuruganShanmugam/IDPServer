@@ -94,13 +94,19 @@ internal static class LayoutTableReader
         if (headerIndex >= 0)
         {
             var header = plainRows[headerIndex];
-            foreach (var row in plainRows.Skip(headerIndex + 1).Where(r => r.Count == header.Count))
+            foreach (var row in plainRows.Skip(headerIndex + 1))
             {
-                for (var i = 0; i < row.Count; i++)
+                // Footer rows (subtotal, tax, total) are not line items.
+                if (FooterLabel.IsMatch(row[0].Text))
                 {
-                    if (tryPair(normalizeLabel(header[i].Text), row[i].Text) is { } pair)
+                    continue;
+                }
+
+                foreach (var (head, cell) in AlignToHeader(header, row))
+                {
+                    if (tryPair(normalizeLabel(head.Text), cell.Text) is { } pair)
                     {
-                        Add(pair.Name, pair.Value, row[i].Rect, GridShape);
+                        Add(pair.Name, pair.Value, cell.Rect, GridShape);
                     }
                 }
             }
@@ -117,6 +123,30 @@ internal static class LayoutTableReader
         }
 
         return result;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex FooterLabel = new(
+        @"^\s*(sub\s*-?\s*total|grand\s+total|total(\s+(due|amount|tax))?|(sales\s+)?tax|vat|gst|balance(\s+due)?|amount\s+due|discount|shipping|freight)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>
+    /// Pairs each cell of a row with its header. A row with as many cells as the header is read left to right. A shorter or longer row (an empty or merged cell was
+    /// dropped) is placed by column number instead of being skipped; a cell with no header above it is left out.
+    /// </summary>
+    private static IEnumerable<(Cell Head, Cell Cell)> AlignToHeader(List<Cell> header, List<Cell> row)
+    {
+        if (row.Count == header.Count)
+        {
+            for (var i = 0; i < row.Count; i++) yield return (header[i], row[i]);
+            yield break;
+        }
+
+        foreach (var cell in row)
+        {
+            var head = header.FirstOrDefault(h => h.Col == cell.Col)
+                ?? header.FirstOrDefault(h => cell.Col > h.Col && cell.Col < h.Col + Math.Max(1, h.ColSpan));
+            if (head is not null) yield return (head, cell);
+        }
     }
 
     private static string StripColon(string label) => label.TrimEnd().TrimEnd(':').Trim();

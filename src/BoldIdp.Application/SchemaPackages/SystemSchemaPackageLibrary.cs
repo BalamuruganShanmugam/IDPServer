@@ -133,22 +133,22 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
             ("Bank Statement", "Transactions") =>
             [
                 ("Date", FieldDataType.Date, true), ("Description", FieldDataType.String, false),
-                ("Amount", FieldDataType.Currency, true), ("Balance", FieldDataType.Currency, false)
+                ("Amount", FieldDataType.Number, true), ("Balance", FieldDataType.Number, false)
             ],
             ("Receipt", _) =>
             [
                 ("Description", FieldDataType.String, true), ("Quantity", FieldDataType.Number, false),
-                ("UnitPrice", FieldDataType.Currency, false), ("Amount", FieldDataType.Currency, true)
+                ("UnitPrice", FieldDataType.Number, false), ("Amount", FieldDataType.Number, true)
             ],
             _ =>
             [
                 ("ItemCode", FieldDataType.String, false), ("Description", FieldDataType.String, true), ("Quantity", FieldDataType.Number, false),
-                ("UnitPrice", FieldDataType.Currency, false), ("Amount", FieldDataType.Currency, true)
+                ("UnitPrice", FieldDataType.Number, false), ("Amount", FieldDataType.Number, true)
             ]
         };
-        var children = columns.Select((c, i) => new FieldDefinition(c.Name, c.Type, c.Required, null, null, null, i + 1)).ToArray();
-        return new FieldDefinition(field.Name, field.DataType, field.Required, field.Hints, field.Pattern, field.AllowedValues, field.DisplayOrder,
-            field.DisplayName, multipleItems: false, children: children);
+        var children = columns.Select((c, i) => new FieldDefinition(c.Name, c.Type, c.Required, null, i + 1)).ToArray();
+        return new FieldDefinition(field.Name, field.DataType, field.Required, field.Hints, field.DisplayOrder,
+            field.DisplayName, children: children);
     }
 
     private static FieldDefinition Field(string name, int order, bool required)
@@ -162,11 +162,11 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
             "DateOfBirth" => FieldDataType.Date,
             "StatementPeriod" => FieldDataType.String, // a range such as "Jan-Mar 2025", not a single date
             "ConfidenceScore" => FieldDataType.Decimal,
-            "TotalIncome" or "TaxableIncome" or "TaxPaid" or "TaxRefund" => FieldDataType.Currency,
-            "TipAmount" => FieldDataType.Currency,
+            "TotalIncome" or "TaxableIncome" or "TaxPaid" or "TaxRefund" => FieldDataType.Number,
+            "TipAmount" => FieldDataType.Number,
             _ => SchemaFieldMetadata.InferType(name)
         };
-        return new FieldDefinition(name, type, required, null, name == "Currency" ? "^[A-Z]{3}$" : null, null, order);
+        return new FieldDefinition(name, type, required, null, order);
     }
 
     private static MappingDefinition[] Mappings(Row r)

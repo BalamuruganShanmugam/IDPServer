@@ -12,13 +12,26 @@ public sealed record FieldChange(Guid FieldId, string? FieldValue, string? Locat
 /// <summary>Saved partial progress (S-004R §2.3). Never alters the original extraction snapshot.</summary>
 public sealed class ReviewDraftData
 {
-    public ReviewDraftData(IReadOnlyDictionary<Guid, FieldChange> changes, string? notes)
+    public ReviewDraftData(IReadOnlyDictionary<Guid, FieldChange> changes, string? notes,
+        IReadOnlyList<DocumentExtractionField>? added = null, IReadOnlyCollection<Guid>? deleted = null, IReadOnlyDictionary<Guid, string>? renames = null)
     {
+        Added = added?.ToList() ?? [];
+        Deleted = deleted?.ToHashSet() ?? [];
+        Renames = new Dictionary<Guid, string>(renames ?? new Dictionary<Guid, string>());
         Changes = new System.Collections.ObjectModel.ReadOnlyDictionary<Guid, FieldChange>(new Dictionary<Guid, FieldChange>(changes));
         Notes = notes;
     }
 
     public IReadOnlyDictionary<Guid, FieldChange> Changes { get; }
+
+    /// <summary>Cells the reviewer added (new table rows). They behave like extracted fields whose original value is empty.</summary>
+    public IReadOnlyList<DocumentExtractionField> Added { get; }
+
+    /// <summary>Ids of extracted or added cells the reviewer deleted (table rows removed).</summary>
+    public IReadOnlyCollection<Guid> Deleted { get; }
+
+    /// <summary>Explicit names ("Table.Column (n)") that pin a table cell to its row, so deleting a row never renumbers the others.</summary>
+    public IReadOnlyDictionary<Guid, string> Renames { get; }
 
     public string? Notes { get; }
 }
@@ -70,3 +83,9 @@ public sealed record ReviewSummary(
     int IssueCount,
     decimal OverallConfidence,
     int LowConfidenceFields = 0);
+
+/// <summary>Table rows added and deleted in one save, worked out by the application layer from the schema (the domain knows no schema).</summary>
+public sealed record ReviewRowEdits(IReadOnlyList<DocumentExtractionField> Added, IReadOnlyCollection<Guid> Deleted, IReadOnlyDictionary<Guid, string> Renames)
+{
+    public bool IsEmpty => Added.Count == 0 && Deleted.Count == 0 && Renames.Count == 0;
+}

@@ -9,10 +9,10 @@ namespace BoldIdp.UnitTests;
 public sealed class ClientValidationTranslatorTests
 {
     private static FieldDefinition Field(string name, FieldDataType type = FieldDataType.String) =>
-        new(name, type, false, null, null, null, 0);
+        new(name, type, false, null, 0);
 
     private static readonly SchemaDefinition Schema = new("Claim", "Claim",
-        [Field("accountNumber"), Field("amount", FieldDataType.Currency), Field("claimDate", FieldDataType.Date), Field("status"), Field("code")]);
+        [Field("accountNumber"), Field("amount", FieldDataType.Number), Field("claimDate", FieldDataType.Date), Field("status"), Field("code")]);
 
     private static ClientValidationRuleDto C(string field, string type, string? rule = null, bool required = false, int? conf = null) => new(field, required, type, rule, conf);
 

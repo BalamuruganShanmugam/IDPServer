@@ -42,6 +42,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private readonly LegacyExtractionProvider _extractionProvider;
     private readonly LegacyExtractionStorageService _extractionStorageService;
     private readonly IClassificationEngine _classificationEngine;
+    private readonly SmartDocumentTypeClassifier? _smartClassifier;
     private readonly ILogger<BackgroundDocumentProcessor> _logger;
     private readonly BoldIdp.Application.Reviews.Creation.IReviewRecordService? _reviewRecords;
 
@@ -79,8 +80,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         BoldIdp.Application.Reviews.Creation.IReviewRecordService? reviewRecords = null,
         ProcessingWorkerState? workerState = null,
         BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
-        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null)
+        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null,
+        SmartDocumentTypeClassifier? smartClassifier = null)
     {
+        _smartClassifier = smartClassifier;
         _activePackages = activePackages;
         _packages = packages;
         _workerState = workerState ?? new ProcessingWorkerState();
@@ -362,7 +365,11 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         {
             // FR-7D.10: classify against the current enabled packages, custom ones included.
             await RefreshPackagesAsync(cancellationToken);
+            // The package rules (classification fields and keywords) decide first. The detector's built-in types can mislabel a document
+            // (a bank statement read as an Invoice), so its answer is used only when no package matched.
             var classification = _classificationEngine.Classify(normalized);
+            if (string.Equals(classification.DocumentType, VocabularyNormalizer.Unknown, StringComparison.OrdinalIgnoreCase))
+                classification = TrySmartClassify(legacyDocument, document.Id) ?? classification;
             classification.DocumentId = legacyDocument.Id;
             legacyDocument.ClassificationResult = classification;
             classificationSucceeded = true;
@@ -402,6 +409,12 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
         // Resolve once, persist once: schema metadata comes from the persisted type via the single resolver call.
         var schema = _schemaResolver.Resolve(legacyDocument.DocumentType);
+        // AutoAssignSchema off: the engine reports the type but names the fallback schema, so the fallback stays until a person assigns one.
+        if (!string.IsNullOrEmpty(classified.MatchedSchema) && !string.Equals(classified.MatchedSchema, schema.SchemaName, StringComparison.OrdinalIgnoreCase))
+        {
+            var fallback = _schemaResolver.Resolve(VocabularyNormalizer.Unknown);
+            if (string.Equals(classified.MatchedSchema, fallback.SchemaName, StringComparison.OrdinalIgnoreCase)) schema = fallback;
+        }
         legacyDocument.SchemaName = schema.SchemaName;
         legacyDocument.SchemaVersion = schema.SchemaVersion.ToString();
         legacyDocument.SchemaSource = schema.SchemaSource.ToString();
@@ -575,6 +588,22 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
         await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
         return legacyDocument;
+    }
+
+    // Smart Data Extractor looks at the original file when no package rule matched; any failure or "nothing matched" keeps the text result.
+    private ClassificationResult? TrySmartClassify(DocumentContext legacyDocument, Guid documentId)
+    {
+        if (_smartClassifier is null || legacyDocument.ContentBytes is not { Length: > 0 } bytes) return null;
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            return _smartClassifier.Classify(stream);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Document type detection failed for DocumentId={DocumentId}; using text classification.", documentId);
+            return null;
+        }
     }
 
     private async Task<byte[]> ReadStorageBytesAsync(string storagePath, CancellationToken cancellationToken)

@@ -140,6 +140,32 @@ public sealed class Phase3ExtractionQualityTests
         Assert.Empty(new SyncfusionLayoutFieldExtractor().Extract(doc.RootElement, "t"));
     }
 
+    // ---------- Tables: footer rows and rows with a missing cell ----------
+
+    private static string Cell(int row, int col, string text) =>
+        "{\"Type\":\"td\",\"RowStart\":" + row + ",\"ColStart\":" + col + ",\"ColSpan\":1,\"RowSpan\":1,\"Rect\":[" + (10 + col * 50) + "," + (100 + row * 12)
+        + ",40,10],\"Content\":{\"Text\":\"" + text + "\"}}";
+
+    private static string Row(int row, params (int Col, string Text)[] cells) =>
+        "{\"Type\":\"tr\",\"Cells\":[" + string.Join(",", cells.Select(c => Cell(row, c.Col, c.Text))) + "]}";
+
+    [Fact]
+    public void A_Grid_Skips_Footer_Rows_And_Places_A_Row_With_A_Missing_Cell_By_Column()
+    {
+        var json = "{\"Pages\":[{\"PageNumber\":1,\"Width\":600,\"Height\":800,\"PageObjects\":[{\"Type\":\"Table\",\"Rows\":["
+            + Row(0, (0, "Item"), (1, "Qty"), (2, "Price")) + ","
+            + Row(1, (0, "Nut"), (1, "100"), (2, "0.05")) + ","
+            + Row(2, (0, "Bolt"), (2, "0.10")) + ","
+            + Row(3, (0, "Subtotal"), (2, "15.10")) + ","
+            + Row(4, (0, "Total"), (2, "15.10"))
+            + "]}]}]}";
+        using var doc = JsonDocument.Parse(json);
+
+        var fields = new SyncfusionLayoutFieldExtractor().Extract(doc.RootElement, "t");
+
+        Assert.Equal(["Item=Nut", "Qty=100", "Price=0.05", "Item=Bolt", "Price=0.10"], Pairs(fields));
+    }
+
     // ---------- IDP-EX-005: headers and footers ----------
 
     [Fact]
@@ -236,6 +262,19 @@ public sealed class Phase3ExtractionQualityTests
         Assert.Equal("Widget B", result.Fields["Description (2)"]);
         Assert.Equal("Widget A", result.Fields["Description (3)"]);
         Assert.Equal(ExtractionOutcome.Real, result.Outcome);
+    }
+
+    [Fact]
+    public void The_Provider_Keeps_The_Table_Id_Of_Grid_Cells_So_Schema_Matching_Can_Score_Them()
+    {
+        var provider = new SyncfusionDocumentExtractionProvider(new NoOcr(), new SyncfusionLayoutFieldExtractor());
+        var method = typeof(SyncfusionDocumentExtractionProvider).GetMethod("NormalizeExtractionPayload", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var doc = new DocumentContext { Id = Guid.NewGuid(), FileName = "invoice.pdf", DisplayFileName = "invoice.pdf", ContentType = "application/pdf" };
+        var json = File.ReadAllText(Path.Combine(FixtureRoot, "invoice.json"));
+
+        var result = (ExtractionResult)method.Invoke(provider, [doc, json, "Syncfusion Smart Data Extraction", "DataExtractor"])!;
+
+        Assert.All(result.DetailedFields.Where(f => f.Name == "Description"), f => Assert.NotNull(f.TableId));
     }
 
     [Fact]

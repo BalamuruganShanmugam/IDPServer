@@ -26,7 +26,7 @@ public sealed class ActiveSchemaPackageSourceTests
     private static SchemaPackage Custom(string id, string schemaName, string documentType, bool enabled = true, string field = "SupplierRef") =>
         new(Invoice.Metadata with { PackageId = new PackageId(id), Source = SchemaSource.TenantDefined, Enabled = enabled, UpdatedDate = DateTimeOffset.UtcNow },
             documentType, schemaName,
-            new SchemaDefinition(schemaName, documentType, [new FieldDefinition(field, FieldDataType.String, true, ["Supplier Ref, Vendor Reference"], null, null, 1)]),
+            new SchemaDefinition(schemaName, documentType, [new FieldDefinition(field, FieldDataType.String, true, ["Supplier Ref, Vendor Reference"], 1)]),
             Invoice.Classifier, Invoice.Documentation, Invoice.Mappings, Invoice.Tests, Invoice.ValidationRules, Invoice.TestAssetFiles, Invoice.ReviewSettings);
 
     [Fact]

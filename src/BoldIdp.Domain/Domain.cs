@@ -795,6 +795,10 @@ public interface IDocumentRepository
 
     Task UpsertAsync(DocumentContext document, CancellationToken cancellationToken = default);
 
+    /// <summary>True when at least one document was processed with the named schema. A store that can ask the question directly overrides this.</summary>
+    async Task<bool> AnyForSchemaAsync(string schemaName, CancellationToken cancellationToken = default) =>
+        (await GetAllAsync(cancellationToken)).Any(document => string.Equals(document.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Counts of documents by status and by processing stage, for the dashboards. A store that can count itself (the database) overrides this
     /// so a dashboard does not have to load every document; the default counts in memory.

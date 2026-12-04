@@ -741,11 +741,30 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly IDocumentExtractionRepository _extractionRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository? _reviews;
+    private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
+    private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
 
-    public GetDocumentExtractionQueryHandler(IDocumentRepository documentRepository, IDocumentExtractionRepository extractionRepository)
+    public GetDocumentExtractionQueryHandler(IDocumentRepository documentRepository, IDocumentExtractionRepository extractionRepository,
+        BoldIdp.Application.Abstractions.Repositories.IReviewRepository? reviews = null, BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
     {
         _documentRepository = documentRepository;
         _extractionRepository = extractionRepository;
+        _reviews = reviews;
+        _packages = packages;
+        _versions = versions;
+    }
+
+    // The document view mirrors review: nothing until a review exists, then only the fields the schema places (same scope as review).
+    private async Task<IReadOnlySet<Guid>?> VisibleFieldsAsync(DocumentContext document, CancellationToken ct)
+    {
+        if (_reviews is null) return null;
+        var review = (await _reviews.GetByDocumentIdAsync(document.TenantId, document.Id, ct)).FirstOrDefault();
+        if (review is null) return new HashSet<Guid>();
+        var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, ct);
+        var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
+        return scope is null ? null : scope.Visible;
     }
 
     public async Task<DocumentExtractionDto?> Handle(GetDocumentExtractionQuery request, CancellationToken cancellationToken)
@@ -766,15 +785,16 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
         {
             return document.ExtractionResult is null
                 ? null
-                : DocumentMappingProfile.ToExtractionDto(document);
+                : DocumentMappingProfile.ToExtractionDto(document, null, await VisibleFieldsAsync(document, cancellationToken));
         }
 
+        var visible = await VisibleFieldsAsync(document, cancellationToken);
         document.ExtractionResult ??= ExtractionPersistenceMapper.ToExtractionResult(extraction);
         document.AddAudit(HistoryEventTypes.ExtractionViewed, request.ViewerId);
 
         await _documentRepository.UpsertAsync(document, cancellationToken);
 
-        return DocumentMappingProfile.ToExtractionDto(document, extraction);
+        return DocumentMappingProfile.ToExtractionDto(document, extraction, visible);
     }
 }
 

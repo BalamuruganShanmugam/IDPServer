@@ -6,7 +6,7 @@ public sealed record ColumnMapping(string Source, string Target, string Type, bo
 
 /// <summary>
 /// Rows written to a separate table, linked to the main row: each row carries the parent's key value in <see cref="LinkColumn"/>.
-/// As in ABBYY FlexiCapture database export, each schema table, group and multiple-items field gets its own child table (FR-7D.1).
+/// As in ABBYY FlexiCapture database export, each schema table and group gets its own child table (FR-7D.1).
 /// </summary>
 public sealed record DatabaseChildTable(string Table, string LinkColumn, object? LinkValue, IReadOnlyList<ColumnMapping> Columns, IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows);
 

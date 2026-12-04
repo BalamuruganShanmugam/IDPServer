@@ -30,7 +30,6 @@ public enum SchemaPackageValidationErrorCode
     SchemaNoFields,
     DuplicateFieldName,
     DuplicateDisplayOrder,
-    InvalidFieldPattern,
     InvalidClassifier,
     InvalidRegex,
     UnsafeRegex,

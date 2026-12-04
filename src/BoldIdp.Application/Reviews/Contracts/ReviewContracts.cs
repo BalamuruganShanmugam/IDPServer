@@ -77,7 +77,12 @@ public sealed record SaveReviewDraftRequest(
     IReadOnlyList<ModifiedFieldDto>? ModifiedFields,
     string? Notes,
     string? RowVersion,
-    Guid? CorrelationId = null);
+    Guid? CorrelationId = null,
+    IReadOnlyList<RowOperationDto>? RowOperations = null);
+
+/// <summary>Add a row to, or delete a row from, a table of the review's schema. <c>Operation</c> is "Add" or "Delete"; <c>RowIndex</c> (1-based) is only for Delete.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RowOperationDto(string Operation, string TablePath, int? RowIndex = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ApproveReviewRequest(

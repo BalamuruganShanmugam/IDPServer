@@ -106,12 +106,15 @@ public static class DocumentMappingProfile
         };
     }
 
-    public static DocumentExtractionDto ToExtractionDto(DocumentContext document, DocumentExtraction? extraction = null)
+    /// <param name="visibleFieldIds">When given, only these extracted fields are shown (the review's schema scope); an empty set shows none.</param>
+    public static DocumentExtractionDto ToExtractionDto(DocumentContext document, DocumentExtraction? extraction = null, IReadOnlySet<Guid>? visibleFieldIds = null)
     {
         var result = document.ExtractionResult;
         var fields = extraction is not null
             ? MapPersistedFields(extraction)
             : MapExtractedFields(result);
+        if (visibleFieldIds is not null)
+            fields = fields.Where(f => visibleFieldIds.Contains(f.FieldId)).ToList();
         var overallConfidence = extraction is not null
             ? Math.Round((double)extraction.OverallConfidence, 1)
             : ResolveOverallConfidence(result, fields);

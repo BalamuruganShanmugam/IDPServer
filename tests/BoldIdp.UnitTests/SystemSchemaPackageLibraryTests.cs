@@ -85,16 +85,16 @@ public sealed class SystemSchemaPackageLibraryTests
     {
         FieldDataType T(string type, string f) => Lib.FindByDocumentType(type)!.Schema.Fields.Single(x => x.Name == f).DataType;
         Assert.Equal(FieldDataType.Table, T("Invoice", "LineItems"));
-        Assert.Equal(FieldDataType.Address, T("Invoice", "BillToAddress"));
-        Assert.Equal(FieldDataType.Currency, T("Invoice", "DiscountAmount"));
+        Assert.Equal(FieldDataType.String, T("Invoice", "BillToAddress"));
+        Assert.Equal(FieldDataType.Number, T("Invoice", "DiscountAmount"));
         Assert.Equal(FieldDataType.Table, T("Bank Statement", "Transactions"));
         Assert.Equal(FieldDataType.String, T("Bank Statement", "StatementPeriod"));
         Assert.Equal(FieldDataType.Date, T("Bank Statement", "StatementStartDate"));
-        Assert.Equal(FieldDataType.Currency, T("Bank Statement", "OpeningBalance"));
-        Assert.Equal(FieldDataType.Currency, T("Tax Document", "TaxRefund"));
-        Assert.Equal(FieldDataType.Currency, T("Receipt", "TipAmount"));
+        Assert.Equal(FieldDataType.Number, T("Bank Statement", "OpeningBalance"));
+        Assert.Equal(FieldDataType.Number, T("Tax Document", "TaxRefund"));
+        Assert.Equal(FieldDataType.Number, T("Receipt", "TipAmount"));
         Assert.Equal(FieldDataType.Boolean, T("ID Card", "IsExpired"));
-        Assert.Equal(FieldDataType.Address, T("ID Card", "Address"));
+        Assert.Equal(FieldDataType.String, T("ID Card", "Address"));
         Assert.Equal(FieldDataType.Decimal, T("Unknown", "ConfidenceScore"));
     }
 
@@ -103,9 +103,8 @@ public sealed class SystemSchemaPackageLibraryTests
     {
         var inv = Lib.FindByDocumentType("Invoice")!.Schema.Fields.ToDictionary(f => f.Name);
         Assert.Equal(FieldDataType.Date, inv["InvoiceDate"].DataType);
-        Assert.Equal(FieldDataType.Currency, inv["TotalAmount"].DataType);
+        Assert.Equal(FieldDataType.Number, inv["TotalAmount"].DataType);
         Assert.Equal(FieldDataType.String, inv["Currency"].DataType);
-        Assert.Equal("^[A-Z]{3}$", inv["Currency"].Pattern);
         Assert.Equal(FieldDataType.Integer, Lib.FindByDocumentType("Tax Document")!.Schema.Fields.Single(f => f.Name == "TaxYear").DataType);
         Assert.Equal(FieldDataType.Decimal, Lib.FindByDocumentType("Unknown")!.Schema.Fields.Single(f => f.Name == "ClassificationConfidence").DataType);
     }
@@ -173,7 +172,6 @@ public sealed class SystemSchemaPackageLibraryTests
             foreach (var table in p.Schema.Fields.Where(f => f.DataType == FieldDataType.Table))
             {
                 Assert.NotEmpty(table.Children);
-                Assert.False(table.MultipleItems);
             }
     }
 

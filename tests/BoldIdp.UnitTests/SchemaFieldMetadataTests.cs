@@ -26,11 +26,11 @@ public sealed class SchemaFieldMetadataTests
     [InlineData("TransactionDate", FieldDataType.Date)]
     [InlineData("BirthDate", FieldDataType.Date)]
     [InlineData("ExpiryDate", FieldDataType.Date)]
-    [InlineData("TaxAmount", FieldDataType.Currency)]
-    [InlineData("OpeningBalance", FieldDataType.Currency)]
-    [InlineData("UnitPrice", FieldDataType.Currency)]
-    [InlineData("ShippingCost", FieldDataType.Currency)]
-    [InlineData("GrandTotal", FieldDataType.Currency)]
+    [InlineData("TaxAmount", FieldDataType.Number)]
+    [InlineData("OpeningBalance", FieldDataType.Number)]
+    [InlineData("UnitPrice", FieldDataType.Number)]
+    [InlineData("ShippingCost", FieldDataType.Number)]
+    [InlineData("GrandTotal", FieldDataType.Number)]
     [InlineData("LineCount", FieldDataType.Number)]
     [InlineData("Quantity", FieldDataType.Number)]
     [InlineData("TaxRate", FieldDataType.Number)]
@@ -40,8 +40,8 @@ public sealed class SchemaFieldMetadataTests
     [InlineData("HasSignature", FieldDataType.Boolean)]
     [InlineData("CanRenew", FieldDataType.Boolean)]
     [InlineData("ReviewFlag", FieldDataType.Boolean)]
-    [InlineData("BillingAddress", FieldDataType.Address)]
-    [InlineData("Address", FieldDataType.Address)]
+    [InlineData("BillingAddress", FieldDataType.String)]
+    [InlineData("Address", FieldDataType.String)]
     [InlineData("LineItems", FieldDataType.Table)]
     [InlineData("Transactions", FieldDataType.Table)]
     [InlineData("Entries", FieldDataType.Table)]
@@ -55,16 +55,16 @@ public sealed class SchemaFieldMetadataTests
     [Fact]
     public void Explicit_Type_Is_Never_Overwritten_By_Inference()
     {
-        var f = new FieldDefinition("TaxAmount", FieldDataType.String, false, null, null, null, 1);
+        var f = new FieldDefinition("TaxAmount", FieldDataType.String, false, null, 1);
         Assert.Equal(FieldDataType.String, f.DataType);
     }
 
     [Fact]
     public void Explicit_Display_Name_Is_Kept_And_Blank_Is_Generated()
     {
-        Assert.Equal("Tax", new FieldDefinition("TaxAmount", FieldDataType.Currency, false, null, null, null, 1, "Tax").DisplayName);
-        Assert.Equal("Tax Amount", new FieldDefinition("TaxAmount", FieldDataType.Currency, false, null, null, null, 1, "  ").DisplayName);
-        Assert.Equal("Tax Amount", new FieldDefinition("TaxAmount", FieldDataType.Currency, false, null, null, null, 1).DisplayName);
+        Assert.Equal("Tax", new FieldDefinition("TaxAmount", FieldDataType.Number, false, null, 1, "Tax").DisplayName);
+        Assert.Equal("Tax Amount", new FieldDefinition("TaxAmount", FieldDataType.Number, false, null, 1, "  ").DisplayName);
+        Assert.Equal("Tax Amount", new FieldDefinition("TaxAmount", FieldDataType.Number, false, null, 1).DisplayName);
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class SchemaFieldMetadataTests
     [Fact]
     public void Display_Name_Round_Trips_Through_Json()
     {
-        var s = new SchemaDefinition("S", "D", [new FieldDefinition("TaxAmount", FieldDataType.Currency, true, null, null, null, 1, "Tax")]);
+        var s = new SchemaDefinition("S", "D", [new FieldDefinition("TaxAmount", FieldDataType.Number, true, null, 1, "Tax")]);
         var back = JsonSerializer.Deserialize<SchemaDefinition>(JsonSerializer.Serialize(s, Web), Web)!;
         Assert.Equal("Tax", back.Fields[0].DisplayName);
         Assert.Equal(s, back);
@@ -97,7 +97,7 @@ public sealed class SchemaFieldMetadataTests
     [Fact]
     public void Display_Name_Over_100_Characters_Is_Reported()
     {
-        var s = new SchemaDefinition("S", "D", [new FieldDefinition("A", FieldDataType.String, false, null, null, null, 1, new string('x', 101))]);
+        var s = new SchemaDefinition("S", "D", [new FieldDefinition("A", FieldDataType.String, false, null, 1, new string('x', 101))]);
         Assert.Contains("exceeds 100", Assert.Single(SchemaFieldMetadata.Check(s)));
     }
 
@@ -114,15 +114,15 @@ public sealed class SchemaFieldMetadataTests
 
         var bank = lib.FindByDocumentType("Bank Statement")!.Schema.Fields.ToDictionary(f => f.Name);
         Assert.Equal("Opening Balance", bank["OpeningBalance"].DisplayName);
-        Assert.Equal(FieldDataType.Currency, bank["OpeningBalance"].DataType);
+        Assert.Equal(FieldDataType.Number, bank["OpeningBalance"].DataType);
         // Transaction values are columns of the Transactions table (FR-7D.1), not top-level fields.
         Assert.False(bank.ContainsKey("TransactionDate"));
         var columns = bank["Transactions"].Children.ToDictionary(c => c.Name);
         Assert.Equal(FieldDataType.Date, columns["Date"].DataType);
-        Assert.Equal(FieldDataType.Currency, columns["Amount"].DataType);
+        Assert.Equal(FieldDataType.Number, columns["Amount"].DataType);
 
         var inv = lib.FindByDocumentType("Invoice")!.Schema.Fields.ToDictionary(f => f.Name);
-        Assert.Equal(FieldDataType.Currency, inv["TaxAmount"].DataType);
+        Assert.Equal(FieldDataType.Number, inv["TaxAmount"].DataType);
         Assert.Equal(FieldDataType.Date, inv["DueDate"].DataType);
     }
 }

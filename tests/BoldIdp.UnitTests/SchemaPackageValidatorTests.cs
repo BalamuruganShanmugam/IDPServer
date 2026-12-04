@@ -216,19 +216,11 @@ public sealed class SchemaPackageValidatorTests
     [Fact]
     public void Duplicate_Field_Names_And_Display_Order()
     {
-        var f = (string n, int o) => new FieldDefinition(n, FieldDataType.String, false, null, null, null, o);
+        var f = (string n, int o) => new FieldDefinition(n, FieldDataType.String, false, null, o);
         var files = Valid(); Replace(files, "schema.json", J(new SchemaDefinition("Invoice Processing", "Invoice", [f("A", 1), f("a", 1)])));
         var r = Validator().Validate(files);
         Assert.Contains(r.Errors, e => e.Code == SchemaPackageValidationErrorCode.DuplicateFieldName);
         Assert.Contains(r.Errors, e => e.Code == SchemaPackageValidationErrorCode.DuplicateDisplayOrder);
-    }
-
-    [Fact]
-    public void Invalid_Field_Pattern()
-    {
-        var field = new FieldDefinition("A", FieldDataType.String, false, null, "([", null, 1);
-        var files = Valid(); Replace(files, "schema.json", J(new SchemaDefinition("Invoice Processing", "Invoice", [field])));
-        AssertCode(Validator().Validate(files), SchemaPackageValidationErrorCode.InvalidFieldPattern);
     }
 
     [Fact]

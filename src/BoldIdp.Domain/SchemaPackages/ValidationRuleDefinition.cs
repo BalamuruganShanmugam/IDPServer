@@ -169,7 +169,7 @@ public static class ValidationRuleDefinitionChecks
         }
     }
 
-    // The rule's field must be a table column and "totalField" a single-value field outside tables and repeating groups.
+    // The rule's field must be a table column and "totalField" a single-value field outside tables.
     private static IReadOnlyList<string> CheckColumnSum(ValidationRuleDefinition rule, IReadOnlyList<FieldDefinition> fields)
     {
         var errors = new List<string>();
@@ -181,7 +181,7 @@ public static class ValidationRuleDefinitionChecks
         if (!TryGetString(rule.Parameters, "totalField", out var total) || string.IsNullOrWhiteSpace(total))
             errors.Add($"Validation rule '{rule.Id}' requires parameter 'totalField'.");
         else if (!SingleValuePaths(fields, null).Contains(total, StringComparer.OrdinalIgnoreCase))
-            errors.Add($"Validation rule '{rule.Id}' total field '{total}' must be a single-value field outside tables and repeating groups.");
+            errors.Add($"Validation rule '{rule.Id}' total field '{total}' must be a single-value field outside tables.");
 
         if (rule.Parameters.ContainsKey("tolerance") && !(TryGetDecimal(rule.Parameters, "tolerance", out var tolerance) && tolerance >= 0))
             errors.Add($"Validation rule '{rule.Id}' tolerance must be a number of zero or more.");
@@ -193,9 +193,9 @@ public static class ValidationRuleDefinitionChecks
         foreach (var f in fields)
         {
             var path = parent is null ? f.Name : $"{parent}.{f.Name}";
-            if (f.DataType == FieldDataType.Object && !f.MultipleItems)
+            if (f.DataType == FieldDataType.Object)
                 foreach (var nested in SingleValuePaths(f.Children, path)) yield return nested;
-            else if (f.DataType is not (FieldDataType.Table or FieldDataType.Object or FieldDataType.Array) && !f.MultipleItems)
+            else if (f.DataType is not (FieldDataType.Table or FieldDataType.Object))
                 yield return path;
         }
     }

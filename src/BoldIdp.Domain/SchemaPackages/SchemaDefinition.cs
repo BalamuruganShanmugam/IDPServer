@@ -1,29 +1,51 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace BoldIdp.Domain.SchemaPackages;
 
 /// <summary>Field data types allowed in schema.json (FR-7D). JSON names are lowercase.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<FieldDataType>))]
+[JsonConverter(typeof(FieldDataTypeConverter))]
 public enum FieldDataType
 {
-    [JsonStringEnumMemberName("string")] String = 0,
-    [JsonStringEnumMemberName("number")] Number = 1,
-    [JsonStringEnumMemberName("decimal")] Decimal = 2,
-    [JsonStringEnumMemberName("integer")] Integer = 3,
-    [JsonStringEnumMemberName("date")] Date = 4,
-    [JsonStringEnumMemberName("boolean")] Boolean = 5,
-    [JsonStringEnumMemberName("currency")] Currency = 6,
-    [JsonStringEnumMemberName("table")] Table = 7,
-    [JsonStringEnumMemberName("address")] Address = 8,
-    [JsonStringEnumMemberName("array")] Array = 9,
-    [JsonStringEnumMemberName("object")] Object = 10
+    String = 0,
+    Number = 1,
+    Decimal = 2,
+    Integer = 3,
+    Date = 4,
+    Boolean = 5,
+    Table = 7,
+    Object = 10
+}
+
+/// <summary>
+/// Reads and writes the lowercase type names. Schemas stored before Currency, Address and Array were removed still load:
+/// "currency" reads as Number, "address" and "array" as String.
+/// </summary>
+public sealed class FieldDataTypeConverter : JsonConverter<FieldDataType>
+{
+    public override FieldDataType Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.String) throw new JsonException("Field data type must be a string.");
+        var text = reader.GetString() ?? "";
+        switch (text.ToLowerInvariant())
+        {
+            case "currency": return FieldDataType.Number;
+            case "address" or "array": return FieldDataType.String;
+        }
+        if (Enum.TryParse<FieldDataType>(text, ignoreCase: true, out var value) && Enum.IsDefined(value) && !int.TryParse(text, out _))
+            return value;
+        throw new JsonException($"Unsupported field data type '{text}'.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, FieldDataType value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString().ToLowerInvariant());
 }
 
 /// <summary>
 /// One field of a schema (FR-7D). Contract only; no validation rule is executed.
 /// Structure follows the ABBYY Vantage field model (FR-7D.1): a <see cref="FieldDataType.Table"/> holds its columns in
 /// <see cref="Children"/>, an <see cref="FieldDataType.Object"/> field is a Group whose <see cref="Children"/> are fields, tables
-/// or groups, and <see cref="MultipleItems"/> is ABBYY's "Allow multiple items". The rules are checked by <see cref="SchemaFieldStructure"/>.
+/// or groups (a plain nested container). The rules are checked by <see cref="SchemaFieldStructure"/>.
 /// </summary>
 public sealed record FieldDefinition
 {
@@ -33,12 +55,10 @@ public sealed record FieldDefinition
         FieldDataType dataType,
         bool required,
         IReadOnlyList<string>? hints,
-        string? pattern,
-        IReadOnlyList<string>? allowedValues,
         int displayOrder,
         string? displayName = null,
-        bool multipleItems = false,
-        IReadOnlyList<FieldDefinition>? children = null)
+        IReadOnlyList<FieldDefinition>? children = null,
+        int? confidenceThreshold = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Field name is required.", nameof(name));
@@ -50,10 +70,8 @@ public sealed record FieldDefinition
         DataType = dataType;
         Required = required;
         Hints = hints is null ? Array.Empty<string>() : hints.ToArray();
-        Pattern = pattern;
-        AllowedValues = allowedValues?.ToArray();
         DisplayOrder = displayOrder;
-        MultipleItems = multipleItems;
+        ConfidenceThreshold = confidenceThreshold;
         if (children is not null && children.Any(c => c is null))
             throw new ArgumentException("Children must not contain null.", nameof(children));
         Children = children is null ? Array.Empty<FieldDefinition>() : children.ToArray();
@@ -67,16 +85,10 @@ public sealed record FieldDefinition
     public bool Required { get; }
     public IReadOnlyList<string> Hints { get; }
 
-    /// <summary>Optional regular expression; syntax is checked by <see cref="SchemaDefinitionChecks"/>.</summary>
-    public string? Pattern { get; }
-
-    /// <summary>Optional closed set of values; null means unrestricted.</summary>
-    public IReadOnlyList<string>? AllowedValues { get; }
-
     public int DisplayOrder { get; }
 
-    /// <summary>ABBYY "Allow multiple items": the field (or group) can occur more than once. Not allowed on a table or a table column.</summary>
-    public bool MultipleItems { get; }
+    /// <summary>Optional per-field Auto Accepted cutoff (50–100%). Null uses the default (90%).</summary>
+    public int? ConfidenceThreshold { get; }
 
     /// <summary>Columns of a table, or members of a group. Empty for every other type; never null.</summary>
     public IReadOnlyList<FieldDefinition> Children { get; }
@@ -84,14 +96,13 @@ public sealed record FieldDefinition
     public bool Equals(FieldDefinition? other) =>
         other is not null
         && Name == other.Name && DisplayName == other.DisplayName && DataType == other.DataType && Required == other.Required
-        && Pattern == other.Pattern && DisplayOrder == other.DisplayOrder && MultipleItems == other.MultipleItems
+        && DisplayOrder == other.DisplayOrder && ConfidenceThreshold == other.ConfidenceThreshold
         && SequenceEquality.Equal(Hints, other.Hints)
-        && SequenceEquality.Equal(AllowedValues, other.AllowedValues)
         && SequenceEquality.Equal(Children, other.Children);
 
     public override int GetHashCode() => HashCode.Combine(
-        HashCode.Combine(Name, DisplayName, DataType, Required, Pattern, DisplayOrder, MultipleItems),
-        SequenceEquality.Hash(Hints), SequenceEquality.Hash(AllowedValues), SequenceEquality.Hash(Children));
+        HashCode.Combine(Name, DisplayName, DataType, Required, DisplayOrder, ConfidenceThreshold),
+        SequenceEquality.Hash(Hints), SequenceEquality.Hash(Children));
 }
 
 /// <summary>Field contract asset owned by a package (schema.json, FR-7D).</summary>

@@ -152,4 +152,46 @@ public sealed class ReviewScopeTests
         // Without a package nothing is required (the schema service is still a placeholder), as before.
         Assert.DoesNotContain(ReviewReason.MissingRequiredField, ReviewReasonEvaluator.Evaluate(e, null, new ReviewThresholds()).Reasons);
     }
+
+    [Theory]
+    [InlineData(80, 85, "Validated")]
+    [InlineData(80, 75, "NeedsReview")]
+    [InlineData(95, 92, "NeedsReview")]
+    public void Field_Confidence_Threshold_Decides_Auto_Accepted_Or_Needs_Review(int threshold, double confidence, string expected)
+    {
+        var schema = new SchemaDefinition("Invoice Processing", "Invoice",
+            [new BoldIdp.Domain.SchemaPackages.FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, 1, confidenceThreshold: threshold)]);
+        var basePkg = Package();
+        var pkg = new SchemaPackage(basePkg.Metadata, basePkg.DocumentType, basePkg.SchemaName, schema, basePkg.Classifier, basePkg.Documentation);
+        var e = new ExtractionCompletedEvent(Tenant, Guid.NewGuid(), Guid.NewGuid(), "Invoice", "Invoice Processing", "1", 0.99m,
+            new[] { new ExtractedFieldDto { FieldId = Guid.NewGuid(), FieldName = "InvoiceNumber", FieldValue = "INV-1", Confidence = confidence, PageNumber = 1, ValidationStatus = "NeedsReview" } },
+            Array.Empty<ValidationErrorDto>(), false, DateTime.UtcNow);
+        var evaluation = ReviewReasonEvaluator.Evaluate(e, null, new ReviewThresholds(), pkg);
+        Assert.Equal(expected, Assert.Single(evaluation.Fields).ValidationStatus);
+    }
+
+    [Fact]
+    public void A_Required_Column_Missing_From_Every_Row_Gets_An_Empty_Cell_Per_Row_So_It_Can_Be_Filled_In()
+    {
+        var schema = new SchemaDefinition("Invoice Processing", "Invoice",
+        [
+            new BoldIdp.Domain.SchemaPackages.FieldDefinition("LineItems", FieldDataType.Table, false, null, 1, children:
+            [
+                new BoldIdp.Domain.SchemaPackages.FieldDefinition("Description", FieldDataType.String, false, null, 1),
+                new BoldIdp.Domain.SchemaPackages.FieldDefinition("Amount", FieldDataType.Number, true, null, 2),
+            ]),
+        ]);
+        var basePkg = Package();
+        var pkg = new SchemaPackage(basePkg.Metadata, basePkg.DocumentType, basePkg.SchemaName, schema, basePkg.Classifier, basePkg.Documentation);
+        var e = new ExtractionCompletedEvent(Tenant, Guid.NewGuid(), Guid.NewGuid(), "Invoice", "Invoice Processing", "1", 0.99m,
+            new[] { Dto("Description", "Laptop"), Dto("Description", "Monitor") },
+            Array.Empty<ValidationErrorDto>(), false, DateTime.UtcNow);
+
+        var evaluation = ReviewReasonEvaluator.Evaluate(e, null, new ReviewThresholds(), pkg);
+
+        var added = evaluation.Fields.Where(f => f.FieldName == "LineItems.Amount").ToList();
+        Assert.Equal(2, added.Count);
+        Assert.All(added, f => Assert.Equal("Missing", f.ValidationStatus));
+        Assert.Contains(ReviewReason.MissingRequiredField, evaluation.Reasons);
+    }
 }

@@ -16,8 +16,8 @@ public sealed class TestDefinitionTests
         "Invoice", "Invoice Processing",
         new SchemaDefinition("Invoice Processing", "Invoice", new[]
         {
-            new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, null, null, 1),
-            new FieldDefinition("TotalAmount", FieldDataType.Currency, true, null, null, null, 2)
+            new FieldDefinition("InvoiceNumber", FieldDataType.String, true, null, 1),
+            new FieldDefinition("TotalAmount", FieldDataType.Number, true, null, 2)
         }),
         new ClassifierDefinition(null, null, null, 0.7, null, null), new SchemaDocumentation(), null, tests);
 

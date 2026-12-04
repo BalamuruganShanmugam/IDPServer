@@ -15,6 +15,7 @@ public static class SchemaPackageActions
     public const string Restore = "Restore";
     public const string Enable = "Enable";
     public const string Disable = "Disable";
+    public const string Reset = "Reset";
 }
 
 public sealed record SchemaPackageSummaryDto(
@@ -95,6 +96,7 @@ public static class SchemaPackageMapper
             p.Enabled ? SchemaPackageActions.Disable : SchemaPackageActions.Enable
         };
         if (p.SchemaSource != SchemaSource.System) actions.Add(SchemaPackageActions.Delete);
+        else actions.Add(SchemaPackageActions.Reset);
         return actions;
     }
 

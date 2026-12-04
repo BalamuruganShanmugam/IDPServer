@@ -9,15 +9,15 @@ namespace BoldIdp.UnitTests;
 /// <summary>FR-7D.6: validation rules and export mappings on nested schema fields, as in ABBYY Vantage.</summary>
 public sealed class NestedValidationTests
 {
-    private static FieldDefinition Leaf(string name, int order, FieldDataType type = FieldDataType.String) => new(name, type, false, null, null, null, order);
+    private static FieldDefinition Leaf(string name, int order, FieldDataType type = FieldDataType.String) => new(name, type, false, null, order);
 
     private static readonly SchemaDefinition Schema = new("Invoice Processing", "Invoice",
     [
         Leaf("InvoiceNumber", 1),
-        Leaf("SubtotalAmount", 2, FieldDataType.Currency),
-        new FieldDefinition("LineItems", FieldDataType.Table, false, null, null, null, 3, children: [Leaf("Description", 1), Leaf("Amount", 2, FieldDataType.Currency)]),
-        new FieldDefinition("Payment", FieldDataType.Object, false, null, null, null, 4, children: [Leaf("Iban", 1)]),
-        new FieldDefinition("Accounts", FieldDataType.Object, false, null, null, null, 5, multipleItems: true, children: [Leaf("AccountNumber", 1)]),
+        Leaf("SubtotalAmount", 2, FieldDataType.Number),
+        new FieldDefinition("LineItems", FieldDataType.Table, false, null, 3, children: [Leaf("Description", 1), Leaf("Amount", 2, FieldDataType.Number)]),
+        new FieldDefinition("Payment", FieldDataType.Object, false, null, 4, children: [Leaf("Iban", 1)]),
+        new FieldDefinition("Accounts", FieldDataType.Object, false, null, 5, children: [Leaf("AccountNumber", 1)]),
     ]);
 
     private static ValidationRuleDefinition Rule(string field, ValidationRuleType type, object? parameters = null) =>
@@ -91,7 +91,7 @@ public sealed class NestedValidationTests
         Assert.Empty(ValidationRuleDefinitionChecks.Check(Rule("LineItems.Amount", ValidationRuleType.ColumnSum, new { totalField = "SubtotalAmount" }), Schema.Fields));
         Assert.Contains(ValidationRuleDefinitionChecks.Check(Rule("InvoiceNumber", ValidationRuleType.ColumnSum, new { totalField = "SubtotalAmount" }), Schema.Fields),
             e => e.Contains("must target a table column"));
-        Assert.Contains(ValidationRuleDefinitionChecks.Check(Rule("LineItems.Amount", ValidationRuleType.ColumnSum, new { totalField = "Accounts.AccountNumber" }), Schema.Fields),
+        Assert.Contains(ValidationRuleDefinitionChecks.Check(Rule("LineItems.Amount", ValidationRuleType.ColumnSum, new { totalField = "LineItems.Amount" }), Schema.Fields),
             e => e.Contains("single-value field"));
         Assert.Contains(ValidationRuleDefinitionChecks.Check(Rule("LineItems.Nope", ValidationRuleType.Required), Schema.Fields), e => e.Contains("unknown field"));
     }
@@ -111,10 +111,46 @@ public sealed class NestedValidationTests
     [Fact]
     public void Mappings_Can_Name_Top_Level_Fields_And_Group_Members_But_Not_Columns()
     {
-        Assert.Equal(["InvoiceNumber", "SubtotalAmount", "LineItems", "Payment", "Payment.Iban", "Accounts"], MappingDefinitionChecks.MappableFields(Schema));
+        Assert.Equal(["InvoiceNumber", "SubtotalAmount", "LineItems", "Payment", "Payment.Iban", "Accounts", "Accounts.AccountNumber"], MappingDefinitionChecks.MappableFields(Schema));
         var mapping = new MappingDefinition(MappingDestination.CustomApi,
             [new MappingEntryDefinition("LineItems", "lines"), new MappingEntryDefinition("Payment.Iban", "iban"), new MappingEntryDefinition("LineItems.Amount", "amount")],
             new ApiConfigurationDefinition("https://example.com/api"));
         Assert.Equal(["Unknown schema field in mapping: LineItems.Amount"], MappingDefinitionChecks.CheckSchemaReferences(mapping, Schema));
+    }
+
+    private static readonly SchemaDefinition PricedSchema = new("Invoice Processing", "Invoice",
+    [
+        new FieldDefinition("LineItems", FieldDataType.Table, true, null, 1,
+            children: [Leaf("Qty", 1, FieldDataType.Number), Leaf("Price", 2, FieldDataType.Number), Leaf("Total", 3, FieldDataType.Number)]),
+    ]);
+
+    private static readonly ValidationFieldInput[] PricedRows =
+    [
+        F("Qty", "2"), F("Price", "5"), F("Total", "10"),
+        F("Qty", "3"), F("Price", "4"), F("Total", "13"),
+    ];
+
+    [Fact]
+    public void A_Required_Table_With_No_Rows_Fails()
+    {
+        var v = Assert.Single(ValidationRuleEngine.Evaluate([], [F("Invoice Number", "INV-1")], PricedSchema));
+        Assert.Equal(("requiredTable", "LineItems", (int?)null), (v.Code, v.SchemaPath, v.RowIndex));
+        Assert.Empty(ValidationRuleEngine.Evaluate([], PricedRows, PricedSchema));
+    }
+
+    [Fact]
+    public void Row_Formula_Flags_The_Row_Where_Quantity_Times_Price_Is_Not_Total()
+    {
+        var rule = Rule("LineItems", ValidationRuleType.Custom, new { kind = "rowFormula", left = new[] { "Qty", "Price" }, @operator = "*", result = "Total" });
+        var v = Assert.Single(ValidationRuleEngine.Evaluate([rule], PricedRows, PricedSchema));
+        Assert.Equal(("rowFormula", "LineItems.Total", (int?)2), (v.Code, v.SchemaPath, v.RowIndex));
+    }
+
+    [Fact]
+    public void Row_Count_Rules_Check_The_Number_Of_Rows()
+    {
+        var min = Rule("LineItems", ValidationRuleType.Custom, new { kind = "minRows", value = 3 });
+        var max = Rule("LineItems", ValidationRuleType.Custom, new { kind = "maxRows", value = 1 });
+        Assert.Equal(["minRows", "maxRows"], ValidationRuleEngine.Evaluate([min, max], PricedRows, PricedSchema).Select(x => x.Code));
     }
 }

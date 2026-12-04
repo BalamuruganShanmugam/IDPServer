@@ -36,10 +36,9 @@ public static class SchemaFieldMetadata
         var last = words[^1];
 
         if (last is "items" or "entries" or "transactions") return FieldDataType.Table;
-        if (last == "address") return FieldDataType.Address;
         if (last == "flag" || (words.Length > 1 && first is "is" or "has" or "can")) return FieldDataType.Boolean;
         if (last == "date") return FieldDataType.Date;
-        if (last is "amount" or "balance" or "price" or "cost" or "total") return FieldDataType.Currency;
+        if (last is "amount" or "balance" or "price" or "cost" or "total") return FieldDataType.Number;
         if (last is "count" or "quantity" or "rate" or "percentage" or "score") return FieldDataType.Number;
         return FieldDataType.String;
     }

@@ -51,9 +51,9 @@ public sealed class ExportFoundationTests
         // FR-7D.5: the export payload is shaped like this schema, so the fields the tests export must be in it.
         new SchemaDefinition("Invoice Processing", "Invoice",
         [
-            new FieldDefinition("InvoiceNumber", FieldDataType.String, false, null, null, null, 1),
-            new FieldDefinition("VendorName", FieldDataType.String, false, null, null, null, 2),
-            new FieldDefinition("Memo", FieldDataType.String, false, null, null, null, 3),
+            new FieldDefinition("InvoiceNumber", FieldDataType.String, false, null, 1),
+            new FieldDefinition("VendorName", FieldDataType.String, false, null, 2),
+            new FieldDefinition("Memo", FieldDataType.String, false, null, 3),
         ]),
         new ClassifierDefinition(null, null, null, 0.7, null, null), new SchemaDocumentation(), mappings, Array.Empty<TestDefinition>());
 

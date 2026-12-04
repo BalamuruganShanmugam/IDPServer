@@ -138,7 +138,7 @@ public sealed class DestinationOperationsService
                 return new DestinationOperationResult(r.Success, r.Message);
             case IntegrationDestinationType.SqlDatabase:
                 var text = Get(c, "dbType") == "PostgreSQL" ? "varchar(500)" : "nvarchar(500)";
-                // ABBYY: the main table holds the document's single values; tables, groups and multiple-items fields go to child tables.
+                // ABBYY: the main table holds the document's single values; tables and groups go to child tables.
                 var main = payload.Where(p => p.Value is null or string).ToDictionary(p => p.Key, p => p.Value);
                 var cols = MapColumns(c, main.Keys, text);
                 var d = await _db.InsertAsync(tenantId, DbTarget(c), cols, main, ct, Get(c, "addMissingColumns") == "true", BuildChildren(c, root, text));
@@ -224,20 +224,14 @@ public sealed class DestinationOperationsService
         return candidate;
     }
 
-    /// <summary>
-    /// One child-table setting of "childTables", keyed by the schema path of the table, group or multiple-items field it exports.
-    /// ItemColumn: for a repeating group, the column that receives each row's item number; for a table or list inside a repeating
-    /// group, the item number of the group item the row belongs to, so child rows link to their parent item (ABBYY nesting).
-    /// </summary>
-    private sealed record ChildTableSetting(string? Table, string? KeyColumn, Dictionary<string, string>? ColumnMap, Dictionary<string, string>? Formats, string? ItemColumn = null);
-
-    private const string ItemSource = "\u0001item";
+    /// <summary>One child-table setting of "childTables", keyed by the schema path of the table or group it exports.</summary>
+    private sealed record ChildTableSetting(string? Table, string? KeyColumn, Dictionary<string, string>? ColumnMap, Dictionary<string, string>? Formats);
 
     /// <summary>
-    /// Child tables for one delivery, following ABBYY FlexiCapture database export: every schema table, group and multiple-items field
-    /// configured in "childTables" goes to its own table, one row per table row, group item or value, linked to the main row by the
-    /// document key (linkField) in the key column. Rows come from the schema-shaped payload (FR-7D.5); a source inside a repeating
-    /// group collects the rows of every item. A setting with no table name or no mapped column is skipped.
+    /// Child tables for one delivery, following ABBYY FlexiCapture database export: every schema table and group configured in
+    /// "childTables" goes to its own table, one row per table row (a group is one row), linked to the main row by the document key
+    /// (linkField) in the key column. Rows come from the schema-shaped payload (FR-7D.5). A setting with no table name or no mapped
+    /// column is skipped.
     /// </summary>
     internal static IReadOnlyList<DatabaseChildTable> BuildChildren(Dictionary<string, string> config, JsonElement root, string textType)
     {
@@ -256,11 +250,9 @@ public sealed class DestinationOperationsService
             if (table.Length == 0 || map.Count == 0) continue;
             var formats = setting.Formats ?? new();
             var columns = map.Select(m => Column(m.Key, m.Value, formats.TryGetValue(m.Key, out var f) ? f : null, pg, textType)).ToList();
-            var itemColumn = setting.ItemColumn?.Trim();
-            if (!string.IsNullOrEmpty(itemColumn)) columns.Add(new ColumnMapping(ItemSource, itemColumn, pg ? "integer" : "int", false));
 
             var rows = new List<IReadOnlyDictionary<string, object?>>();
-            Collect(root, source.Split('.'), 0, null, rows);
+            Collect(root, source.Split('.'), 0, rows);
             var keyColumn = string.IsNullOrWhiteSpace(setting.KeyColumn) ? "DocumentKey" : setting.KeyColumn.Trim();
             children.Add(new DatabaseChildTable(table, keyColumn, linkValue, columns, rows));
         }
@@ -268,49 +260,26 @@ public sealed class DestinationOperationsService
         return children;
     }
 
-    // Walks the schema path; an array before the last segment is a repeating group, whose items are walked one by one.
-    private static void Collect(JsonElement node, string[] path, int at, int? item, List<IReadOnlyDictionary<string, object?>> rows)
+    // Walks the schema path through groups to the table (rows) or group (one row) it names.
+    private static void Collect(JsonElement node, string[] path, int at, List<IReadOnlyDictionary<string, object?>> rows)
     {
         if (node.ValueKind != JsonValueKind.Object) return;
         var value = node.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, path[at], StringComparison.OrdinalIgnoreCase)).Value;
         if (value.ValueKind == JsonValueKind.Undefined) return;
-        var leaf = path[at];
         if (at < path.Length - 1)
         {
-            if (value.ValueKind == JsonValueKind.Array)
-            {
-                var n = 0;
-                foreach (var element in value.EnumerateArray()) Collect(element, path, at + 1, ++n, rows);
-            }
-            else
-            {
-                Collect(value, path, at + 1, item, rows);
-            }
-
+            Collect(value, path, at + 1, rows);
             return;
         }
 
         if (value.ValueKind == JsonValueKind.Array)
         {
-            var n = 0;
-            foreach (var element in value.EnumerateArray())
-            {
-                n++;
-                // A repeating group's rows are its items; a table or list inside a repeating group carries its parent item.
-                var row = element.ValueKind == JsonValueKind.Object ? Scalars(element) : new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { [leaf] = ScalarOf(element) };
-                row[ItemSource] = item ?? n;
-                rows.Add(row);
-            }
+            foreach (var element in value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+                rows.Add(Scalars(element));
         }
         else if (value.ValueKind == JsonValueKind.Object)
         {
-            var row = Scalars(value);
-            row[ItemSource] = item;
-            rows.Add(row);
-        }
-        else if (value.ValueKind != JsonValueKind.Null)
-        {
-            rows.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { [leaf] = ScalarOf(value), [ItemSource] = item });
+            rows.Add(Scalars(value));
         }
     }
 

@@ -83,6 +83,14 @@ public sealed class SaveReviewDraftRequestValidator : AbstractValidator<SaveRevi
         this.ModifiedFieldRules(x => x.ModifiedFields);
         this.NotesRule(x => x.Notes);
         RuleFor(x => x.RowVersion).MustBeRowVersion().WithName("rowVersion");
+        RuleFor(x => x.RowOperations).Must(l => l is null || l.Count <= 50)
+            .WithName("rowOperations").WithMessage("At most 50 row operations are allowed.").WithErrorCode("TooMany");
+        RuleForEach(x => x.RowOperations).ChildRules(op =>
+        {
+            op.RuleFor(o => o.Operation).Must(o => o is "Add" or "Delete").WithName("rowOperations").WithMessage("operation must be Add or Delete.").WithErrorCode("InvalidValue");
+            op.RuleFor(o => o.TablePath).NotEmpty().MaximumLength(300).WithName("rowOperations").WithErrorCode("Required");
+            op.RuleFor(o => o.RowIndex).Must((o, i) => o.Operation != "Delete" || i is > 0).WithName("rowOperations").WithMessage("rowIndex is required to delete a row.").WithErrorCode("Required");
+        });
     }
 }
 
