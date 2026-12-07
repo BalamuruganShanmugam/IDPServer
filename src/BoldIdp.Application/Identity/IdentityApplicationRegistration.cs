@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace BoldIdp.Application.Identity;
 
@@ -14,6 +15,9 @@ public static class IdentityApplicationRegistration
         services.AddScoped<AdminAuditQueryService>();
         services.AddScoped<UserAdministrationService>();
         services.AddScoped<AuthService>();
+        services.TryAddScoped<ICallerPrincipalAccessor, NoCallerPrincipalAccessor>();
+        services.AddScoped<ISchemaScopeResolver, SchemaScopeResolver>();
+        services.AddScoped<ICallerSchemaScope, CallerSchemaScope>();
         services.AddScoped<PasswordResetService>();
         services.AddHostedService<IdentityBootstrapHostedService>();
         return services;

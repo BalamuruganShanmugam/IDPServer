@@ -23,7 +23,10 @@ public sealed record ReviewAuditExportResult(byte[] Content, string ContentType,
 /// <summary>Export of the whole filtered trail (no paging), ascending. <see cref="Format"/> is json or csv (S-004R §8.4).</summary>
 public sealed record ExportReviewAuditQuery(
     Guid TenantId, Guid ReviewId, string? Format = "json", string? EventType = null, string? FieldId = null,
-    string? From = null, string? To = null) : IRequest<ReviewAuditExportResult>;
+    string? From = null, string? To = null) : IRequest<ReviewAuditExportResult>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.AuditRead;
+}
 
 public sealed class ExportReviewAuditQueryValidator : AbstractValidator<ExportReviewAuditQuery>
 {

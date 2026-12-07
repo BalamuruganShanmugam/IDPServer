@@ -35,7 +35,10 @@ public sealed record ReviewAuditEntryDto(
 public sealed record ReviewAuditResponse(IReadOnlyList<ReviewAuditEntryDto> Items, int TotalCount, int Page, int PageSize, bool HasMore);
 
 public sealed record GetReviewAuditQuery(Guid TenantId, Guid ReviewId, int Page = 1, int PageSize = 10, string? EventType = null, string? FieldId = null)
-    : IRequest<ReviewAuditResponse>;
+    : IRequest<ReviewAuditResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.AuditRead;
+}
 
 public sealed class GetReviewAuditQueryValidator : AbstractValidator<GetReviewAuditQuery>
 {

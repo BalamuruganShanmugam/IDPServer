@@ -1,5 +1,7 @@
 using BoldIdp.Domain;
+using BoldIdp.Application.Identity;
 using BoldIdp.Domain.Exports;
+using BoldIdp.Domain.Identity;
 using BoldIdp.Domain.Integrations;
 using BoldIdp.Domain.Processing;
 using BoldIdp.Domain.Reviews;
@@ -239,6 +241,23 @@ public sealed class ReviewAuditRow
     public string MetadataJson { get; set; } = "{}";
 }
 
+/// <summary>One admin audit event (<see cref="AdminAuditEvent"/>) plus the database sequence that orders events written in the same instant.</summary>
+public sealed class AdminAuditEventRow
+{
+    public long Sequence { get; set; }
+    public Guid Id { get; set; }
+    public Guid TenantId { get; set; }
+    public DateTimeOffset OccurredOn { get; set; }
+    public string Category { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public Guid? ActorUserId { get; set; }
+    public string ActorName { get; set; } = string.Empty;
+    public string TargetType { get; set; } = string.Empty;
+    public string? TargetId { get; set; }
+    public string TargetName { get; set; } = string.Empty;
+    public string? Details { get; set; }
+}
+
 /// <summary>
 /// The Bold IDP model (code first). The schema is created and upgraded by EF Core migrations; each database engine has
 /// its own derived context so that each keeps its own migration set:
@@ -304,6 +323,12 @@ public abstract class BoldIdpDbContext : DbContext
     public DbSet<ApiRequestRow> ApiRequests => Set<ApiRequestRow>();
 
     public DbSet<ApiIdempotencyRow> ApiIdempotency => Set<ApiIdempotencyRow>();
+
+    public DbSet<TenantUser> Users => Set<TenantUser>();
+
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
+
+    public DbSet<AdminAuditEventRow> AdminAuditEvents => Set<AdminAuditEventRow>();
 
     /// <summary>
     /// Domain objects whose every property is a plain value are stored with one real column per property and no JSON: EF Core maps the
@@ -887,6 +912,76 @@ public abstract class BoldIdpDbContext : DbContext
         audit.Property(x => x.MetadataJson).HasColumnName("metadata_json").IsRequired();
         audit.HasIndex(x => x.Id).IsUnique().HasDatabaseName("ux_bold_review_audits_id");
         audit.HasIndex(x => new { x.TenantId, x.ReviewId, x.OccurredAt }).HasDatabaseName("ix_bold_review_audits_tenant_review");
+
+        ConfigureIdentityTables(modelBuilder);
+    }
+
+    /// <summary>Users, sign-in sessions and admin audit events. A user's role assignments are a nested list, so they are JSON.</summary>
+    private void ConfigureIdentityTables(ModelBuilder modelBuilder)
+    {
+        var user = modelBuilder.Entity<TenantUser>();
+        user.ToTable("bold_users");
+        user.HasKey(x => x.Id).HasName("pk_bold_users");
+        user.Ignore(x => x.IsActiveTenantAdmin);
+        user.Ignore(x => x.CanSignIn);
+        user.Ignore(x => x.CanResetPassword);
+        user.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+        user.Property(x => x.TenantId).HasColumnName("tenant_id");
+        user.Property(x => x.Name).HasColumnName("name").HasMaxLength(200).IsRequired();
+        user.Property(x => x.Email).HasColumnName("email").HasMaxLength(320).IsRequired();
+        user.Property(x => x.NormalizedEmail).HasColumnName("normalized_email").HasMaxLength(320).IsRequired();
+        user.Property(x => x.Status).HasColumnName("status").HasMaxLength(32).HasConversion<string>();
+        user.Property(x => x.Roles).HasColumnName("roles_json").IsRequired()
+            .HasConversion(JsonColumn.Converter<IReadOnlyList<RoleAssignment>>(typeof(List<RoleAssignment>)), JsonColumn.Comparer<IReadOnlyList<RoleAssignment>>(typeof(List<RoleAssignment>)));
+        user.Property(x => x.PasswordHash).HasColumnName("password_hash").HasMaxLength(512);
+        user.Property(x => x.InvitationTokenHash).HasColumnName("invitation_token_hash").HasMaxLength(128);
+        user.Property(x => x.InvitationExpiresOn).HasColumnName("invitation_expires_on");
+        user.Property(x => x.InvitedOn).HasColumnName("invited_on");
+        user.Property(x => x.PasswordResetTokenHash).HasColumnName("password_reset_token_hash").HasMaxLength(128);
+        user.Property(x => x.PasswordResetExpiresOn).HasColumnName("password_reset_expires_on");
+        user.Property(x => x.PasswordResetIssuedOn).HasColumnName("password_reset_issued_on");
+        user.Property(x => x.AcceptedOn).HasColumnName("accepted_on");
+        user.Property(x => x.LastLoginOn).HasColumnName("last_login_on");
+        user.Property(x => x.CreatedOn).HasColumnName("created_on");
+        user.Property(x => x.UpdatedOn).HasColumnName("updated_on");
+        user.Property(x => x.IsDeleted).HasColumnName("is_deleted");
+        user.Property(x => x.DeletedOn).HasColumnName("deleted_on");
+        // One live user per email in a tenant; deleted users keep their row and free the email.
+        user.HasIndex(x => new { x.TenantId, x.NormalizedEmail }).IsUnique()
+            .HasFilter(Database.IsSqlServer() ? "is_deleted = 0" : "is_deleted = false").HasDatabaseName("ux_bold_users_tenant_email");
+        user.HasIndex(x => x.InvitationTokenHash).HasDatabaseName("ix_bold_users_invitation_token_hash");
+        user.HasIndex(x => x.PasswordResetTokenHash).HasDatabaseName("ix_bold_users_password_reset_token_hash");
+
+        var session = modelBuilder.Entity<AuthSession>();
+        session.ToTable("bold_auth_sessions");
+        session.HasKey(x => x.Id).HasName("pk_bold_auth_sessions");
+        session.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+        session.Property(x => x.TenantId).HasColumnName("tenant_id");
+        session.Property(x => x.UserId).HasColumnName("user_id");
+        session.Property(x => x.TokenHash).HasColumnName("token_hash").HasMaxLength(128).IsRequired();
+        session.Property(x => x.CreatedOn).HasColumnName("created_on");
+        session.Property(x => x.ExpiresOn).HasColumnName("expires_on");
+        session.Property(x => x.Revoked).HasColumnName("revoked");
+        session.HasIndex(x => x.TokenHash).IsUnique().HasDatabaseName("ux_bold_auth_sessions_token_hash");
+        session.HasIndex(x => x.UserId).HasDatabaseName("ix_bold_auth_sessions_user_id");
+
+        var adminAudit = modelBuilder.Entity<AdminAuditEventRow>();
+        adminAudit.ToTable("bold_admin_audit_events");
+        adminAudit.HasKey(x => x.Sequence).HasName("pk_bold_admin_audit_events");
+        adminAudit.Property(x => x.Sequence).HasColumnName("sequence").ValueGeneratedOnAdd();
+        adminAudit.Property(x => x.Id).HasColumnName("id");
+        adminAudit.Property(x => x.TenantId).HasColumnName("tenant_id");
+        adminAudit.Property(x => x.OccurredOn).HasColumnName("occurred_on");
+        adminAudit.Property(x => x.Category).HasColumnName("category").HasMaxLength(32).IsRequired();
+        adminAudit.Property(x => x.Action).HasColumnName("action").HasMaxLength(200).IsRequired();
+        adminAudit.Property(x => x.ActorUserId).HasColumnName("actor_user_id");
+        adminAudit.Property(x => x.ActorName).HasColumnName("actor_name").HasMaxLength(200).IsRequired();
+        adminAudit.Property(x => x.TargetType).HasColumnName("target_type").HasMaxLength(64).IsRequired();
+        adminAudit.Property(x => x.TargetId).HasColumnName("target_id").HasMaxLength(200);
+        adminAudit.Property(x => x.TargetName).HasColumnName("target_name").HasMaxLength(500).IsRequired();
+        adminAudit.Property(x => x.Details).HasColumnName("details");
+        adminAudit.HasIndex(x => x.Id).IsUnique().HasDatabaseName("ux_bold_admin_audit_events_id");
+        adminAudit.HasIndex(x => new { x.TenantId, x.OccurredOn }).HasDatabaseName("ix_bold_admin_audit_events_tenant_occurred");
 
     }
 }

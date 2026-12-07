@@ -66,6 +66,14 @@ internal sealed class PlaceholderAuthenticationHandler : AuthenticationHandler<A
             }
         }
 
+        foreach (var permission in BoldIdp.Application.Identity.DocumentPermissions.All)
+        {
+            if (string.IsNullOrWhiteSpace(requestedPermissions) || requestedPermissions.Split(',', StringSplitOptions.TrimEntries).Contains(permission))
+            {
+                claims.Add(new Claim(BoldIdp.Application.Identity.DocumentPermissions.ClaimType, permission));
+            }
+        }
+
         foreach (var permission in BoldIdp.Application.Identity.AnalyticsPermissions.All)
         {
             if (string.IsNullOrWhiteSpace(requestedPermissions) || requestedPermissions.Split(',', StringSplitOptions.TrimEntries).Contains(permission))

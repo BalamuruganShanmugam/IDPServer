@@ -23,6 +23,51 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("BoldIdp.Application.Identity.AuthSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_on");
+
+                    b.Property<DateTimeOffset>("ExpiresOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("expires_on");
+
+                    b.Property<bool>("Revoked")
+                        .HasColumnType("bit")
+                        .HasColumnName("revoked");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .HasColumnName("token_hash");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_bold_auth_sessions");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_bold_auth_sessions_token_hash");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_bold_auth_sessions_user_id");
+
+                    b.ToTable("bold_auth_sessions", (string)null);
+                });
+
             modelBuilder.Entity("BoldIdp.Domain.DocumentContext", b =>
                 {
                     b.Property<Guid>("Id")
@@ -712,6 +757,117 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                     b.ToTable("bold_export_jobs", (string)null);
                 });
 
+            modelBuilder.Entity("BoldIdp.Domain.Identity.TenantUser", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("AcceptedOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("accepted_on");
+
+                    b.Property<DateTimeOffset>("CreatedOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_on");
+
+                    b.Property<DateTimeOffset?>("DeletedOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("deleted_on");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)")
+                        .HasColumnName("email");
+
+                    b.Property<DateTimeOffset?>("InvitationExpiresOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("invitation_expires_on");
+
+                    b.Property<string>("InvitationTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .HasColumnName("invitation_token_hash");
+
+                    b.Property<DateTimeOffset?>("InvitedOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("invited_on");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<DateTimeOffset?>("LastLoginOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("last_login_on");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NormalizedEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)")
+                        .HasColumnName("normalized_email");
+
+                    b.Property<string>("PasswordHash")
+                        .HasMaxLength(512)
+                        .HasColumnType("nvarchar(512)")
+                        .HasColumnName("password_hash");
+
+                    b.Property<DateTimeOffset?>("PasswordResetExpiresOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("password_reset_expires_on");
+
+                    b.Property<DateTimeOffset?>("PasswordResetIssuedOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("password_reset_issued_on");
+
+                    b.Property<string>("PasswordResetTokenHash")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .HasColumnName("password_reset_token_hash");
+
+                    b.Property<string>("Roles")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("roles_json");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_on");
+
+                    b.HasKey("Id")
+                        .HasName("pk_bold_users");
+
+                    b.HasIndex("InvitationTokenHash")
+                        .HasDatabaseName("ix_bold_users_invitation_token_hash");
+
+                    b.HasIndex("PasswordResetTokenHash")
+                        .HasDatabaseName("ix_bold_users_password_reset_token_hash");
+
+                    b.HasIndex("TenantId", "NormalizedEmail")
+                        .IsUnique()
+                        .HasDatabaseName("ux_bold_users_tenant_email")
+                        .HasFilter("is_deleted = 0");
+
+                    b.ToTable("bold_users", (string)null);
+                });
+
             modelBuilder.Entity("BoldIdp.Domain.Integrations.EnvironmentVariable", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1319,6 +1475,83 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                         .HasDatabaseName("ix_bold_reviews_tenant_status_updated");
 
                     b.ToTable("bold_reviews", (string)null);
+                });
+
+            modelBuilder.Entity("BoldIdp.Infrastructure.Persistence.AdminAuditEventRow", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("sequence");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Sequence"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("action");
+
+                    b.Property<string>("ActorName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("actor_name");
+
+                    b.Property<Guid?>("ActorUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("actor_user_id");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasColumnName("category");
+
+                    b.Property<string>("Details")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("details");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("OccurredOn")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("occurred_on");
+
+                    b.Property<string>("TargetId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("target_id");
+
+                    b.Property<string>("TargetName")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("target_name");
+
+                    b.Property<string>("TargetType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("target_type");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Sequence")
+                        .HasName("pk_bold_admin_audit_events");
+
+                    b.HasIndex("Id")
+                        .IsUnique()
+                        .HasDatabaseName("ux_bold_admin_audit_events_id");
+
+                    b.HasIndex("TenantId", "OccurredOn")
+                        .HasDatabaseName("ix_bold_admin_audit_events_tenant_occurred");
+
+                    b.ToTable("bold_admin_audit_events", (string)null);
                 });
 
             modelBuilder.Entity("BoldIdp.Infrastructure.Persistence.ApiIdempotencyRow", b =>

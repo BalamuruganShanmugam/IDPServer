@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json.Serialization;
 using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Identity;
+using BoldIdp.Application.Reviews.Authorization;
 using BoldIdp.Application.Reviews.Contracts;
 using BoldIdp.Application.Reviews.Errors;
 using BoldIdp.Application.Reviews.Validation;
@@ -127,7 +129,8 @@ public sealed record ReviewQueueCriteria(
     string? SortBy,
     bool Descending,
     int Page,
-    int PageSize);
+    int PageSize,
+    IReadOnlyCollection<string>? SchemaNames = null);
 
 public sealed record ReviewQueuePage(IReadOnlyList<Review> Items, int Total);
 
@@ -180,8 +183,13 @@ public static class ReviewQueueOrdering
 public sealed class GetReviewQueueQueryHandler : IRequestHandler<GetReviewQueueQuery, ReviewQueueResponse>
 {
     private readonly IReviewRepository _reviews;
+    private readonly ICallerSchemaScope? _scope;
 
-    public GetReviewQueueQueryHandler(IReviewRepository reviews) => _reviews = reviews;
+    public GetReviewQueueQueryHandler(IReviewRepository reviews, ICallerSchemaScope? scope = null)
+    {
+        _reviews = reviews;
+        _scope = scope;
+    }
 
     public async Task<ReviewQueueResponse> Handle(GetReviewQueueQuery request, CancellationToken cancellationToken)
     {
@@ -209,7 +217,8 @@ public sealed class GetReviewQueueQueryHandler : IRequestHandler<GetReviewQueueQ
             request.SortBy?.ToLowerInvariant(),
             !string.Equals(request.SortDirection, "asc", StringComparison.OrdinalIgnoreCase),
             request.Page,
-            request.PageSize);
+            request.PageSize,
+            _scope is null ? null : (await _scope.ForAsync(ReviewPermissions.Read, cancellationToken)).Names);
 
         var result = await _reviews.QueryQueueAsync(request.TenantId, criteria, cancellationToken);
         var page = result.Items.Select(r => ToItem(r, now)).ToList();
@@ -224,6 +233,12 @@ public sealed class GetReviewQueueQueryHandler : IRequestHandler<GetReviewQueueQ
 /// <summary>Filter semantics shared by the queue and the statistics (§2.9: counts equal queue totals).</summary>
 public static class ReviewQueueFilter
 {
+    /// <summary>FR-011.1: only reviews whose schema the caller may read; null means all schemas.</summary>
+    public static IEnumerable<Review> InSchemas(IEnumerable<Review> source, IReadOnlyCollection<string>? schemaNames) =>
+        schemaNames is null
+            ? source
+            : source.Where(r => r.SchemaName is not null && schemaNames.Contains(r.SchemaName, StringComparer.OrdinalIgnoreCase));
+
     public static IEnumerable<Review> Apply(
         IEnumerable<Review> source,
         IReadOnlyCollection<ReviewStatus> statuses,
@@ -279,11 +294,18 @@ public sealed class GetReviewStatsQueryHandler : IRequestHandler<GetReviewStatsQ
 {
     private readonly IReviewRepository _reviews;
 
-    public GetReviewStatsQueryHandler(IReviewRepository reviews) => _reviews = reviews;
+    private readonly ICallerSchemaScope? _scope;
+
+    public GetReviewStatsQueryHandler(IReviewRepository reviews, ICallerSchemaScope? scope = null)
+    {
+        _reviews = reviews;
+        _scope = scope;
+    }
 
     public async Task<ReviewStatsResponse> Handle(GetReviewStatsQuery request, CancellationToken cancellationToken)
     {
-        var data = await _reviews.GetStatsAsync(request.TenantId, cancellationToken);
+        var schemaNames = _scope is null ? null : (await _scope.ForAsync(ReviewPermissions.Read, cancellationToken)).Names;
+        var data = await _reviews.GetStatsAsync(request.TenantId, schemaNames, cancellationToken);
 
         var byStatus = Enum.GetValues<ReviewStatus>().ToDictionary(s => s.ToString(), s => data.ByStatus.GetValueOrDefault(s));
         // A review counts under every reason that applies to it, matching the queue's `reason` filter.

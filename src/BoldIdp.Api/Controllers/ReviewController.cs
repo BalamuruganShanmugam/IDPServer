@@ -1,6 +1,7 @@
 using Asp.Versioning;
 using BoldIdp.Api.Services;
 using BoldIdp.Application.Documents;
+using BoldIdp.Application.Reviews.Authorization;
 using BoldIdp.Contracts.Documents;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -12,7 +13,7 @@ namespace BoldIdp.Api.Controllers;
 /// Exposes document review workflow endpoints.
 /// </summary>
 [ApiController]
-[Authorize(Roles = "Reviewer,TenantAdmin")]
+[Authorize(Policy = ReviewPermissions.Read)]
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/documents/{documentId:guid}/review")]
 public sealed class ReviewWorkflowController : ControllerBase
@@ -60,6 +61,7 @@ public sealed class ReviewWorkflowController : ControllerBase
     /// Updates the editable review fields for a document.
     /// </summary>
     [HttpPost("fields")]
+    [Authorize(Policy = ReviewPermissions.Work)]
     [ProducesResponseType(typeof(DocumentReviewDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -88,6 +90,7 @@ public sealed class ReviewWorkflowController : ControllerBase
     /// Saves a review draft.
     /// </summary>
     [HttpPost("save")]
+    [Authorize(Policy = ReviewPermissions.Work)]
     [ProducesResponseType(typeof(DocumentReviewDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -116,6 +119,7 @@ public sealed class ReviewWorkflowController : ControllerBase
     /// Approves a document review.
     /// </summary>
     [HttpPost("approve")]
+    [Authorize(Policy = ReviewPermissions.Work)]
     [ProducesResponseType(typeof(DocumentReviewDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -144,6 +148,7 @@ public sealed class ReviewWorkflowController : ControllerBase
     /// Rejects a document review.
     /// </summary>
     [HttpPost("reject")]
+    [Authorize(Policy = ReviewPermissions.Work)]
     [ProducesResponseType(typeof(DocumentReviewDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

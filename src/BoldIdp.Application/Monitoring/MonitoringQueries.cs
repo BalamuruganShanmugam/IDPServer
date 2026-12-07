@@ -85,9 +85,9 @@ public sealed class AnalyticsQueryHandlers :
     private readonly IMonitoringReadStore _store;
     private readonly TimeProvider _time;
 
-    public AnalyticsQueryHandlers(IMonitoringReadStore store, TimeProvider time)
+    public AnalyticsQueryHandlers(IMonitoringReadStore store, TimeProvider time, BoldIdp.Application.Identity.ICallerPrincipalAccessor? caller = null, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
-        _store = store;
+        _store = caller is null || scope is null ? store : new ScopedMonitoringReadStore(store, caller, scope);
         _time = time;
     }
 
@@ -100,7 +100,7 @@ public sealed class AnalyticsQueryHandlers :
         var previous = period.Previous;
         var today = MonitoringPeriod.Ending(now, 1, TimeInterval.Day);
 
-        var received = await _store.CountReceivedAsync(request.TenantId, today.Previous.From, today.To, TimeInterval.Day, cancellationToken);
+        var received = await _store.CountReceivedAsync(request.TenantId, today.Previous.From, today.To, TimeInterval.Day, cancellationToken: cancellationToken);
         var finished = await _store.GetFinishedAsync(request.TenantId, previous.From, period.To, cancellationToken);
         var reviews = await _store.GetDecidedReviewsAsync(request.TenantId, Min(previous.From, now.AddDays(-7)), period.To, cancellationToken);
         var live = await _store.CountLiveDocumentsAsync(request.TenantId, cancellationToken);
@@ -145,7 +145,7 @@ public sealed class AnalyticsQueryHandlers :
 
         IReadOnlyDictionary<DateTimeOffset, double> values = metric switch
         {
-            "documents" => (await _store.CountReceivedAsync(request.TenantId, period.From, period.To, period.Interval, cancellationToken)).ToDictionary(x => x.Key, x => (double)x.Value),
+            "documents" => (await _store.CountReceivedAsync(request.TenantId, period.From, period.To, period.Interval, cancellationToken: cancellationToken)).ToDictionary(x => x.Key, x => (double)x.Value),
             "stp" => await StpSeriesAsync(request.TenantId, period, cancellationToken),
             _ => RunSeries(metric, await _store.GetProcessingRunsAsync(request.TenantId, period.From, period.To, cancellationToken), period, now)
         };
@@ -184,7 +184,7 @@ public sealed class AnalyticsQueryHandlers :
         var period = MonitoringRanges.Parse(request.Range, "day", _time.GetUtcNow(), errors, allowHours: false);
         MonitoringRanges.ThrowIfAny(errors);
 
-        var counts = (await _store.CountSourcesAsync(request.TenantId, period.From, period.To, cancellationToken))
+        var counts = (await _store.CountSourcesAsync(request.TenantId, period.From, period.To, cancellationToken: cancellationToken))
             .GroupBy(x => MetricDefinitions.SourceOf(x.Key))
             .Select(g => (Source: g.Key, Count: g.Sum(x => x.Value)))
             .ToArray();
@@ -309,9 +309,9 @@ public sealed class MonitorQueryHandlers :
     private readonly TimeProvider _time;
     private readonly MonitoringOptions _options;
 
-    public MonitorQueryHandlers(IMonitoringReadStore store, ISchemaPackageRepository packages, TimeProvider time, IOptions<MonitoringOptions> options)
+    public MonitorQueryHandlers(IMonitoringReadStore store, ISchemaPackageRepository packages, TimeProvider time, IOptions<MonitoringOptions> options, BoldIdp.Application.Identity.ICallerPrincipalAccessor? caller = null, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
-        _store = store;
+        _store = caller is null || scope is null ? store : new ScopedMonitoringReadStore(store, caller, scope);
         _packages = packages;
         _time = time;
         _options = options.Value;
@@ -326,7 +326,7 @@ public sealed class MonitorQueryHandlers :
             if (MetricDefinitions.StageOf(row.Status, row.Stage) is { } stage) counts[stage] += row.Count;
         }
 
-        counts[PipelineStage.Export] = await _store.CountPendingExportsAsync(request.TenantId, cancellationToken);
+        counts[PipelineStage.Export] = await _store.CountPendingExportsAsync(request.TenantId, cancellationToken: cancellationToken);
         return counts.OrderBy(x => x.Key).Select(x => new PipelineStageCountDto(x.Key.ToString(), x.Value)).ToArray();
     }
 
@@ -342,6 +342,7 @@ public sealed class MonitorQueryHandlers :
         var finished = await _store.GetFinishedAsync(request.TenantId, week.From, week.To, cancellationToken);
         var reviews = await _store.GetDecidedReviewsAsync(request.TenantId, week.From, week.To, cancellationToken);
         var schemas = (await _packages.ListAsync(false, cancellationToken)).Where(p => p.Package.Enabled).Select(p => p.Package.SchemaName)
+            .Where(name => _store is not ScopedMonitoringReadStore scoped || scoped.Covers(name))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
 
         static bool Same(string? a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

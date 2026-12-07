@@ -48,30 +48,21 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
 
     public ClassificationResult Classify(NormalizedExtractionResult? extraction)
     {
-        var rawText = BuildText(extraction);
-        var haystack = Normalize(rawText);
+        var haystack = Normalize(BuildText(extraction));
         var present = PresentFieldKeys(extraction);
-        var scored = new List<(string Type, string Schema, double Score, double Threshold, bool AutoAssign, int UntickedMatches, bool IsCustom)>();
+        var scored = new List<(string Type, string Schema, double Score, double Threshold, bool AutoAssign)>();
 
         foreach (var package in _source.GetAll().Where(p => p.Enabled))
         {
             var type = VocabularyNormalizer.Normalize(package.DocumentType);
             if (type == VocabularyNormalizer.Unknown) continue;
 
-            var score = Score(package, haystack, rawText, present);
-            var unticked = UntickedFieldMatches(package, present);
-            var isCustom = package.Metadata.Source != BoldIdp.Domain.SchemaPackages.SchemaSource.System;
-            scored.Add((type, package.SchemaName, score, ClassifierDefinitionChecks.EffectiveThreshold(package.Classifier.Threshold, _options.MinConfidence), package.Classifier.AutoAssignSchema, unticked, isCustom));
+            var score = Score(package.Classifier, haystack, present);
+            scored.Add((type, package.SchemaName, score, ClassifierDefinitionChecks.EffectiveThreshold(package.Classifier.Threshold, _options.MinConfidence), package.Classifier.AutoAssignSchema));
         }
 
-        // Stable order: score desc, then custom over built-in, then non-ticked schema field matches desc, then type name.
-        var ranked = scored
-            .Where(s => s.Score > 0)
-            .OrderByDescending(s => s.Score)
-            .ThenByDescending(s => s.IsCustom)
-            .ThenByDescending(s => s.UntickedMatches)
-            .ThenBy(s => s.Type, StringComparer.Ordinal)
-            .ToList();
+        // Stable order: score desc, then type name, so ties are deterministic regardless of source order.
+        var ranked = scored.Where(s => s.Score > 0).OrderByDescending(s => s.Score).ThenBy(s => s.Type, StringComparer.Ordinal).ToList();
         var winner = ranked.FirstOrDefault(s => s.Score >= s.Threshold - 1e-9);
 
         if (winner == default)
@@ -98,47 +89,43 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
 
     private static string FieldKey(string? name) => Regex.Replace(name ?? string.Empty, @"[^\p{L}\p{N}]+", string.Empty).ToLowerInvariant();
 
-    private static int UntickedFieldMatches(BoldIdp.Domain.SchemaPackages.SchemaPackage package, HashSet<string> presentFields)
-    {
-        var ticked = package.Classifier.ClassificationFields.Where(f => f.Enabled).Select(f => FieldKey(f.FieldName)).ToHashSet();
-        return package.Schema.Fields.Count(f => !ticked.Contains(FieldKey(f.Name)) && presentFields.Contains(FieldKey(f.Name)));
-    }
-
     // Fields the provider extracted with a non-empty value, keyed without spaces or punctuation ("Invoice Number" and InvoiceNumber match).
     private static HashSet<string> PresentFieldKeys(NormalizedExtractionResult? e) =>
         e is null
             ? []
             : e.Fields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).Select(f => FieldKey(f.Name)).Where(k => k.Length > 0).ToHashSet();
 
-    private static double Score(BoldIdp.Domain.SchemaPackages.SchemaPackage package, string haystack, string rawText, HashSet<string> presentFields)
+    private static double Score(ClassifierDefinition c, string haystack, HashSet<string> presentFields)
     {
-        var c = package.Classifier;
-        var required = package.Schema.Fields.Where(f => f.Required).Select(f => FieldKey(f.Name)).ToHashSet();
-        double matched = 0, total = 0, weak = 0;
+        double strong = 0, weak = 0;
 
-        // Enabled classification fields: required schema fields count double, others count 1.
+        // Enabled classification fields are signals when the field was actually extracted; High counts more than Low.
         foreach (var field in c.ClassificationFields)
-        {
-            if (!field.Enabled) continue;
-            var w = required.Contains(FieldKey(field.FieldName)) ? 2.0 : 1.0;
-            total += w;
-            if (presentFields.Contains(FieldKey(field.FieldName))) matched += w;
-        }
+            if (field.Enabled && presentFields.Contains(FieldKey(field.FieldName))) strong += field.Contribution;
 
-        // Keywords: non-weak keywords count 1 toward total & matched; weak terms stay capped as supporting evidence.
         foreach (var k in c.Keywords)
         {
-            var term = k.Term.Trim();
-            var isWeak = WeakTerms.Contains(term);
-            if (!isWeak) total += 1.0;
-            if (!ContainsPhrase(haystack, Normalize(term))) continue;
-            if (isWeak) weak = Math.Max(weak, 0.3);
-            else matched += 1.0;
+            if (!ContainsPhrase(haystack, Normalize(k.Term))) continue;
+            var w = k.Weight ?? DefaultSignalWeight;
+            if (WeakTerms.Contains(k.Term.Trim())) weak = Math.Max(weak, Math.Min(w, 0.3));
+            else strong += w;
+        }
+
+        foreach (var phrase in c.ExamplePhrases)
+            if (ContainsPhrase(haystack, Normalize(phrase))) strong += StrongSignalWeight;
+
+        foreach (var pattern in c.RegexPatterns)
+        {
+            try
+            {
+                if (Regex.IsMatch(haystack, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout)) strong += StrongSignalWeight;
+            }
+            catch (ArgumentException) { }
+            catch (RegexMatchTimeoutException) { }
         }
 
         // Weak evidence only counts once at least one strong signal exists.
-        if (matched <= 0 || total <= 0) return 0.0;
-        return Math.Min(1.0, (matched + weak) / total);
+        return strong > 0 ? strong + weak : 0.0;
     }
 
     private static string BuildText(NormalizedExtractionResult? e)

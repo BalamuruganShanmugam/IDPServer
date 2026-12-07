@@ -545,21 +545,6 @@ public sealed class BackgroundDocumentProcessorTests
         Assert.Equal("1.0", doc.SchemaVersion);
     }
 
-    [Fact]
-    public async Task Auto_Assign_Off_Keeps_The_Type_But_Persists_The_Fallback_Schema()
-    {
-        var (doc, _, _) = await RunAsync("a.pdf", "application/pdf", "Invoice", "Invoice Number: 1", new KeywordEngine { MatchedSchema = "Document Classifier" });
-        Assert.Equal("Invoice", doc.DocumentType);
-        Assert.Equal("Document Classifier", doc.SchemaName);
-    }
-
-    [Fact]
-    public async Task Auto_Assign_On_Persists_The_Type_Schema()
-    {
-        var (doc, _, _) = await RunAsync("a.pdf", "application/pdf", "Invoice", "Invoice Number: 1", new KeywordEngine { MatchedSchema = "Invoice Processing" });
-        Assert.Equal("Invoice Processing", doc.SchemaName);
-    }
-
     // ---- WP002: persisted classification metadata ----
 
     [Fact]
@@ -958,7 +943,6 @@ public sealed class BackgroundDocumentProcessorTests
     {
         public int Calls;
         public bool Throw;
-        public string? MatchedSchema;
         public NormalizedExtractionResult? LastInput;
 
         public ClassificationResult Classify(NormalizedExtractionResult? extraction)
@@ -969,7 +953,7 @@ public sealed class BackgroundDocumentProcessorTests
             var text = extraction?.Text ?? string.Empty;
             var type = text.Contains("Invoice Number", StringComparison.OrdinalIgnoreCase) ? "Invoice"
                 : text.Contains("PO Number", StringComparison.OrdinalIgnoreCase) ? "Purchase Order" : "Unknown";
-            return new ClassificationResult(Guid.Empty, type, type == "Unknown" ? 0m : 0.9m, "Test", "1", "Classified", new[] { type }) { MatchedSchema = MatchedSchema ?? string.Empty };
+            return new ClassificationResult(Guid.Empty, type, type == "Unknown" ? 0m : 0.9m, "Test", "1", "Classified", new[] { type });
         }
     }
 

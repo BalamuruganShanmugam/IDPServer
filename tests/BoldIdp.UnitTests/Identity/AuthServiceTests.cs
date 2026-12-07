@@ -53,11 +53,11 @@ public sealed class AuthServiceTests
 
     public static TheoryData<UserRole, string[]> RolePermissions => new()
     {
-        { UserRole.TenantAdmin, new[] { "Admin.Audit.Read", "Admin.Users.Manage", "Analytics.Read", "Integrations.Manage", "Integrations.Read", "Review.Assign", "Review.Audit.Read", "Review.ForceUnlock", "Review.Manage", "Review.Read", "Review.Work", "Schema.Manage", "Schema.Read" } },
+        { UserRole.TenantAdmin, new[] { "Admin.Audit.Read", "Admin.Users.Manage", "Analytics.Read", "Documents.Classify", "Documents.Upload", "Integrations.Manage", "Integrations.Read", "Review.Assign", "Review.Audit.Read", "Review.ForceUnlock", "Review.Manage", "Review.Read", "Review.Work", "Schema.Manage", "Schema.Read" } },
         { UserRole.SchemaDesigner, new[] { "Analytics.Read", "Integrations.Manage", "Integrations.Read", "Schema.Manage", "Schema.Read" } },
-        { UserRole.DocumentProcessor, Array.Empty<string>() },
+        { UserRole.DocumentProcessor, new[] { "Documents.Classify", "Documents.Upload" } },
         { UserRole.ManualReviewOperator, new[] { "Review.Read", "Review.Work" } },
-        { UserRole.ProcessingSupervisor, new[] { "Analytics.Read", "Review.Assign", "Review.Audit.Read", "Review.Read", "Review.Work" } },
+        { UserRole.ProcessingSupervisor, new[] { "Analytics.Read", "Documents.Classify", "Review.Assign", "Review.Audit.Read", "Review.Read", "Review.Work" } },
     };
 
     [Theory]
@@ -146,8 +146,31 @@ public sealed class AuthServiceTests
         var active = await SeedActiveAsync("dis@contoso.example", UserRole.DocumentProcessor);
         active.Disable(Now);
         await _users.SaveAsync(active);
-        await Assert.ThrowsAsync<LoginFailedException>(() => Login("dis@contoso.example"));
+        var wrong = await Assert.ThrowsAsync<LoginFailedException>(() => Login("dis@contoso.example", "wrong1234"));
+        Assert.Equal(UserMessages.LoginFailed, wrong.Message);
         Assert.Equal("Account not active", (await LastEventAsync()).Details);
+    }
+
+    [Fact]
+    public async Task Login_Disabled_User_With_Correct_Password_Gets_Disabled_Message()
+    {
+        var user = await SeedActiveAsync("dis@contoso.example", UserRole.DocumentProcessor);
+        user.Disable(Now);
+        await _users.SaveAsync(user);
+
+        var ex = await Assert.ThrowsAsync<LoginFailedException>(() => Login("dis@contoso.example"));
+        Assert.Equal(UserMessages.AccountDisabled, ex.Message);
+        Assert.Equal("Account disabled", (await LastEventAsync()).Details);
+    }
+
+    [Fact]
+    public void Session_User_Carries_Permission_Scopes()
+    {
+        var user = TenantUser.CreateActive(Tenant, "Priya", "priya@contoso.example",
+            new[] { new RoleAssignment(UserRole.ManualReviewOperator, false, new[] { "pkg_invoice" }), new RoleAssignment(UserRole.ProcessingSupervisor, false, new[] { "pkg_po" }) }, "x", Now);
+        var dto = SessionUserDto.From(user);
+        Assert.Equal(new[] { "pkg_invoice", "pkg_po" }, dto.PermissionScopes["Review.Work"].SchemaIds.ToArray());
+        Assert.Equal(new[] { "pkg_po" }, dto.PermissionScopes["Review.Assign"].SchemaIds.ToArray());
     }
 
     [Fact]

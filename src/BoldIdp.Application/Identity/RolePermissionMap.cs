@@ -8,8 +8,8 @@ namespace BoldIdp.Application.Identity;
 /// <summary>
 /// Which permission claims each role grants. The union over all of a user's roles is used, sorted by permission (ordinal).
 /// TenantAdmin: everything. SchemaDesigner: schemas and integrations. ManualReviewOperator / ProcessingSupervisor: review.
-/// Analytics.Read (Monitor and Analytics): TenantAdmin, SchemaDesigner, ProcessingSupervisor. DocumentProcessor: none
-/// (document endpoints are not permission-gated today).
+/// Analytics.Read (Monitor and Analytics): TenantAdmin, SchemaDesigner, ProcessingSupervisor.
+/// Documents.Upload: TenantAdmin, DocumentProcessor. Documents.Classify: TenantAdmin, DocumentProcessor, ProcessingSupervisor.
 /// </summary>
 public static class RolePermissionMap
 {
@@ -42,6 +42,11 @@ public static class RolePermissionMap
                     }
 
                     set.Add((AnalyticsPermissions.ClaimType, AnalyticsPermissions.Read));
+                    foreach (var p in DocumentPermissions.All)
+                    {
+                        set.Add((DocumentPermissions.ClaimType, p));
+                    }
+
                     break;
                 case UserRole.SchemaDesigner:
                     foreach (var p in SchemaPermissions.All)
@@ -66,8 +71,11 @@ public static class RolePermissionMap
                     set.Add((ReviewPermissions.ClaimType, ReviewPermissions.Assign));
                     set.Add((ReviewPermissions.ClaimType, ReviewPermissions.AuditRead));
                     set.Add((AnalyticsPermissions.ClaimType, AnalyticsPermissions.Read));
+                    set.Add((DocumentPermissions.ClaimType, DocumentPermissions.Classify));
                     break;
                 case UserRole.DocumentProcessor:
+                    set.Add((DocumentPermissions.ClaimType, DocumentPermissions.Upload));
+                    set.Add((DocumentPermissions.ClaimType, DocumentPermissions.Classify));
                     break;
             }
         }

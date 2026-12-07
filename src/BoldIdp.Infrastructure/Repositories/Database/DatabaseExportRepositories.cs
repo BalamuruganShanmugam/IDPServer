@@ -53,10 +53,19 @@ public sealed class DatabaseExportJobRepository : IExportJobRepository
         return await db.ExportJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == exportJobId, cancellationToken);
     }
 
-    public async Task<ExportJobPage> QueryAsync(ExportStatus? status, Guid? documentId, int page, int pageSize, CancellationToken cancellationToken = default)
+    public Task<ExportJobPage> QueryAsync(ExportStatus? status, Guid? documentId, int page, int pageSize, CancellationToken cancellationToken = default) =>
+        QueryAsync(status, documentId, null, page, pageSize, cancellationToken);
+
+    public async Task<ExportJobPage> QueryAsync(ExportStatus? status, Guid? documentId, IReadOnlyCollection<Guid>? documentIds, int page, int pageSize, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
         var query = db.ExportJobs.AsNoTracking().AsQueryable();
+        if (documentIds is not null)
+        {
+            var ids = documentIds.ToArray();
+            query = query.Where(x => ids.Contains(x.DocumentId));
+        }
+
         if (status is { } wanted)
         {
             query = query.Where(x => x.Status == wanted);

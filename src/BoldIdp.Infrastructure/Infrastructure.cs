@@ -88,7 +88,6 @@ public static class DependencyInjection
         services.AddSingleton<IOcrProvider, SyncfusionOcrProvider>();
         services.AddSingleton<BoldIdp.Application.Abstractions.Viewer.IViewerPdfConverter, SyncfusionViewerPdfConverter>();
         services.AddSingleton<IExtractionProvider, SyncfusionDocumentExtractionProvider>();
-        services.AddSingleton<BoldIdp.Application.Processing.IDocumentTypeDetector, SyncfusionDocumentTypeDetector>();
         services.AddSingleton<Bold.IDP.Infrastructure.Storage.Local.LocalDocumentStorageService>();
         services.AddSingleton<Bold.IDP.Infrastructure.Storage.ObjectStoreDocumentStorageService>();
         services.AddSingleton<Bold.IDP.Application.Abstractions.Storage.IDocumentStorageService>(sp => sp.GetRequiredService<Bold.IDP.Infrastructure.Storage.ObjectStoreDocumentStorageService>());
@@ -218,6 +217,10 @@ public static class DependencyInjection
             BoldIdp.Infrastructure.ApiIntake.ApiIntakeInfrastructureRegistration.UseApiIntakeDatabase(services);
             services.AddSingleton<IIntegrationDestinationRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationDestinationRepository>();
             services.AddSingleton<IEnvironmentVariableRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseEnvironmentVariableRepository>();
+            // Users, sign-in sessions and admin audit events survive restarts (replace the in-memory identity stores).
+            services.AddSingleton<BoldIdp.Application.Identity.ITenantUserRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseTenantUserRepository>();
+            services.AddSingleton<BoldIdp.Application.Identity.IAuthSessionStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseAuthSessionStore>();
+            services.AddSingleton<BoldIdp.Application.Identity.IAdminAuditEventRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseAdminAuditEventRepository>();
             services.AddSingleton<BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationSourceRepository>();
             services.AddSingleton<IIntegrationSourceRepository>(sp =>
             {
@@ -794,18 +797,5 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider
         }
 
         return nullCount > 0 || controlCount > sampleLength / 5;
-    }
-}
-
-internal sealed class SyncfusionDocumentTypeDetector : BoldIdp.Application.Processing.IDocumentTypeDetector
-{
-    public BoldIdp.Application.Processing.DocumentTypeDetection Detect(Stream document, IReadOnlyList<BoldIdp.Application.Processing.DetectorTypeDefinition> types)
-    {
-        var extractor = new DataExtractor();
-        var detectedType = extractor.DetectDocumentType(document);
-        var confidence = string.IsNullOrWhiteSpace(detectedType) || string.Equals(detectedType, "Unknown", StringComparison.OrdinalIgnoreCase) ? 0.0 : 1.0;
-        var scores = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        if (confidence > 0.0) scores[detectedType] = confidence;
-        return new BoldIdp.Application.Processing.DocumentTypeDetection(detectedType ?? "Unknown", confidence, scores);
     }
 }

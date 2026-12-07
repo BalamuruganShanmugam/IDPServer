@@ -18,10 +18,15 @@ public interface IExportJobRepository
     /// One page of export jobs, newest first, optionally for one status and/or one document, and the number that match. The database
     /// does the filtering, sorting and paging; the default does it in memory.
     /// </summary>
-    async Task<ExportJobPage> QueryAsync(ExportStatus? status, Guid? documentId, int page, int pageSize, CancellationToken cancellationToken = default)
+    Task<ExportJobPage> QueryAsync(ExportStatus? status, Guid? documentId, int page, int pageSize, CancellationToken cancellationToken = default) =>
+        QueryAsync(status, documentId, null, page, pageSize, cancellationToken);
+
+    /// <summary>As above, limited to <paramref name="documentIds"/> when it is not null (the caller's schema scope, FR-011).</summary>
+    async Task<ExportJobPage> QueryAsync(ExportStatus? status, Guid? documentId, IReadOnlyCollection<Guid>? documentIds, int page, int pageSize, CancellationToken cancellationToken = default)
     {
         var all = (await GetAllAsync(cancellationToken))
             .Where(job => (status is null || job.Status == status) && (documentId is null || job.DocumentId == documentId))
+            .Where(job => documentIds is null || documentIds.Contains(job.DocumentId))
             .OrderByDescending(job => job.CreatedOn)
             .ToList();
         return new ExportJobPage(all.Skip((page - 1) * pageSize).Take(pageSize).ToArray(), all.Count);

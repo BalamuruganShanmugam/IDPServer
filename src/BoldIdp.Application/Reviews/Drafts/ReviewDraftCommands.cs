@@ -152,7 +152,10 @@ public sealed record SaveReviewDraftCommand(
     string? Notes,
     string? RowVersion,
     Guid? CorrelationId = null,
-    IReadOnlyList<RowOperationDto>? RowOperations = null) : IRequest<SaveReviewDraftResponse>;
+    IReadOnlyList<RowOperationDto>? RowOperations = null) : IRequest<SaveReviewDraftResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
 public sealed class SaveReviewDraftCommandValidator : AbstractValidator<SaveReviewDraftCommand>
 {

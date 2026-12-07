@@ -198,7 +198,7 @@ public sealed class DatabaseReviewRepository : IReviewRepository
     public async Task<ReviewQueuePage> QueryQueueAsync(Guid tenantId, ReviewQueueCriteria criteria, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
-        IQueryable<Review> query = db.Reviews.AsNoTracking().Where(x => x.TenantId == tenantId);
+        var query = InSchemas(db.Reviews.AsNoTracking().Where(x => x.TenantId == tenantId), criteria.SchemaNames);
 
         if (criteria.Statuses.Count > 0)
         {
@@ -277,12 +277,27 @@ public sealed class DatabaseReviewRepository : IReviewRepository
         return ordered.ThenBy(x => x.Id);
     }
 
+    // Same rule as ReviewQueueFilter.InSchemas: null is all schemas; a review without a schema is covered only by all.
+    private static IQueryable<Review> InSchemas(IQueryable<Review> source, IReadOnlyCollection<string>? schemaNames)
+    {
+        if (schemaNames is null)
+        {
+            return source;
+        }
+
+        var names = schemaNames.Select(n => n.ToLower()).Distinct().ToArray();
+        return source.Where(x => x.SchemaName != null && names.Contains(x.SchemaName.ToLower()));
+    }
+
     private static string EscapeLike(string value) => value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_").Replace("[", "\\[");
 
-    public async Task<ReviewStatsData> GetStatsAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    public Task<ReviewStatsData> GetStatsAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        GetStatsAsync(tenantId, null, cancellationToken);
+
+    public async Task<ReviewStatsData> GetStatsAsync(Guid tenantId, IReadOnlyCollection<string>? schemaNames, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
-        var rows = db.Reviews.AsNoTracking().Where(x => x.TenantId == tenantId);
+        var rows = InSchemas(db.Reviews.AsNoTracking().Where(x => x.TenantId == tenantId), schemaNames);
 
         var statusCounts = await rows.GroupBy(x => x.ReviewStatus).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(cancellationToken);
         var byStatus = Enum.GetValues<ReviewStatus>().ToDictionary(x => x, x => statusCounts.FirstOrDefault(c => c.Key == x)?.Count ?? 0);

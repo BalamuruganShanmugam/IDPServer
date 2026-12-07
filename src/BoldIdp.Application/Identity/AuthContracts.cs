@@ -23,7 +23,8 @@ public sealed record SessionUserDto(
     IReadOnlyList<RoleAssignmentDto> RoleAssignments,
     IReadOnlyList<string> Permissions,
     string TenantId,
-    string TenantName)
+    string TenantName,
+    IReadOnlyDictionary<string, PermissionScope> PermissionScopes)
 {
     public static SessionUserDto From(TenantUser user)
     {
@@ -38,7 +39,8 @@ public sealed record SessionUserDto(
             user.Roles.Select(RoleAssignmentDto.From).ToArray(),
             RolePermissionMap.PermissionsFor(roles),
             user.TenantId.ToString(),
-            TenantDto.DefaultTenantName);
+            TenantDto.DefaultTenantName,
+            BoldIdp.Application.Identity.PermissionScopes.For(user.Roles));
     }
 }
 
@@ -63,10 +65,14 @@ public sealed record AcceptInvitationRequest
 
 public sealed record AcceptInvitationResponse(string Email);
 
-/// <summary>Any login failure (R18, D-20). Always carries M16.</summary>
+/// <summary>Any login failure (R18, D-20). Carries M16, or the disabled message once the correct password was given (D-02).</summary>
 public sealed class LoginFailedException : Exception
 {
     public LoginFailedException() : base(UserMessages.LoginFailed)
+    {
+    }
+
+    public LoginFailedException(string message) : base(message)
     {
     }
 }

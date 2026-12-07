@@ -34,12 +34,12 @@ public sealed class DatabaseMonitoringReadStore : IMonitoringReadStore
         return rows.Select(x => new LiveDocumentCount(x.Status, x.CurrentStage, x.SchemaName, x.Count)).ToArray();
     }
 
-    public async Task<IReadOnlyDictionary<DateTimeOffset, int>> CountReceivedAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, TimeInterval interval, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyDictionary<DateTimeOffset, int>> CountReceivedAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, TimeInterval interval, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
         var (start, end) = (from.UtcDateTime, to.UtcDateTime);
         var hourly = interval == TimeInterval.Hour;
-        var rows = await db.Documents.AsNoTracking()
+        var rows = await InSchemas(db.Documents.AsNoTracking(), schemaNames)
             .Where(x => x.TenantId == tenantId && x.CreatedAt >= start && x.CreatedAt < end)
             .GroupBy(x => new { x.CreatedAt.Year, x.CreatedAt.Month, x.CreatedAt.Day, Hour = hourly ? x.CreatedAt.Hour : 0 })
             .Select(g => new { g.Key.Year, g.Key.Month, g.Key.Day, g.Key.Hour, Count = g.Count() })
@@ -47,11 +47,11 @@ public sealed class DatabaseMonitoringReadStore : IMonitoringReadStore
         return rows.ToDictionary(x => new DateTimeOffset(x.Year, x.Month, x.Day, x.Hour, 0, 0, TimeSpan.Zero), x => x.Count);
     }
 
-    public async Task<IReadOnlyDictionary<string, int>> CountSourcesAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyDictionary<string, int>> CountSourcesAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
         var (start, end) = (from.UtcDateTime, to.UtcDateTime);
-        var rows = await db.Documents.AsNoTracking()
+        var rows = await InSchemas(db.Documents.AsNoTracking(), schemaNames)
             .Where(x => x.TenantId == tenantId && x.CreatedAt >= start && x.CreatedAt < end)
             .GroupBy(x => x.SourceSystem)
             .Select(g => new { Source = g.Key, Count = g.Count() })
@@ -107,16 +107,28 @@ public sealed class DatabaseMonitoringReadStore : IMonitoringReadStore
         return rows.Select(x => new ProcessingRunRow(x.DocumentId, x.SchemaName, x.CreatedAtUtc, x.Done ? x.UpdatedAtUtc : null)).ToArray();
     }
 
-    public async Task<int> CountPendingExportsAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    public async Task<int> CountPendingExportsAsync(Guid tenantId, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
         var pending = MonitoringFacts.PendingExportStatuses;
         return await (
                 from exportJob in db.ExportJobs.AsNoTracking()
-                join document in db.Documents.AsNoTracking() on exportJob.DocumentId equals document.Id
+                join document in InSchemas(db.Documents.AsNoTracking(), schemaNames) on exportJob.DocumentId equals document.Id
                 where document.TenantId == tenantId && pending.Contains(exportJob.Status)
                 select exportJob.Id)
             .CountAsync(cancellationToken);
+    }
+
+    // Same rule as MonitoringFacts.InSchemas, in SQL: null is all; documents not yet classified are always kept.
+    private static IQueryable<DocumentContext> InSchemas(IQueryable<DocumentContext> source, IReadOnlyCollection<string>? schemaNames)
+    {
+        if (schemaNames is null)
+        {
+            return source;
+        }
+
+        var names = schemaNames.Select(n => n.ToLower()).Distinct().ToArray();
+        return source.Where(x => x.SchemaName == null || names.Contains(x.SchemaName.ToLower()));
     }
 
     public async Task<IReadOnlyList<DocumentEventRow>> GetDocumentEventsAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<string> actions, CancellationToken cancellationToken = default)

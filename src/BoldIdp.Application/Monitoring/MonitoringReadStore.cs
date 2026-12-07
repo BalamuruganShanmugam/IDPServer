@@ -40,10 +40,11 @@ public interface IMonitoringReadStore
     Task<IReadOnlyList<LiveDocumentCount>> CountLiveDocumentsAsync(Guid tenantId, CancellationToken cancellationToken = default);
 
     /// <summary>Documents received in [from, to), by bucket start.</summary>
-    Task<IReadOnlyDictionary<DateTimeOffset, int>> CountReceivedAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, TimeInterval interval, CancellationToken cancellationToken = default);
+    /// <remarks><paramref name="schemaNames"/>: null counts every document; otherwise only those schemas plus documents not yet classified.</remarks>
+    Task<IReadOnlyDictionary<DateTimeOffset, int>> CountReceivedAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, TimeInterval interval, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default);
 
     /// <summary>Raw intake source values of documents received in [from, to).</summary>
-    Task<IReadOnlyDictionary<string, int>> CountSourcesAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default);
+    Task<IReadOnlyDictionary<string, int>> CountSourcesAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<FinishedDocumentRow>> GetFinishedAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default);
 
@@ -53,7 +54,7 @@ public interface IMonitoringReadStore
     Task<IReadOnlyList<ProcessingRunRow>> GetProcessingRunsAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default);
 
     /// <summary>Exports of the tenant's documents that are not delivered yet (pending, queued, exporting or retrying).</summary>
-    Task<int> CountPendingExportsAsync(Guid tenantId, CancellationToken cancellationToken = default);
+    Task<int> CountPendingExportsAsync(Guid tenantId, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default);
 
     /// <summary>History entries of documents changed since <paramref name="from"/> whose action is one of <paramref name="actions"/>.</summary>
     Task<IReadOnlyList<DocumentEventRow>> GetDocumentEventsAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<string> actions, CancellationToken cancellationToken = default);
@@ -76,6 +77,10 @@ public static class MonitoringFacts
 
     /// <summary>When a finished document finished: the review decision when there was one, otherwise its last update.</summary>
     public static DateTimeOffset FinishedAt(DocumentContext document) => document.ReviewCompletedAtUtc ?? document.UpdatedAtUtc;
+
+    /// <summary>Schema filter shared by both stores and the scoped store: null is all; an unclassified item (no schema) is always kept.</summary>
+    public static bool InSchemas(string? schemaName, IReadOnlyCollection<string>? schemaNames) =>
+        schemaNames is null || schemaName is null || schemaNames.Contains(schemaName, StringComparer.OrdinalIgnoreCase);
 
     public static DateTimeOffset Utc(DateTime value) => new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
 
@@ -122,15 +127,17 @@ public sealed class RepositoryMonitoringReadStore : IMonitoringReadStore
             .Select(g => new LiveDocumentCount(g.Key.Status, g.Key.CurrentStage, g.Key.SchemaName, g.Count()))
             .ToArray();
 
-    public async Task<IReadOnlyDictionary<DateTimeOffset, int>> CountReceivedAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, TimeInterval interval, CancellationToken cancellationToken = default) =>
+    public async Task<IReadOnlyDictionary<DateTimeOffset, int>> CountReceivedAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, TimeInterval interval, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default) =>
         (await TenantDocumentsAsync(tenantId, cancellationToken))
+            .Where(d => MonitoringFacts.InSchemas(d.SchemaName, schemaNames))
             .Select(d => MonitoringFacts.Utc(d.CreatedAt))
             .Where(at => at >= from && at < to)
             .GroupBy(at => MetricDefinitions.BucketOf(at, interval))
             .ToDictionary(g => g.Key, g => g.Count());
 
-    public async Task<IReadOnlyDictionary<string, int>> CountSourcesAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, CancellationToken cancellationToken = default) =>
+    public async Task<IReadOnlyDictionary<string, int>> CountSourcesAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default) =>
         (await TenantDocumentsAsync(tenantId, cancellationToken))
+            .Where(d => MonitoringFacts.InSchemas(d.SchemaName, schemaNames))
             .Where(d => MonitoringFacts.Utc(d.CreatedAt) >= from && MonitoringFacts.Utc(d.CreatedAt) < to)
             .GroupBy(d => d.SourceSystem ?? string.Empty)
             .ToDictionary(g => g.Key, g => g.Count());
@@ -164,9 +171,9 @@ public sealed class RepositoryMonitoringReadStore : IMonitoringReadStore
             .ToArray();
     }
 
-    public async Task<int> CountPendingExportsAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    public async Task<int> CountPendingExportsAsync(Guid tenantId, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default)
     {
-        var documents = (await TenantDocumentsAsync(tenantId, cancellationToken)).Select(d => d.Id).ToHashSet();
+        var documents = (await TenantDocumentsAsync(tenantId, cancellationToken)).Where(d => MonitoringFacts.InSchemas(d.SchemaName, schemaNames)).Select(d => d.Id).ToHashSet();
         return (await _exports.GetAllAsync(cancellationToken)).Count(e => documents.Contains(e.DocumentId) && MonitoringFacts.PendingExportStatuses.Contains(e.Status));
     }
 

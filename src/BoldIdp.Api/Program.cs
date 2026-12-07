@@ -118,6 +118,7 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<BoldIdp.Application.Reviews.Audit.IAuditRequestContext, BoldIdp.Api.Configuration.HttpAuditRequestContext>();
+builder.Services.AddScoped<BoldIdp.Application.Identity.ICallerPrincipalAccessor, BoldIdp.Api.Configuration.HttpCallerPrincipalAccessor>();
 
 // A bearer token always uses the Session scheme (built-in sign-in). Without one, the development placeholder identity
 // (X-User-* headers) is used only when Identity:AllowPlaceholderAuthentication is true. Read per request so test overrides apply.
@@ -144,7 +145,7 @@ builder.Services.AddAuthentication(options =>
     .AddScheme<AuthenticationSchemeOptions, PlaceholderAuthenticationHandler>(SessionAuthenticationDefaults.PlaceholderScheme, _ => { })
     .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(SessionAuthenticationDefaults.Scheme, _ => { });
 
-builder.Services.AddAuthorization(options => { options.AddReviewPolicies(); options.AddSchemaPolicies(); BoldIdp.Application.EmailIntake.EmailIntakePermissions.AddEmailIntakePolicies(options); BoldIdp.Application.Identity.AdminPermissions.AddAdminPolicies(options); BoldIdp.Application.Identity.AnalyticsPermissions.AddAnalyticsPolicies(options); });
+builder.Services.AddAuthorization(options => { options.AddReviewPolicies(); options.AddSchemaPolicies(); BoldIdp.Application.EmailIntake.EmailIntakePermissions.AddEmailIntakePolicies(options); BoldIdp.Application.Identity.AdminPermissions.AddAdminPolicies(options); BoldIdp.Application.Identity.AnalyticsPermissions.AddAnalyticsPolicies(options); BoldIdp.Application.Identity.DocumentPermissions.AddDocumentPolicies(options); });
 
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live", "ready"])

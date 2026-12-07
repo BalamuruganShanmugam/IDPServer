@@ -68,6 +68,13 @@ public sealed class AuthService
         var actor = new AdminActor(user.Id, user.Name);
         if (!user.CanSignIn)
         {
+            // D-02: the disabled message is shown only to someone who knows the password, so it reveals nothing about which emails exist.
+            if (user.Status == UserStatus.Disabled && user.PasswordHash is not null && _hasher.Verify(request.Password, user.PasswordHash))
+            {
+                await _audit.WriteAsync(AdminAuditActions.LoginFailure, actor, AuditTarget.ForUser(user), "Account disabled", cancellationToken);
+                throw new LoginFailedException(UserMessages.AccountDisabled);
+            }
+
             await _audit.WriteAsync(AdminAuditActions.LoginFailure, actor, AuditTarget.ForUser(user), "Account not active", cancellationToken);
             throw new LoginFailedException();
         }

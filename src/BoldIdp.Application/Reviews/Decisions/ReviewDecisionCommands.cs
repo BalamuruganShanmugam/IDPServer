@@ -41,7 +41,10 @@ public sealed record ApproveReviewCommand(
     IReadOnlyList<ModifiedFieldDto>? ModifiedFields,
     string? Notes,
     string? RowVersion,
-    Guid? CorrelationId = null) : IRequest<ApproveReviewResponse>;
+    Guid? CorrelationId = null) : IRequest<ApproveReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
 public sealed record RejectReviewCommand(
     Guid TenantId,
@@ -52,7 +55,10 @@ public sealed record RejectReviewCommand(
     string? Notes,
     bool RequiresReExtraction,
     string? RowVersion,
-    Guid? CorrelationId = null) : IRequest<RejectReviewResponse>;
+    Guid? CorrelationId = null) : IRequest<RejectReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
 public sealed class ApproveReviewCommandValidator : AbstractValidator<ApproveReviewCommand>
 {

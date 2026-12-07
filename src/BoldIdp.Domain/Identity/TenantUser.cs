@@ -5,6 +5,11 @@ public sealed record ProfileChange(bool NameChanged, bool EmailChanged);
 /// <summary>A user of one tenant (master spec §6). Mutations are serialized by the application's UserMutationGate.</summary>
 public sealed class TenantUser
 {
+    /// <summary>For the database mapping (EF Core) only.</summary>
+    private TenantUser()
+    {
+    }
+
     private TenantUser(Guid id, Guid tenantId, DateTimeOffset now)
     {
         Id = id;

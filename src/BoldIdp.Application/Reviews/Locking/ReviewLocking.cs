@@ -164,9 +164,15 @@ public static class ReviewConcurrencyGuard
     }
 }
 
-public sealed record AcquireReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanManage, Guid? CorrelationId = null) : IRequest<ReviewLockResponse>;
+public sealed record AcquireReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanManage, Guid? CorrelationId = null) : IRequest<ReviewLockResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
-public sealed record ReleaseReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanForceUnlock) : IRequest<Unit>;
+public sealed record ReleaseReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanForceUnlock) : IRequest<Unit>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
 public sealed class AcquireReviewLockCommandValidator : AbstractValidator<AcquireReviewLockCommand>
 {

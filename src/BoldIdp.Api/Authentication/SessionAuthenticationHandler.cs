@@ -52,6 +52,7 @@ internal sealed class SessionAuthenticationHandler : AuthenticationHandler<Authe
         };
         claims.AddRange(user.Roles.Select(r => new Claim(ClaimTypes.Role, r.Role.ToString())));
         claims.AddRange(RolePermissionMap.ClaimsFor(user.Roles.Select(r => r.Role)).Select(c => new Claim(c.ClaimType, c.Permission)));
+        claims.AddRange(PermissionScopes.ToClaims(PermissionScopes.For(user.Roles)));
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
         return AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));

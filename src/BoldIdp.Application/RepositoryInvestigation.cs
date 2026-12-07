@@ -26,7 +26,10 @@ public sealed record GetDocumentFieldsQuery(Guid DocumentId, Guid? TenantId = nu
 
 /// <summary>Review-side entry to the canonical document history: resolves the review's document and delegates to <see cref="GetDocumentHistoryQuery"/>.</summary>
 public sealed record GetReviewHistoryQuery(Guid TenantId, Guid ReviewId, string? Category = null, string? PerformedBy = null, string? EventType = null, DateTime? From = null, DateTime? To = null)
-    : IRequest<IReadOnlyList<DocumentHistoryEventDto>>;
+    : IRequest<IReadOnlyList<DocumentHistoryEventDto>>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.AuditRead;
+}
 
 public sealed class GetReviewHistoryQueryHandler : IRequestHandler<GetReviewHistoryQuery, IReadOnlyList<DocumentHistoryEventDto>>
 {

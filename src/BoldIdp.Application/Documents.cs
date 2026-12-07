@@ -38,7 +38,10 @@ public sealed record GetDocumentRepositoryQuery(Guid? TenantId = null) : IReques
 
 public sealed record GetRecentDocumentsQuery(Guid? TenantId = null, int Limit = 5) : IRequest<ApiResponse<DocumentRepositoryViewDto>>;
 
-public sealed record GetDocumentDetailQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<ApiResponse<DocumentRepositoryDto>>;
+public sealed record GetDocumentDetailQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<ApiResponse<DocumentRepositoryDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
 public sealed record GetDocumentStatusQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentStatusDto?>;
 
@@ -58,15 +61,30 @@ public sealed record GetDocumentViewerMetadataQuery(Guid DocumentId, string? Vie
 
 public sealed record GetDocumentViewerWorkspaceQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentViewerWorkspaceDto>>;
 
-public sealed record GetDocumentReviewQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+public sealed record GetDocumentReviewQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Read;
+}
 
-public sealed record UpdateDocumentReviewFieldsCommand(Guid DocumentId, IReadOnlyCollection<ReviewFieldUpdateRequest> Fields, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+public sealed record UpdateDocumentReviewFieldsCommand(Guid DocumentId, IReadOnlyCollection<ReviewFieldUpdateRequest> Fields, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
-public sealed record SaveDocumentReviewDraftCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+public sealed record SaveDocumentReviewDraftCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
-public sealed record ApproveDocumentReviewCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+public sealed record ApproveDocumentReviewCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
-public sealed record RejectDocumentReviewCommand(Guid DocumentId, string Reason, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>;
+public sealed record RejectDocumentReviewCommand(Guid DocumentId, string Reason, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
 
 public sealed record GetDashboardQuery() : IRequest<ApiResponse<DashboardResponse>>;
 
@@ -569,19 +587,34 @@ public sealed class GetDocumentDetailQueryHandler : IRequestHandler<GetDocumentD
     }
 }
 
+/// <summary>FR-011.5: documents are read by any signed-in user, limited to the schemas any of the caller's roles covers.</summary>
+public static class DocumentScope
+{
+    public static async Task<BoldIdp.Application.Identity.SchemaAccess> ForCallerAsync(BoldIdp.Application.Identity.ICallerSchemaScope? scope, CancellationToken cancellationToken) =>
+        scope is null ? BoldIdp.Application.Identity.SchemaAccess.All : await scope.ForAsync(BoldIdp.Application.Identity.PermissionScopes.Any, cancellationToken);
+
+    /// <summary>A document not yet classified has no schema and stays visible, so an uploader can follow it.</summary>
+    public static bool Covers(BoldIdp.Application.Identity.SchemaAccess access, DocumentContext document) =>
+        string.IsNullOrWhiteSpace(document.SchemaName) || access.Covers(document.SchemaName);
+}
+
 public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery, ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>>
 {
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
-    public GetDocumentsQueryHandler(IDocumentRepository documentRepository)
+    public GetDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
         _documentRepository = documentRepository;
+        _scope = scope;
     }
 
     public async Task<ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>> Handle(GetDocumentsQuery request, CancellationToken cancellationToken)
     {
+        var access = await DocumentScope.ForCallerAsync(_scope, cancellationToken);
         var documents = (await _documentRepository.GetAllAsync(cancellationToken))
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+            .Where(document => DocumentScope.Covers(access, document))
             .Where(document => DocumentInboxSearch.MatchesStatus(document, request.Status))
             .Where(document => string.IsNullOrWhiteSpace(request.Schema) || DocumentInboxSearch.Contains(DocumentMappingProfile.ToRepositoryDto(document).Schema, request.Schema.Trim()))
             .Where(document => string.IsNullOrWhiteSpace(request.Type) || DocumentInboxSearch.Contains(DocumentMappingProfile.ToInboxItemDto(document).DocumentType, request.Type))
@@ -609,17 +642,21 @@ public sealed class GetDocumentRepositoryQueryHandler : IRequestHandler<GetDocum
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
+    private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
-    public GetDocumentRepositoryQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository)
+    public GetDocumentRepositoryQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
         _documentRepository = documentRepository;
         _reviewRepository = reviewRepository;
+        _scope = scope;
     }
 
     public async Task<ApiResponse<DocumentRepositoryViewDto>> Handle(GetDocumentRepositoryQuery request, CancellationToken cancellationToken)
     {
+        var access = await DocumentScope.ForCallerAsync(_scope, cancellationToken);
         var allDocuments = (await _documentRepository.GetAllAsync(cancellationToken))
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+            .Where(document => DocumentScope.Covers(access, document))
             .ToArray();
 
         var reviews = await RepositoryInvestigation.ReviewIdsByDocumentAsync(_reviewRepository, allDocuments, cancellationToken);
@@ -645,17 +682,21 @@ public sealed class GetRecentDocumentsQueryHandler : IRequestHandler<GetRecentDo
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
+    private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
-    public GetRecentDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository)
+    public GetRecentDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
         _documentRepository = documentRepository;
         _reviewRepository = reviewRepository;
+        _scope = scope;
     }
 
     public async Task<ApiResponse<DocumentRepositoryViewDto>> Handle(GetRecentDocumentsQuery request, CancellationToken cancellationToken)
     {
+        var access = await DocumentScope.ForCallerAsync(_scope, cancellationToken);
         var allDocuments = (await _documentRepository.GetAllAsync(cancellationToken))
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+            .Where(document => DocumentScope.Covers(access, document))
             .OrderByDescending(document => document.CreatedAt)
             .ToArray();
 

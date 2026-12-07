@@ -111,7 +111,10 @@ public sealed record ReviewWorkspaceValidationDto(
     IReadOnlyList<ReviewWorkspaceValidationIssueDto> Issues);
 
 /// <summary>Read-only: does not lock, start or otherwise change the review (S-004R §2.2).</summary>
-public sealed record GetReviewWorkspaceQuery(Guid TenantId, Guid? CallerId, Guid ReviewId) : IRequest<ReviewWorkspaceResponse>;
+public sealed record GetReviewWorkspaceQuery(Guid TenantId, Guid? CallerId, Guid ReviewId) : IRequest<ReviewWorkspaceResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Read;
+}
 
 public sealed class GetReviewWorkspaceQueryValidator : AbstractValidator<GetReviewWorkspaceQuery>
 {

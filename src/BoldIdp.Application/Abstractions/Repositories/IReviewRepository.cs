@@ -36,7 +36,7 @@ public interface IReviewRepository
     /// <summary>One page of the review queue. Stores that can filter, sort and page themselves (the database) override this; the default does it in memory.</summary>
     async Task<ReviewQueuePage> QueryQueueAsync(Guid tenantId, ReviewQueueCriteria criteria, CancellationToken cancellationToken = default)
     {
-        var all = await ListAsync(tenantId, null, cancellationToken);
+        var all = ReviewQueueFilter.InSchemas(await ListAsync(tenantId, null, cancellationToken), criteria.SchemaNames);
         var filtered = ReviewQueueFilter.Apply(all, criteria.Statuses, criteria.Reasons, criteria.AssignedTo, criteria.Search, criteria.UpdatedFrom, criteria.UpdatedTo);
         var ordered = ReviewQueueOrdering.Order(filtered, criteria.SortBy, criteria.Descending).ToList();
         var items = ordered.Skip((criteria.Page - 1) * criteria.PageSize).Take(criteria.PageSize).ToList();
@@ -44,9 +44,13 @@ public interface IReviewRepository
     }
 
     /// <summary>Counts and timings for the review statistics screen.</summary>
-    async Task<ReviewStatsData> GetStatsAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    Task<ReviewStatsData> GetStatsAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        GetStatsAsync(tenantId, null, cancellationToken);
+
+    /// <summary>Counts and timings, limited to reviews of the given schemas (null: all schemas).</summary>
+    async Task<ReviewStatsData> GetStatsAsync(Guid tenantId, IReadOnlyCollection<string>? schemaNames, CancellationToken cancellationToken = default)
     {
-        var all = await ListAsync(tenantId, null, cancellationToken);
+        var all = ReviewQueueFilter.InSchemas(await ListAsync(tenantId, null, cancellationToken), schemaNames).ToList();
         var byStatus = Enum.GetValues<ReviewStatus>().ToDictionary(x => x, x => all.Count(r => r.ReviewStatus == x));
         var byReason = Enum.GetValues<ReviewReason>().ToDictionary(x => x, x => all.Count(r => r.ReviewReason == x || r.Reasons.Contains(x)));
         var durations = all

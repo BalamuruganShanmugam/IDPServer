@@ -119,7 +119,7 @@ public sealed class DocumentsController : ControllerBase
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The upload response.</returns>
     [HttpPost("upload")]
-    [Authorize(Roles = "TenantAdmin,DocumentProcessor")]
+    [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Upload)]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(typeof(UploadDocumentResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -181,6 +181,7 @@ public sealed class DocumentsController : ControllerBase
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The updated document classification.</returns>
     [HttpPost("{documentId}/classification/override")]
+    [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
     [ProducesResponseType(typeof(DocumentClassificationDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<DocumentClassificationDto>> OverrideClassification(

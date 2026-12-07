@@ -125,6 +125,17 @@ internal sealed class GlobalExceptionMiddleware
                 await context.Response.WriteAsync(JsonSerializer.Serialize(ApiResponse<string>.Failure("Lifecycle transition rejected.", ex.Message)));
             }
         }
+        catch (BoldIdp.Application.Identity.OutOfScopeException)
+        {
+            // D-06: an object outside the caller's schema scope looks like one that does not exist.
+            if (!context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync(JsonSerializer.Serialize(ApiResponse<string>.Failure("Not found.", "Not found.")));
+            }
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Unhandled exception processing request {Path}", context.Request.Path);

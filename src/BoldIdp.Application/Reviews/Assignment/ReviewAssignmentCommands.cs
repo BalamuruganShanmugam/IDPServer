@@ -25,9 +25,19 @@ public sealed record ReassignReviewResponse(
     DateTime ReassignedAt,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] ReviewStatus ReviewStatus);
 
-public sealed record AssignReviewCommand(Guid TenantId, Guid UserId, Guid ReviewId, Guid ReviewerId, string? Notes, string? RowVersion, Guid? CorrelationId = null) : IRequest<AssignReviewResponse>;
+public sealed record AssignReviewCommand(Guid TenantId, Guid UserId, Guid ReviewId, Guid ReviewerId, string? Notes, string? RowVersion, Guid? CorrelationId = null) : IRequest<AssignReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewAssigneeRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Assign;
 
-public sealed record ReassignReviewCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanManage, Guid ToReviewerId, string? Reason, string? Notes, string? RowVersion, Guid? CorrelationId = null) : IRequest<ReassignReviewResponse>;
+    public Guid AssigneeId => ReviewerId;
+}
+
+public sealed record ReassignReviewCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanManage, Guid ToReviewerId, string? Reason, string? Notes, string? RowVersion, Guid? CorrelationId = null) : IRequest<ReassignReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewAssigneeRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Assign;
+
+    public Guid AssigneeId => ToReviewerId;
+}
 
 public sealed class AssignReviewCommandValidator : AbstractValidator<AssignReviewCommand>
 {

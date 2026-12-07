@@ -18,6 +18,7 @@ public static class UserMessages
     public const string UserNotFound = "User not found.";                                                // M13
     public const string UnknownSchemas = "One or more selected schemas no longer exist.";                // M14
     public const string LoginFailed = "Email or password is incorrect.";                                 // M16
+    public const string AccountDisabled = "Your account has been disabled. Please contact your administrator."; // D-02: only after a correct password
     public const string InvitationInvalid = "This invitation link is invalid or has expired. Ask your administrator to resend it."; // M17
     public const string PasswordPolicy = "Password must be at least 8 characters and contain a letter and a number."; // M18
     public const string PasswordsDoNotMatch = "Passwords do not match.";                                 // M19
