@@ -435,6 +435,8 @@ namespace BoldIdp.Contracts.Documents
 
     public sealed record DocumentRepositoryDto
     {
+        /// <summary>True when the document was approved automatically (Phase 1 auto approval, S-012).</summary>
+        public bool AutoApproved { get; init; }
         public Guid DocumentId { get; init; }
 
         public Guid TenantId { get; init; }

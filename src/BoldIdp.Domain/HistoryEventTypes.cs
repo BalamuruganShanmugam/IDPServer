@@ -41,6 +41,7 @@ public static class HistoryEventTypes
     public const string WorkflowFailed = nameof(WorkflowFailed);
     public const string ReviewFailed = nameof(ReviewFailed);
     public const string ReviewRequired = nameof(ReviewRequired);
+    public const string AutoApproved = nameof(AutoApproved);
     public const string ReviewCreated = nameof(ReviewCreated);
     public const string ReviewAssigned = nameof(ReviewAssigned);
     public const string ReviewReassigned = nameof(ReviewReassigned);
@@ -128,6 +129,7 @@ public static class HistoryEventTypes
         [WorkflowFailed] = new("Workflow Failed", HistoryCategories.Error, WorkflowFailed),
         [ReviewFailed] = new("Review Failed", HistoryCategories.Error, ReviewFailed),
         [ReviewRequired] = new("Review Required", HistoryCategories.Workflow, ReviewRequired),
+        [AutoApproved] = new("Auto Approved", HistoryCategories.Workflow, AutoApproved),
         [ReviewCreated] = new("Review Created", HistoryCategories.Review, ReviewCreated),
         [ReviewAssigned] = new("Review Assigned", HistoryCategories.Review, ReviewAssigned),
         [ReviewReassigned] = new("Review Reassigned", HistoryCategories.Review, ReviewReassigned),

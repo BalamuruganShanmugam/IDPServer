@@ -54,7 +54,8 @@ public static class DocumentMappingProfile
         UploadedBy = document.CreatedBy,
         UpdatedAt = document.UpdatedAtUtc.UtcDateTime,
         ExtractionVersion = ResolveExtractionVersion(document.ExtractionResult),
-        ReviewRequired = ResolveBusinessStatus(document) == "NeedsReview"
+        ReviewRequired = ResolveBusinessStatus(document) == "NeedsReview",
+        AutoApproved = document.AuditTrail.Any(a => a.Action == HistoryEventTypes.AutoApproved)
     };
 
     public static DocumentStatusDto ToStatusDto(DocumentContext document) => new()

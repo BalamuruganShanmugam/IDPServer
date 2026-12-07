@@ -5,6 +5,7 @@ using Bold.IDP.Application.Abstractions.Storage;
 using BoldIdp.Domain;
 using BoldIdp.Domain.Documents;
 using BoldIdp.Domain.Processing;
+using BoldIdp.Application.Reviews.Creation;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ApplicationBackgroundJobQueue = Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue;
@@ -553,6 +554,22 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         // Review record first: if creation fails the job is marked Failed, so a ReviewRequired document never exists without a Review.
         // V1: no straight-through processing. Every successfully processed document gets a Review record and enters the queue,
         // so the pipeline never assigns Ready (the status stays in the enum for existing data).
+        // Phase 1 auto approval (S-012): mandatory fields all have values at or above their thresholds -> Completed without a review.
+        var autoApproval = AutoApprovalEvaluator.Evaluate(package?.Schema,
+            (legacyDocument.ExtractionResult?.DetailedFields ?? []).Select(f => (f.Name, (string?)f.Value, f.Confidence)));
+        if (autoApproval.AutoApprove)
+        {
+            legacyDocument.TransitionTo(DocumentStatus.Ready);
+            legacyDocument.TransitionTo(DocumentStatus.Completed);
+            legacyDocument.CurrentStage = ProcessingStage.ExtractionCompleted;
+            legacyDocument.Progress = 100;
+            legacyDocument.AddAudit(HistoryEventTypes.ProcessingCompleted);
+            legacyDocument.AddAudit(HistoryEventTypes.AutoApproved, "system:auto-approval");
+            await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+            await UpdateStateAsync(document, job, legacyDocument, DocumentStatusCompleted, StageCompleted, 100, DocumentStatusCompleted, StageCompleted, 100, DocumentStatus.Completed, ProcessingStage.ExtractionCompleted, 100, cancellationToken);
+            return;
+        }
+
         var reviewNeeded = true;
         if (_reviewRecords is not null)
         {

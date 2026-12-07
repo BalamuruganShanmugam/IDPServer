@@ -1,0 +1,68 @@
+using BoldIdp.Application.Reviews.Creation;
+using BoldIdp.Domain.SchemaPackages;
+using Xunit;
+
+namespace BoldIdp.UnitTests;
+
+public sealed class AutoApprovalEvaluatorTests
+{
+    private static SchemaDefinition Schema(params BoldIdp.Domain.SchemaPackages.FieldDefinition[] fields) => new("Test", "Test", fields);
+
+    private static BoldIdp.Domain.SchemaPackages.FieldDefinition Field(string name, bool required, int? threshold = null) =>
+        new(name, FieldDataType.String, required, null, 0, confidenceThreshold: threshold);
+
+    private static (string, string?, decimal) F(string name, string? value, decimal confidence) => (name, value, confidence);
+
+    [Fact]
+    public void All_mandatory_fields_present_and_confident_approves()
+    {
+        var schema = Schema(Field("Invoice Number", true, 80), Field("Total", true));
+        var result = AutoApprovalEvaluator.Evaluate(schema, [F("Invoice Number", "A1", 0.85m), F("Total", "10", 0.95m)]);
+        Assert.True(result.AutoApprove);
+    }
+
+    [Fact]
+    public void Empty_mandatory_value_goes_to_review()
+    {
+        var result = AutoApprovalEvaluator.Evaluate(Schema(Field("Total", true)), [F("Total", "", 0.99m)]);
+        Assert.False(result.AutoApprove);
+    }
+
+    [Fact]
+    public void Absent_mandatory_field_goes_to_review()
+    {
+        Assert.False(AutoApprovalEvaluator.Evaluate(Schema(Field("Total", true)), []).AutoApprove);
+    }
+
+    [Theory]
+    [InlineData(0.79, false)]
+    [InlineData(0.80, true)]
+    public void Configured_threshold_is_inclusive(double confidence, bool approved)
+    {
+        var result = AutoApprovalEvaluator.Evaluate(Schema(Field("Total", true, 80)), [F("Total", "1", (decimal)confidence)]);
+        Assert.Equal(approved, result.AutoApprove);
+    }
+
+    [Theory]
+    [InlineData(0.89, false)]
+    [InlineData(0.90, true)]
+    [InlineData(95, true)]
+    public void Missing_threshold_defaults_to_ninety_percent(double confidence, bool approved)
+    {
+        var result = AutoApprovalEvaluator.Evaluate(Schema(Field("Total", true)), [F("Total", "1", (decimal)confidence)]);
+        Assert.Equal(approved, result.AutoApprove);
+    }
+
+    [Fact]
+    public void Optional_fields_never_affect_the_decision()
+    {
+        var schema = Schema(Field("Total", true), Field("Notes", false, 99));
+        Assert.True(AutoApprovalEvaluator.Evaluate(schema, [F("Total", "1", 0.95m), F("Notes", "", 0.1m)]).AutoApprove);
+    }
+
+    [Fact]
+    public void No_schema_goes_to_review()
+    {
+        Assert.False(AutoApprovalEvaluator.Evaluate(null, [F("Total", "1", 1m)]).AutoApprove);
+    }
+}
