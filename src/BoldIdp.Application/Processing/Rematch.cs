@@ -36,6 +36,23 @@ public interface IExtractionReplay
     ExtractionResult? Replay(DocumentContext document, DocumentExtraction saved);
 }
 
+/// <summary>
+/// Upload processing (OCR, extraction, classification). Several documents are processed at the same time; each job uses its own
+/// OCR and extractor instance. OCR is CPU and memory heavy, so the default follows the machine: half its cores, between 1 and 4.
+/// </summary>
+public sealed class ProcessingOptions
+{
+    public const string SectionName = "Processing";
+
+    /// <summary>How many uploaded documents are processed at the same time. 0 (default) picks half the CPU cores, between 1 and 4.</summary>
+    public int Workers { get; set; }
+
+    public const int MaxWorkers = 16;
+
+    public static int Resolve(int configured, int processorCount) =>
+        configured > 0 ? Math.Min(configured, MaxWorkers) : Math.Clamp(processorCount / 2, 1, 4);
+}
+
 public sealed class RematchOptions
 {
     public const string SectionName = "Processing:SchemaRematch";

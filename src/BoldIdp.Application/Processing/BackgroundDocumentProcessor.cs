@@ -51,6 +51,11 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private readonly ProcessingWorkerState _workerState;
     private readonly IExtractionReplay? _replay;
     private readonly IRematchQueue? _rematchQueue;
+    private readonly int _workers;
+
+    // Jobs running in this process. With several workers the same job id can be dequeued twice at once (startup recovery re-queues
+    // jobs that are also still waiting in the queue); the second copy is skipped instead of processing the document twice.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> _running = new();
 
     // A re-match that cannot reuse the saved extraction falls back to full processing; those run one at a time so a schema change
     // never runs many OCR and extractor passes in parallel next to the upload worker.
@@ -70,6 +75,9 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
     }
 
+    /// <summary>How many uploaded documents this worker processes at the same time.</summary>
+    public int Workers => _workers;
+
     public BackgroundDocumentProcessor(
         ApplicationDocumentRepository documentRepository,
         ApplicationProcessingJobRepository processingJobRepository,
@@ -87,8 +95,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
         BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null,
         IExtractionReplay? replay = null,
-        IRematchQueue? rematchQueue = null)
+        IRematchQueue? rematchQueue = null,
+        Microsoft.Extensions.Options.IOptions<ProcessingOptions>? options = null)
     {
+        _workers = ProcessingOptions.Resolve(options?.Value.Workers ?? 1, Environment.ProcessorCount);
         _replay = replay;
         _rematchQueue = rematchQueue;
         _activePackages = activePackages;
@@ -108,7 +118,29 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         _logger = logger;
     }
 
-    public async Task ProcessJobAsync(Guid jobId, CancellationToken cancellationToken = default)
+    public Task ProcessJobAsync(Guid jobId, CancellationToken cancellationToken = default) =>
+        RunOnceAsync(jobId, () => ProcessJobCoreAsync(jobId, cancellationToken));
+
+    /// <summary>Runs the job unless the same job is already running in this process.</summary>
+    private async Task RunOnceAsync(Guid jobId, Func<Task> run)
+    {
+        if (!_running.TryAdd(jobId, 0))
+        {
+            _logger.LogInformation("Processing job {JobId} is already running; this copy is skipped.", jobId);
+            return;
+        }
+
+        try
+        {
+            await run();
+        }
+        finally
+        {
+            _running.TryRemove(jobId, out _);
+        }
+    }
+
+    private async Task ProcessJobCoreAsync(Guid jobId, CancellationToken cancellationToken)
     {
         var job = await _processingJobRepository.GetAsync(jobId, cancellationToken);
         if (job is null)
@@ -168,7 +200,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         try
         {
             await RecoverUnfinishedJobsSafelyAsync(stoppingToken);
-            await RunLoopAsync(stoppingToken);
+            // Several uploads are processed at the same time, each loop taking the next job from the shared queue. The database queue
+            // hands every job to exactly one worker (claim with lease); the in-memory queue is a multi-reader channel.
+            _logger.LogInformation("Document processing started with {Workers} parallel worker(s).", _workers);
+            await Task.WhenAll(Enumerable.Range(0, _workers).Select(_ => Task.Run(() => RunLoopAsync(stoppingToken), stoppingToken)));
         }
         finally
         {
@@ -298,7 +333,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     /// rules. Classification and the assigned schema stay as they are. When the saved extraction cannot be reused the document is
     /// processed in full. Safe to call from several workers at once for different documents.
     /// </summary>
-    public async Task RematchJobAsync(Guid jobId, CancellationToken cancellationToken = default)
+    public Task RematchJobAsync(Guid jobId, CancellationToken cancellationToken = default) =>
+        RunOnceAsync(jobId, () => RematchJobCoreAsync(jobId, cancellationToken));
+
+    private async Task RematchJobCoreAsync(Guid jobId, CancellationToken cancellationToken)
     {
         var job = await _processingJobRepository.GetAsync(jobId, cancellationToken);
         if (job is null)

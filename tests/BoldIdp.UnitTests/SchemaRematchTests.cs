@@ -125,6 +125,59 @@ public sealed class SchemaRematchTests
         Assert.Equal(job.JobId, await rematch.DequeueAsync(default));
     }
 
+    // ---- parallel upload processing --------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Uploaded_documents_are_processed_in_parallel_by_several_workers()
+    {
+        var docs = new DocRepo();
+        var jobs = new JobRepo();
+        var legacy = new LegacyRepo();
+        var files = new Storage();
+        var extractor = new CountingExtractor { Delay = TimeSpan.FromMilliseconds(150) };
+        var queue = new ChannelUploadQueue();
+        var processor = new BackgroundDocumentProcessor(docs, jobs, files, queue, legacy, new CountingOcr(), extractor, new ExtractionStore(), new InvoiceEngine(),
+            new DocumentSchemaResolver(new StaticSchemaMatchEngine(new SystemSchemaPackageLibrary())), new NoopLogger<BackgroundDocumentProcessor>(),
+            options: Microsoft.Extensions.Options.Options.Create(new ProcessingOptions { Workers = 4 }));
+        Assert.Equal(4, processor.Workers);
+
+        var ids = new List<Guid>();
+        for (var i = 0; i < 8; i++)
+        {
+            var id = Guid.NewGuid();
+            var path = $"documents/{id:N}.txt";
+            files.Put(path, System.Text.Encoding.UTF8.GetBytes("Invoice Number: INV-" + i));
+            await docs.SaveAsync(new Document { Id = id, FileName = $"invoice{i}.txt", StoragePath = path, ContentType = "text/plain" });
+            var job = new DocumentProcessingJob { DocumentId = id, Status = "Queued", CurrentStage = "Queued" };
+            await jobs.SaveAsync(job);
+            await queue.QueueAsync(job.JobId);
+            ids.Add(job.JobId);
+        }
+
+        using var cts = new CancellationTokenSource();
+        await processor.StartAsync(cts.Token);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline && (await Task.WhenAll(ids.Select(j => jobs.GetAsync(j)))).Any(j => j!.Status != "Completed"))
+            await Task.Delay(25);
+        await cts.CancelAsync();
+        try { await processor.StopAsync(CancellationToken.None); } catch (OperationCanceledException) { }
+
+        Assert.All(await Task.WhenAll(ids.Select(j => jobs.GetAsync(j))), j => Assert.Equal("Completed", j!.Status));
+        Assert.Equal(8, extractor.Calls);
+        Assert.True(extractor.MaxConcurrent >= 2, $"expected parallel processing, max concurrency was {extractor.MaxConcurrent}");
+        Assert.True(extractor.MaxConcurrent <= 4);
+    }
+
+    [Fact]
+    public void Upload_worker_count_follows_the_setting_or_the_machine()
+    {
+        Assert.Equal(6, ProcessingOptions.Resolve(6, 2));
+        Assert.Equal(ProcessingOptions.MaxWorkers, ProcessingOptions.Resolve(100, 2));
+        Assert.Equal(1, ProcessingOptions.Resolve(0, 1));
+        Assert.Equal(2, ProcessingOptions.Resolve(0, 4));
+        Assert.Equal(4, ProcessingOptions.Resolve(0, 32));
+    }
+
     // ---- disabled / deleted packages ------------------------------------------------------------------------------------
 
     [Fact]
@@ -292,15 +345,35 @@ public sealed class SchemaRematchTests
 
     private sealed class CountingExtractor : IExtractionProvider
     {
+        private int _running;
         public int Calls;
-        public Task<ExtractionResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default)
+        public int MaxConcurrent;
+        public TimeSpan Delay = TimeSpan.Zero;
+
+        public async Task<ExtractionResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref Calls);
+            var now = Interlocked.Increment(ref _running);
+            int seen;
+            while ((seen = MaxConcurrent) < now && Interlocked.CompareExchange(ref MaxConcurrent, now, seen) != seen) { }
+            try
+            {
+                if (Delay > TimeSpan.Zero) await Task.Delay(Delay, cancellationToken);
+                return Build(document);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _running);
+            }
+        }
+
+        private static ExtractionResult Build(DocumentContext document)
+        {
             var fields = new[] { new ExtractedField { Name = "Invoice Number", Value = "INV-1", Confidence = 0.9m, PageNumber = 1, Source = "x" } };
-            return Task.FromResult(new ExtractionResult(document.Id, "Test", ExtractedFieldNaming.ToFieldMap(fields), fields, "{}")
+            return new ExtractionResult(document.Id, "Test", ExtractedFieldNaming.ToFieldMap(fields), fields, "{}")
             {
                 Normalized = new NormalizedExtractionResult("Invoice Number: INV-1", null, null, null, null, null, null, null, null)
-            });
+            };
         }
     }
 

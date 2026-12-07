@@ -75,6 +75,7 @@ public static class DependencyInjection
         services.AddScoped<BoldIdp.Application.MetadataBackfillService>();
         services.AddHostedService<BoldIdp.Application.MetadataBackfillHostedService>();
         services.AddSingleton<BoldIdp.Application.Processing.ProcessingWorkerState>();
+        services.AddOptions<BoldIdp.Application.Processing.ProcessingOptions>().BindConfiguration(BoldIdp.Application.Processing.ProcessingOptions.SectionName);
         services.AddSingleton<BackgroundDocumentProcessor>();
         services.AddHostedService(sp => sp.GetRequiredService<BackgroundDocumentProcessor>());
         services.AddOptions<BoldIdp.Application.Processing.RematchOptions>().BindConfiguration(BoldIdp.Application.Processing.RematchOptions.SectionName);
