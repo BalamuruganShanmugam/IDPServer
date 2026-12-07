@@ -394,12 +394,37 @@ public sealed class DocumentsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ReprocessMany([FromBody] ReprocessDocumentsRequest request, [FromServices] BoldIdp.Application.Processing.DocumentReprocessService reprocess, CancellationToken cancellationToken)
     {
-        var ids = request?.DocumentIds ?? [];
-        if (ids.Count == 0) return BadRequest(new { error = "Select at least one document." });
-        if (ids.Count > BoldIdp.Application.Processing.DocumentReprocessService.MaxDocumentsPerRequest)
-            return BadRequest(new { error = $"At most {BoldIdp.Application.Processing.DocumentReprocessService.MaxDocumentsPerRequest} documents can be reprocessed at once." });
-        var viewerContext = _viewerContextResolver.Resolve(User);
-        return Accepted(await reprocess.RequestAsync(BoldIdp.Application.TenantGuard.EnsureTenant(viewerContext.TenantId), ids, request!.Reextract, User.Identity?.Name, cancellationToken));
+        var tenantId = BoldIdp.Application.TenantGuard.EnsureTenant(_viewerContextResolver.Resolve(User).TenantId);
+        IReadOnlyList<Guid> ids;
+        if (!string.IsNullOrWhiteSpace(request?.Scope))
+        {
+            // A group from the Documents list's Reprocess menu, across all pages.
+            if (!BoldIdp.Application.Processing.ReprocessScopes.IsKnown(request.Scope))
+                return BadRequest(new { error = $"Scope must be one of: {string.Join(", ", BoldIdp.Application.Processing.ReprocessScopes.All)}." });
+            ids = await reprocess.CandidatesAsync(tenantId, request.Scope, cancellationToken);
+        }
+        else
+        {
+            ids = request?.DocumentIds ?? [];
+            if (ids.Count == 0) return BadRequest(new { error = "Select at least one document." });
+            if (ids.Count > BoldIdp.Application.Processing.DocumentReprocessService.MaxDocumentsPerRequest)
+                return BadRequest(new { error = $"At most {BoldIdp.Application.Processing.DocumentReprocessService.MaxDocumentsPerRequest} documents can be reprocessed at once." });
+        }
+
+        return Accepted(await reprocess.RequestAsync(tenantId, ids, request!.Reextract, User.Identity?.Name, cancellationToken));
+    }
+
+    /// <summary>How many documents a Reprocess menu group would reprocess now (unclassified, failed, notApproved).</summary>
+    [HttpGet("reprocess/candidates")]
+    [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ReprocessCandidates([FromQuery] string scope, [FromServices] BoldIdp.Application.Processing.DocumentReprocessService reprocess, CancellationToken cancellationToken)
+    {
+        if (!BoldIdp.Application.Processing.ReprocessScopes.IsKnown(scope))
+            return BadRequest(new { error = $"Scope must be one of: {string.Join(", ", BoldIdp.Application.Processing.ReprocessScopes.All)}." });
+        var tenantId = BoldIdp.Application.TenantGuard.EnsureTenant(_viewerContextResolver.Resolve(User).TenantId);
+        return Ok(new { scope, count = (await reprocess.CandidatesAsync(tenantId, scope, cancellationToken)).Count });
     }
 
     /// <summary>
@@ -626,5 +651,8 @@ public sealed class DashboardController : ControllerBase
     }
 }
 
-/// <summary>Documents to reprocess; <see cref="Reextract"/> also runs OCR and extraction again.</summary>
-public sealed record ReprocessDocumentsRequest(IReadOnlyList<Guid>? DocumentIds, bool Reextract = false);
+/// <summary>
+/// Documents to reprocess, by id or by <see cref="Scope"/> (unclassified, failed, notApproved; across all pages).
+/// <see cref="Reextract"/> also runs OCR and extraction again.
+/// </summary>
+public sealed record ReprocessDocumentsRequest(IReadOnlyList<Guid>? DocumentIds, bool Reextract = false, string? Scope = null);

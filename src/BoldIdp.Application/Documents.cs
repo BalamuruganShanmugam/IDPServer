@@ -797,15 +797,28 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
         _versions = versions;
     }
 
-    // The document view mirrors review: nothing until a review exists, then only the fields the schema places (same scope as review).
-    private async Task<IReadOnlySet<Guid>?> VisibleFieldsAsync(DocumentContext document, CancellationToken ct)
+    // The document view mirrors review: nothing until a review exists, then only the fields the schema places (same scope as review),
+    // laid out like review (schema path and table row), so a table has the same rows in both.
+    private sealed record ViewScope(IReadOnlySet<Guid>? Visible, BoldIdp.Domain.SchemaPackages.SchemaDefinition? Schema);
+
+    private async Task<ViewScope> ScopeAsync(DocumentContext document, CancellationToken ct)
     {
-        if (_reviews is null) return null;
-        var review = (await _reviews.GetByDocumentIdAsync(document.TenantId, document.Id, ct)).FirstOrDefault();
-        if (review is null) return new HashSet<Guid>();
+        if (_reviews is null) return new ViewScope(null, null);
+        // The current review: after a reprocess the replaced (superseded) reviews are older, so the newest one is the one to mirror.
+        var reviews = await _reviews.GetByDocumentIdAsync(document.TenantId, document.Id, ct);
+        var review = reviews.Where(r => r.ReviewStatus != BoldIdp.Domain.Reviews.ReviewStatus.Superseded).OrderByDescending(r => r.CreatedAt).FirstOrDefault()
+            ?? reviews.OrderByDescending(r => r.CreatedAt).FirstOrDefault();
+        if (review is null) return new ViewScope(new HashSet<Guid>(), null);
         var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, ct);
         var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
-        return scope is null ? null : scope.Visible;
+        return new ViewScope(scope?.Visible, package?.Schema);
+    }
+
+    private static DocumentExtractionDto WithPlacement(DocumentExtractionDto dto, BoldIdp.Domain.SchemaPackages.SchemaDefinition? schema)
+    {
+        if (schema is null || dto.Fields.Count == 0) return dto;
+        var placements = BoldIdp.Application.Reviews.Workspace.ReviewFieldStructure.Place(dto.Fields.Select(f => f.FieldName).ToList(), schema);
+        return dto with { Fields = dto.Fields.Select((f, i) => f with { SchemaPath = placements[i].SchemaPath, RowIndex = placements[i].RowIndex }).ToList() };
     }
 
     public async Task<DocumentExtractionDto?> Handle(GetDocumentExtractionQuery request, CancellationToken cancellationToken)
@@ -824,18 +837,18 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
         var extraction = await _extractionRepository.GetByDocumentIdAsync(document.Id, cancellationToken);
         if (extraction is null)
         {
-            return document.ExtractionResult is null
-                ? null
-                : DocumentMappingProfile.ToExtractionDto(document, null, await VisibleFieldsAsync(document, cancellationToken));
+            if (document.ExtractionResult is null) return null;
+            var pending = await ScopeAsync(document, cancellationToken);
+            return WithPlacement(DocumentMappingProfile.ToExtractionDto(document, null, pending.Visible), pending.Schema);
         }
 
-        var visible = await VisibleFieldsAsync(document, cancellationToken);
+        var scope = await ScopeAsync(document, cancellationToken);
         document.ExtractionResult ??= ExtractionPersistenceMapper.ToExtractionResult(extraction);
         document.AddAudit(HistoryEventTypes.ExtractionViewed, request.ViewerId);
 
         await _documentRepository.UpsertAsync(document, cancellationToken);
 
-        return DocumentMappingProfile.ToExtractionDto(document, extraction, visible);
+        return WithPlacement(DocumentMappingProfile.ToExtractionDto(document, extraction, scope.Visible), scope.Schema);
     }
 }
 

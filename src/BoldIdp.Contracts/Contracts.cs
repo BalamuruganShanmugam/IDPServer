@@ -545,6 +545,12 @@ namespace BoldIdp.Contracts.Documents
 
         /// <summary>REQ-3: the label as written on the document when schema matching renamed the field; null otherwise.</summary>
         public string? SourceLabel { get; init; }
+
+        /// <summary>The schema path the field is placed on, as in review (dotted; a table cell's path is "Table.Column"); null when unplaced.</summary>
+        public string? SchemaPath { get; init; }
+
+        /// <summary>1-based row of a table cell, as in review; null outside tables.</summary>
+        public int? RowIndex { get; init; }
     }
 
     public sealed record LocationMetadata

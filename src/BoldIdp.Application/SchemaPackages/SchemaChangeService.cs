@@ -35,7 +35,8 @@ public sealed record PackageUsage(string SchemaName, int UnderReview, int OpenNo
 
 public sealed record SchemaChangeOutcome(int DestinationsUpdated, int DocumentsReprocessing);
 
-public sealed record ReprocessingDocument(Guid DocumentId, string FileName, string? SchemaName, string Status, string Stage, int Progress, DateTime QueuedAt);
+/// <summary>A document being processed again; <paramref name="Reason"/> is "Schema changed", "Reprocessed manually" or "Re-extracted manually".</summary>
+public sealed record ReprocessingDocument(Guid DocumentId, string FileName, string? SchemaName, string Status, string Stage, int Progress, DateTime QueuedAt, string? Reason = null);
 
 /// <summary>
 /// Applies a saved schema change across the application. Field changes (added, removed, renamed or retyped fields) update the field
@@ -167,31 +168,35 @@ public sealed class SchemaChangeService
     }
 
     /// <summary>
-    /// Documents sent back for processing by a schema change that have not finished yet (no new review, not ready, not failed).
+    /// Documents sent back for processing that have not finished yet, whatever sent them back: a schema change or a manual reprocess
+    /// (from review, failed or rejected). A document counts from its "Reprocessing Requested" entry until processing completes or fails.
     /// Optionally for one schema.
     /// </summary>
     public async Task<IReadOnlyList<ReprocessingDocument>> ReprocessingAsync(string? schemaName, CancellationToken ct)
     {
-        var since = _time.GetUtcNow().UtcDateTime.AddDays(-2);
-        var closed = (await _reviews.ListAsync(ReviewTenant, ReviewStatus.Superseded, ct))
-            .Where(r => r.CompletedAt >= since)
-            .Where(r => schemaName is null || Same(r.SchemaName, schemaName))
-            .GroupBy(r => r.DocumentId)
-            .Select(g => g.OrderByDescending(r => r.CompletedAt).First())
-            .ToList();
-
         var result = new List<ReprocessingDocument>();
-        foreach (var review in closed)
+        foreach (var document in await _documents.GetAllAsync(ct))
         {
-            var document = await _documents.GetByIdAsync(review.DocumentId, ct);
-            if (document is null) continue;
-            var waiting = document.Status is BoldIdp.Domain.DocumentStatus.Processing or BoldIdp.Domain.DocumentStatus.Uploaded;
-            if (!waiting) continue;
-            result.Add(new ReprocessingDocument(document.Id, document.DisplayFileName, review.SchemaName, document.Status.ToString(), document.CurrentStage.ToString(),
-                document.Status == BoldIdp.Domain.DocumentStatus.Processing ? document.Progress : 0, review.CompletedAt ?? review.UpdatedAt));
+            if (document.Status is not (BoldIdp.Domain.DocumentStatus.Processing or BoldIdp.Domain.DocumentStatus.Uploaded)) continue;
+            if (PendingReprocess(document) is not { } request) continue;
+            if (schemaName is not null && !Same(document.SchemaName, schemaName)) continue;
+            result.Add(new ReprocessingDocument(document.Id, document.DisplayFileName, document.SchemaName, document.Status.ToString(), document.CurrentStage.ToString(),
+                document.Status == BoldIdp.Domain.DocumentStatus.Processing ? document.Progress : 0, request.CreatedAtUtc.UtcDateTime,
+                request.Metadata.TryGetValue("reason", out var reason) ? reason : null));
         }
 
-        return result;
+        return result.OrderBy(d => d.QueuedAt).ToList();
+    }
+
+    /// <summary>The latest "Reprocessing Requested" entry when no processing has completed or failed since; otherwise null.</summary>
+    public static BoldIdp.Domain.AuditEntry? PendingReprocess(BoldIdp.Domain.DocumentContext document)
+    {
+        var trail = document.AuditTrail.ToList();
+        var index = trail.FindLastIndex(a => a.Action.StartsWith(BoldIdp.Domain.HistoryEventTypes.ReprocessRequested, StringComparison.Ordinal));
+        if (index < 0) return null;
+        var finished = trail.Skip(index + 1).Any(a => a.Action.StartsWith(BoldIdp.Domain.HistoryEventTypes.ProcessingCompleted, StringComparison.Ordinal)
+            || a.Action.StartsWith(BoldIdp.Domain.HistoryEventTypes.ProcessingFailed, StringComparison.Ordinal));
+        return finished ? null : trail[index];
     }
 
     private async Task<List<Review>> ActiveReviewsAsync(string schemaName, CancellationToken ct)

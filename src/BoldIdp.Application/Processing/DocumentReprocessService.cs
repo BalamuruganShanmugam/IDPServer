@@ -14,6 +14,22 @@ public sealed record ReprocessSkip(Guid DocumentId, string Reason);
 
 public sealed record ReprocessResult(IReadOnlyList<Guid> Queued, IReadOnlyList<ReprocessSkip> Skipped);
 
+/// <summary>Groups of documents the Documents list can reprocess in one go, across all pages.</summary>
+public static class ReprocessScopes
+{
+    /// <summary>Documents not matched to any schema (type Unknown), typically after a schema was added.</summary>
+    public const string Unclassified = "unclassified";
+
+    public const string Failed = "failed";
+
+    /// <summary>Every document in review, failed or rejected.</summary>
+    public const string NotApproved = "notApproved";
+
+    public static readonly IReadOnlyList<string> All = [Unclassified, Failed, NotApproved];
+
+    public static bool IsKnown(string? scope) => All.Any(s => string.Equals(s, scope, StringComparison.OrdinalIgnoreCase));
+}
+
 /// <summary>
 /// Manual reprocess of documents that are not approved: in review, failed or rejected. Typical use: a schema was added or deleted and
 /// the documents should be classified against the current schemas. By default the saved extraction is reused (no OCR); with
@@ -48,6 +64,24 @@ public sealed class DocumentReprocessService
         _queue = queue;
         _logger = logger ?? NullLogger<DocumentReprocessService>.Instance;
     }
+
+    /// <summary>The documents of a scope that can be reprocessed now (in review, failed or rejected; never approved or processing).</summary>
+    public async Task<IReadOnlyList<Guid>> CandidatesAsync(Guid tenantId, string scope, CancellationToken ct)
+    {
+        var documents = (await _documents.GetAllAsync(ct))
+            .Where(d => TenantGuard.EnsureTenant(d.TenantId) == tenantId)
+            .Where(d => d.Status is DocumentStatus.ReviewRequired or DocumentStatus.Failed or DocumentStatus.Rejected);
+        documents = scope.ToLowerInvariant() switch
+        {
+            "unclassified" => documents.Where(d => d.Status != DocumentStatus.Failed && IsUnclassified(d)),
+            "failed" => documents.Where(d => d.Status == DocumentStatus.Failed),
+            _ => documents
+        };
+        return documents.OrderBy(d => d.UploadedAtUtc).Select(d => d.Id).ToList();
+    }
+
+    private static bool IsUnclassified(DocumentContext d) =>
+        string.IsNullOrWhiteSpace(d.DocumentType) || string.Equals(d.DocumentType.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase);
 
     public async Task<ReprocessResult> RequestAsync(Guid tenantId, IReadOnlyCollection<Guid> documentIds, bool reextract, string? actor, CancellationToken ct)
     {

@@ -177,6 +177,29 @@ public sealed class ManualReprocessTests
     }
 
     [Fact]
+    public async Task Reprocess_groups_pick_unclassified_failed_or_all_not_approved_documents()
+    {
+        var rig = new Rig();
+        var unknown = await rig.AddAsync(DocumentStatus.ReviewRequired);
+        var invoice = await rig.AddAsync(DocumentStatus.ReviewRequired);
+        invoice.DocumentType = "Invoice";
+        var failed = await rig.AddAsync(DocumentStatus.Failed);
+        var rejected = await rig.AddAsync(DocumentStatus.Rejected);
+        rejected.DocumentType = "Invoice";
+        var approved = await rig.AddAsync(DocumentStatus.Completed);
+        var processing = await rig.AddAsync(DocumentStatus.Processing);
+
+        Assert.Equal([unknown.Id], await rig.Service.CandidatesAsync(Tenant, ReprocessScopes.Unclassified, default));
+        Assert.Equal([failed.Id], await rig.Service.CandidatesAsync(Tenant, ReprocessScopes.Failed, default));
+        var all = await rig.Service.CandidatesAsync(Tenant, ReprocessScopes.NotApproved, default);
+        Assert.Equal(4, all.Count);
+        Assert.DoesNotContain(approved.Id, all);
+        Assert.DoesNotContain(processing.Id, all);
+        Assert.True(ReprocessScopes.IsKnown("NotApproved"));
+        Assert.False(ReprocessScopes.IsKnown("everything"));
+    }
+
+    [Fact]
     public async Task A_schema_change_still_goes_to_the_rematch_queue()
     {
         var rig = new Rig();
