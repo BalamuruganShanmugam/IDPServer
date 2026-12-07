@@ -20,9 +20,12 @@ public sealed class ReviewEventProcessor
     private readonly IBackgroundJobQueue _queue;
     private readonly ILogger<ReviewEventProcessor> _logger;
     private readonly BoldIdp.Application.Exports.CreateExportJobHandler? _exportJobs;
+    private readonly BoldIdp.Application.Processing.IRematchQueue? _rematch;
 
-    public ReviewEventProcessor(IReviewRepository reviews, IProcessingJobRepository jobs, IBackgroundJobQueue queue, ILogger<ReviewEventProcessor> logger, BoldIdp.Application.Exports.CreateExportJobHandler? exportJobs = null)
+    public ReviewEventProcessor(IReviewRepository reviews, IProcessingJobRepository jobs, IBackgroundJobQueue queue, ILogger<ReviewEventProcessor> logger, BoldIdp.Application.Exports.CreateExportJobHandler? exportJobs = null,
+        BoldIdp.Application.Processing.IRematchQueue? rematch = null)
     {
+        _rematch = rematch;
         _exportJobs = exportJobs;
         _reviews = reviews;
         _jobs = jobs;
@@ -59,10 +62,13 @@ public sealed class ReviewEventProcessor
                     return;
                 }
 
-                var reprocess = new DocumentProcessingJob { DocumentId = old.DocumentId, Status = "Queued", CurrentStage = "Queued", Progress = 0 };
+                // Re-match only (no OCR or re-extraction) on its own queue, so schema changes never hold up new uploads.
+                // Without a re-match queue the document is processed in full on the upload queue, as before.
+                var reprocess = new DocumentProcessingJob { DocumentId = old.DocumentId, Status = "Queued", CurrentStage = _rematch is null ? "Queued" : BoldIdp.Application.Processing.Rematch.Stage, Progress = 0 };
                 await _jobs.SaveAsync(reprocess, cancellationToken);
-                await _queue.QueueAsync(reprocess.JobId, cancellationToken);
-                _logger.LogInformation("Reprocessing queued after schema change JobId={JobId} ReviewId={ReviewId} DocumentId={DocumentId}", reprocess.JobId, superseded.ReviewId, old.DocumentId);
+                if (_rematch is not null) await _rematch.QueueAsync(reprocess.JobId, cancellationToken);
+                else await _queue.QueueAsync(reprocess.JobId, cancellationToken);
+                _logger.LogInformation("Reprocessing queued after schema change JobId={JobId} ReviewId={ReviewId} DocumentId={DocumentId} Rematch={Rematch}", reprocess.JobId, superseded.ReviewId, old.DocumentId, _rematch is not null);
                 break;
             case ReviewCompleted completed when _exportJobs is not null:
                 await _exportJobs.HandleAsync(completed, cancellationToken);

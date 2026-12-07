@@ -24,9 +24,12 @@ public sealed class DocumentDataExport
     private readonly BoldIdp.Domain.IDocumentRepository _documents;
     private readonly IExportMappingResolver _schemas;
     private readonly IExtractionStorageService _extractions;
+    private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
 
-    public DocumentDataExport(IReviewRepository reviews, BoldIdp.Domain.IDocumentRepository documents, IExportMappingResolver schemas, IExtractionStorageService extractions)
+    public DocumentDataExport(IReviewRepository reviews, BoldIdp.Domain.IDocumentRepository documents, IExportMappingResolver schemas, IExtractionStorageService extractions,
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
     {
+        _versions = versions;
         _reviews = reviews;
         _documents = documents;
         _schemas = schemas;
@@ -55,7 +58,8 @@ public sealed class DocumentDataExport
             originals = extraction.Fields;
         }
 
-        var package = (await _schemas.ResolveAsync(document.SchemaName, ct)).Package;
+        // The schema's package, or the last definition of a disabled or deleted one; failing both, the copy pinned to the document's review.
+        var package = (await _schemas.ResolveAsync(document.SchemaName, ct)).Package ?? await PinnedAsync(approved ?? active ?? reviews.OrderByDescending(r => r.CreatedAt).FirstOrDefault(), ct);
         JsonObject payload;
         if (package is not null)
         {
@@ -72,6 +76,11 @@ public sealed class DocumentDataExport
         var baseName = SafeFileName(Path.GetFileNameWithoutExtension(document.DisplayFileName ?? documentId.ToString("N")));
         return Write(payload, format, baseName);
     }
+
+    private async Task<BoldIdp.Domain.SchemaPackages.SchemaPackage?> PinnedAsync(Review? review, CancellationToken ct) =>
+        review is not null && _versions is not null && await _versions.GetPinAsync(review.Id, ct) is { } pin
+            ? await _versions.GetAsync(pin.PackageId, pin.Version, ct)
+            : null;
 
     public static DocumentExportFile? Write(JsonObject payload, string format, string baseName)
     {

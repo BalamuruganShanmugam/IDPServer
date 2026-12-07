@@ -87,7 +87,9 @@ public static class DependencyInjection
         services.AddOptions<OcrOptions>().BindConfiguration(OcrOptions.SectionName);
         services.AddSingleton<IOcrProvider, SyncfusionOcrProvider>();
         services.AddSingleton<BoldIdp.Application.Abstractions.Viewer.IViewerPdfConverter, SyncfusionViewerPdfConverter>();
-        services.AddSingleton<IExtractionProvider, SyncfusionDocumentExtractionProvider>();
+        services.AddSingleton<SyncfusionDocumentExtractionProvider>();
+        services.AddSingleton<IExtractionProvider>(sp => sp.GetRequiredService<SyncfusionDocumentExtractionProvider>());
+        services.AddSingleton<BoldIdp.Application.Processing.IExtractionReplay>(sp => sp.GetRequiredService<SyncfusionDocumentExtractionProvider>());
         services.AddSingleton<Bold.IDP.Infrastructure.Storage.Local.LocalDocumentStorageService>();
         services.AddSingleton<Bold.IDP.Infrastructure.Storage.ObjectStoreDocumentStorageService>();
         services.AddSingleton<Bold.IDP.Application.Abstractions.Storage.IDocumentStorageService>(sp => sp.GetRequiredService<Bold.IDP.Infrastructure.Storage.ObjectStoreDocumentStorageService>());
@@ -131,6 +133,7 @@ public static class DependencyInjection
         services.AddSingleton<BoldIdp.Application.Reviews.Audit.IReviewDeadLetterStore, BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewDeadLetterStore>();
         services.AddSingleton<Bold.IDP.Infrastructure.Queues.InMemory.InMemoryBackgroundJobQueue>();
         services.AddSingleton<Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue>(sp => sp.GetRequiredService<Bold.IDP.Infrastructure.Queues.InMemory.InMemoryBackgroundJobQueue>());
+        services.AddSingleton<BoldIdp.Application.Processing.IRematchQueue, Bold.IDP.Infrastructure.Queues.InMemory.InMemoryRematchQueue>();
         BoldIdp.Infrastructure.Identity.IdentityInfrastructureRegistration.AddIdentityInfrastructure(services);
         BoldIdp.Infrastructure.EmailIntake.EmailIntakeInfrastructureRegistration.AddEmailIntakeInfrastructure(services, configuration);
         BoldIdp.Infrastructure.ApiIntake.ApiIntakeInfrastructureRegistration.AddApiIntakeInfrastructure(services, configuration);
@@ -191,6 +194,7 @@ public static class DependencyInjection
             services.AddSingleton<IDocumentExtractionRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseDocumentExtractionRepository>();
             services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IProcessingJobRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseProcessingJobRepository>();
             services.AddSingleton<Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue, Bold.IDP.Infrastructure.Queues.DatabaseBackgroundJobQueue>();
+            services.AddSingleton<BoldIdp.Application.Processing.IRematchQueue, Bold.IDP.Infrastructure.Queues.DatabaseRematchQueue>();
             services.AddSingleton<BoldIdp.Application.SchemaPackages.Catalog.ISchemaAdministrationState, BoldIdp.Infrastructure.Repositories.Database.DatabaseSchemaAdministrationState>();
             services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseSchemaPackageRepository>();
             // REQ-2: package version snapshots and review pins, on the generic entity table (no migration).
@@ -282,7 +286,7 @@ public sealed class InMemoryDocumentRepository : IDocumentRepository, BoldIdp.In
     }
 }
 
-public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider
+public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, BoldIdp.Application.Processing.IExtractionReplay
 {
     private const string SmartExtractionEngineName = ExtractionEngineNames.SyncfusionSmartDataExtraction;
 
@@ -364,6 +368,30 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider
             "Fallback extraction used for DocumentId={DocumentId} FileName={FileName} FileType={FileType} ExtractionSource={ExtractionSource} FailureReason={FailureReason} FieldCount={FieldCount}",
             document.Id, document.FileName, document.ContentType, source, failureReason, fallback.DetailedFields.Count);
         return fallback;
+    }
+
+    /// <summary>
+    /// Schema re-match: the fields are rebuilt from the extractor's saved raw output the same way <see cref="ProcessAsync"/> builds them,
+    /// so labels, table ids and engine confidence are as they were before schema matching. No OCR, no extractor run. A saved fallback
+    /// result (OCR text or metadata only) has no extractor output to rebuild from, so null is returned and the document is processed in full.
+    /// </summary>
+    public ExtractionResult? Replay(DocumentContext document, DocumentExtraction saved)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(saved);
+        if (string.IsNullOrWhiteSpace(saved.RawPayload) || saved.ResultMetadata is { IsFallback: true }
+            || !string.Equals(saved.ExtractionEngine, SmartExtractionEngineName, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var result = NormalizeExtractionPayload(document, saved.RawPayload, SmartExtractionEngineName, nameof(DataExtractor));
+        if (result.Metadata.IsFallback || result.DetailedFields.Count == 0)
+        {
+            return null;
+        }
+
+        return result;
     }
 
     private static ExtractionResult BuildFallbackExtraction(DocumentContext document, string? ocrText)

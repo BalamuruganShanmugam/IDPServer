@@ -12,6 +12,8 @@ namespace Bold.IDP.Infrastructure.Queues;
 /// </summary>
 public sealed class DatabaseBackgroundJobQueue : IBackgroundJobQueue
 {
+    private const string RematchStage = BoldIdp.Application.Processing.Rematch.Stage;
+
     /// <summary>How long a claim lasts without a stage update. Must be longer than the slowest single stage (OCR, extraction).</summary>
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
 
@@ -22,10 +24,19 @@ public sealed class DatabaseBackgroundJobQueue : IBackgroundJobQueue
     private readonly Guid _instanceId = Guid.NewGuid();
     private readonly SemaphoreSlim _wake = new(0);
 
+    // The upload lane takes every job except re-match jobs; the re-match lane (DatabaseRematchQueue) takes only those.
+    private readonly bool _rematchLane;
+
     public DatabaseBackgroundJobQueue(IDbContextFactory<BoldIdpDbContext> contexts, PersistentStateStore store)
+        : this(contexts, store, rematchLane: false)
+    {
+    }
+
+    internal DatabaseBackgroundJobQueue(IDbContextFactory<BoldIdpDbContext> contexts, PersistentStateStore store, bool rematchLane)
     {
         _contexts = contexts;
         _store = store;
+        _rematchLane = rematchLane;
     }
 
     public bool ReclaimsUnfinishedJobs => true;
@@ -59,7 +70,10 @@ public sealed class DatabaseBackgroundJobQueue : IBackgroundJobQueue
         {
             var now = DateTime.UtcNow;
             // Runnable: waiting (Queued), or started but its worker stopped renewing the lease (Processing with an old or no claim).
-            var candidate = await db.ProcessingJobs.AsNoTracking()
+            var lane = _rematchLane
+                ? db.ProcessingJobs.AsNoTracking().Where(x => x.CurrentStage == RematchStage)
+                : db.ProcessingJobs.AsNoTracking().Where(x => x.CurrentStage != RematchStage);
+            var candidate = await lane
                 .Where(x => (x.Status == "Queued" || x.Status == "Processing")
                     && (EF.Property<DateTime?>(x, "ClaimedUntilUtc") == null || EF.Property<DateTime?>(x, "ClaimedUntilUtc") <= now))
                 .OrderBy(x => x.CreatedAtUtc)
@@ -86,4 +100,22 @@ public sealed class DatabaseBackgroundJobQueue : IBackgroundJobQueue
 
         return null;
     }
+}
+
+/// <summary>
+/// Re-match jobs from the job table (jobs whose stage is the re-match stage), claimed with the same lease as upload jobs, so several
+/// workers and servers share them and an interrupted job is claimed again.
+/// </summary>
+public sealed class DatabaseRematchQueue : BoldIdp.Application.Processing.IRematchQueue
+{
+    private readonly DatabaseBackgroundJobQueue _lane;
+
+    public DatabaseRematchQueue(IDbContextFactory<BoldIdpDbContext> contexts, PersistentStateStore store) =>
+        _lane = new DatabaseBackgroundJobQueue(contexts, store, rematchLane: true);
+
+    public bool ReclaimsUnfinishedJobs => true;
+
+    public Task QueueAsync(Guid jobId, CancellationToken cancellationToken = default) => _lane.QueueAsync(jobId, cancellationToken);
+
+    public Task<Guid> DequeueAsync(CancellationToken cancellationToken) => _lane.DequeueAsync(cancellationToken);
 }

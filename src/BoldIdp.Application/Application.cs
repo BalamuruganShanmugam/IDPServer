@@ -75,7 +75,10 @@ public static class DependencyInjection
         services.AddScoped<BoldIdp.Application.MetadataBackfillService>();
         services.AddHostedService<BoldIdp.Application.MetadataBackfillHostedService>();
         services.AddSingleton<BoldIdp.Application.Processing.ProcessingWorkerState>();
-        services.AddHostedService<BackgroundDocumentProcessor>();
+        services.AddSingleton<BackgroundDocumentProcessor>();
+        services.AddHostedService(sp => sp.GetRequiredService<BackgroundDocumentProcessor>());
+        services.AddOptions<BoldIdp.Application.Processing.RematchOptions>().BindConfiguration(BoldIdp.Application.Processing.RematchOptions.SectionName);
+        services.AddHostedService<BoldIdp.Application.Processing.RematchWorker>();
         services.AddOptions<BoldIdp.Application.EmailIntake.EmailIntakeOptions>().BindConfiguration(BoldIdp.Application.EmailIntake.EmailIntakeOptions.SectionName);
         services.AddScoped<BoldIdp.Application.EmailIntake.IEmailAttachmentImporter, BoldIdp.Application.EmailIntake.MediatorEmailAttachmentImporter>();
         services.AddScoped<BoldIdp.Application.EmailIntake.IEmailIntakeService, BoldIdp.Application.EmailIntake.EmailIntakeService>();

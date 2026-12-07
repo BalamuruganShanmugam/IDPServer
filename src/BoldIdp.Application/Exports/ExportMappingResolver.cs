@@ -122,9 +122,7 @@ public sealed class ExportMappingResolver : IExportMappingResolver
     private static ExportMappingResolution Blocked(SchemaPackage? package, MappingDefinition? mapping, string? id, string? version, string? destinationId, string code, string message) =>
         new(package, mapping, id, version, destinationId, [new ExportMappingIssue(ExportIssueSeverity.Blocking, code, message)]);
 
-    private async Task<SchemaPackage?> FindPackageAsync(string schemaName, CancellationToken cancellationToken)
-    {
-        var records = await _packages.ListAsync(false, cancellationToken);
-        return records.Select(r => r.Package).FirstOrDefault(p => p.Metadata.Enabled && string.Equals(p.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase));
-    }
+    // Documents already on a schema whose package was disabled or deleted keep exporting with its last definition.
+    private Task<SchemaPackage?> FindPackageAsync(string schemaName, CancellationToken cancellationToken) =>
+        BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, schemaName, cancellationToken);
 }

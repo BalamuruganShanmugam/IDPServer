@@ -27,6 +27,12 @@ public sealed record SchemaChangeImpact(
     bool Reprocesses,
     IReadOnlyList<string>? Rules = null);
 
+/// <summary>
+/// What disabling or deleting a package touches. Documents already on its schema finish with its last definition (review, delivery,
+/// Export Data); <paramref name="ReplacedBy"/> names another enabled package with the same schema name, whose definition they use instead.
+/// </summary>
+public sealed record PackageUsage(string SchemaName, int UnderReview, int OpenNow, int Processing, string? ReplacedBy);
+
 public sealed record SchemaChangeOutcome(int DestinationsUpdated, int DocumentsReprocessing);
 
 public sealed record ReprocessingDocument(Guid DocumentId, string FileName, string? SchemaName, string Status, string Stage, int Progress, DateTime QueuedAt);
@@ -91,6 +97,21 @@ public sealed class SchemaChangeService
         var documents = new ReprocessImpact(active.Count, active.Count(r => r.DraftData is not null), active.Count(r => r.Lock is { } l && !l.IsExpired(now)));
         var (_, ruleNotes) = PackageFieldReferences.ReconcileRules(candidate.Rules, changes);
         return new SchemaChangeImpact(schemaName, changes.Select(ToDto).ToList(), destinations, documents, changes.Count > 0, ruleNotes);
+    }
+
+    /// <summary>Documents that use the package's schema now, shown before it is disabled or deleted. Null when the package is unknown.</summary>
+    public async Task<PackageUsage?> UsageAsync(string packageId, CancellationToken ct)
+    {
+        var record = await _packages.GetAsync(new PackageId(packageId), ct);
+        if (record is null) return null;
+        var schemaName = record.Package.SchemaName;
+        var active = await ActiveReviewsAsync(schemaName, ct);
+        var now = _time.GetUtcNow().UtcDateTime;
+        var processing = (await _documents.GetAllAsync(ct))
+            .Count(d => d.Status is BoldIdp.Domain.DocumentStatus.Processing && Same(d.SchemaName, schemaName));
+        var replacedBy = (await _packages.ListAsync(false, ct))
+            .FirstOrDefault(r => r.Package.Enabled && r.Package.PackageId != record.Package.PackageId && Same(r.Package.SchemaName, schemaName))?.Package.PackageId.Value;
+        return new PackageUsage(schemaName, active.Count, active.Count(r => r.Lock is { } l && !l.IsExpired(now)), processing, replacedBy);
     }
 
     /// <summary>Runs after the schema was saved. A destination or review that fails is logged and skipped; the others still update.</summary>

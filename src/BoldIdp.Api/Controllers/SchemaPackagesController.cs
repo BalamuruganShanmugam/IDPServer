@@ -119,6 +119,20 @@ public sealed class SchemaPackagesController : ControllerBase
         return impact is null ? NotFound() : Ok(impact);
     }
 
+    /// <summary>
+    /// Documents that use the package's schema now: under review (and open by a reviewer) and still processing. Shown before the package
+    /// is disabled or deleted; those documents finish with the package's last definition.
+    /// </summary>
+    [HttpGet("{packageId}/usage", Name = "GetSchemaPackageUsage")]
+    [Authorize(Policy = SchemaPermissions.Read)]
+    [ProducesResponseType(typeof(BoldIdp.Application.SchemaPackages.PackageUsage), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Usage(string packageId, [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, CancellationToken ct)
+    {
+        var usage = await changes.UsageAsync(packageId, ct);
+        return usage is null ? NotFound() : Ok(usage);
+    }
+
     /// <summary>Documents a schema change sent back for processing that have not finished yet; optionally for one schema.</summary>
     [HttpGet("reprocessing", Name = "GetSchemaChangeReprocessing")]
     [ProducesResponseType(typeof(IReadOnlyList<BoldIdp.Application.SchemaPackages.ReprocessingDocument>), StatusCodes.Status200OK)]

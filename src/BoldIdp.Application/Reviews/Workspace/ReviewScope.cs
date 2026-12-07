@@ -49,11 +49,27 @@ public static class ReviewScope
         return new ReviewFieldScope(visible, required, missing);
     }
 
-    /// <summary>The enabled package of the review's schema, or null.</summary>
+    /// <summary>
+    /// The package of a document or review that is already assigned to this schema: the enabled package, otherwise the last definition of a
+    /// disabled package, otherwise of a deleted (archived) one. Disabling or deleting a package stops new documents from matching it, but the
+    /// documents already on it finish their review, delivery and export with its last definition. Null when no package ever had the name.
+    /// </summary>
     public static async Task<SchemaPackage?> FindPackageAsync(BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages, string? schemaName, CancellationToken cancellationToken)
     {
         if (packages is null || string.IsNullOrWhiteSpace(schemaName)) return null;
+        var named = (await packages.ListAsync(true, cancellationToken))
+            .Where(r => string.Equals(r.Package.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return named.FirstOrDefault(r => r.Package.Enabled && !r.IsArchived)?.Package
+            ?? named.Where(r => !r.IsArchived).OrderByDescending(r => r.Package.Metadata.UpdatedDate).FirstOrDefault()?.Package
+            ?? named.OrderByDescending(r => r.Package.Metadata.UpdatedDate).FirstOrDefault()?.Package;
+    }
+
+    /// <summary>True when the schema's package is enabled; false when documents on it run on a disabled or deleted package's last definition.</summary>
+    public static async Task<bool> IsActiveAsync(BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages, string? schemaName, CancellationToken cancellationToken)
+    {
+        if (packages is null || string.IsNullOrWhiteSpace(schemaName)) return false;
         return (await packages.ListAsync(false, cancellationToken))
-            .FirstOrDefault(r => r.Package.Enabled && string.Equals(r.Package.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase))?.Package;
+            .Any(r => r.Package.Enabled && string.Equals(r.Package.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase));
     }
 }

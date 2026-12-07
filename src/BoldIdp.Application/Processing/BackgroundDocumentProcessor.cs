@@ -49,6 +49,12 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private readonly BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? _packages;
     private readonly BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? _activePackages;
     private readonly ProcessingWorkerState _workerState;
+    private readonly IExtractionReplay? _replay;
+    private readonly IRematchQueue? _rematchQueue;
+
+    // A re-match that cannot reuse the saved extraction falls back to full processing; those run one at a time so a schema change
+    // never runs many OCR and extractor passes in parallel next to the upload worker.
+    private readonly SemaphoreSlim _fullFallback = new(1, 1);
 
     // A failed registry read keeps the previous snapshot of packages; it never fails the document.
     private async Task RefreshPackagesAsync(CancellationToken cancellationToken)
@@ -79,8 +85,12 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         BoldIdp.Application.Reviews.Creation.IReviewRecordService? reviewRecords = null,
         ProcessingWorkerState? workerState = null,
         BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
-        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null)
+        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null,
+        IExtractionReplay? replay = null,
+        IRematchQueue? rematchQueue = null)
     {
+        _replay = replay;
+        _rematchQueue = rematchQueue;
         _activePackages = activePackages;
         _packages = packages;
         _workerState = workerState ?? new ProcessingWorkerState();
@@ -248,11 +258,12 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
         foreach (var job in jobs)
         {
+            var rematch = IsRematch(job) && _rematchQueue is not null;
             if (string.Equals(job.Status, DocumentStatusProcessing, StringComparison.OrdinalIgnoreCase))
             {
                 _logger.LogWarning("Processing job {JobId} for DocumentId={DocumentId} was interrupted at {Stage}; re-queuing it.", job.JobId, job.DocumentId, job.CurrentStage);
                 job.Status = StageQueued;
-                job.CurrentStage = StageQueued;
+                job.CurrentStage = rematch ? Rematch.Stage : StageQueued;
                 job.Progress = 0;
                 job.UpdatedAtUtc = DateTimeOffset.UtcNow;
                 await _processingJobRepository.UpdateAsync(job, cancellationToken);
@@ -262,13 +273,106 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
                 _logger.LogInformation("Re-queuing unfinished processing job {JobId} for DocumentId={DocumentId}.", job.JobId, job.DocumentId);
             }
 
-            await _backgroundJobQueue.QueueAsync(job.JobId, cancellationToken);
+            if (rematch)
+            {
+                await _rematchQueue!.QueueAsync(job.JobId, cancellationToken);
+            }
+            else
+            {
+                await _backgroundJobQueue.QueueAsync(job.JobId, cancellationToken);
+            }
+
             recovered++;
         }
 
         _workerState.RecordRecovery(recovered);
         _logger.LogInformation("Startup recovery re-queued {RecoveredJobs} unfinished processing job(s).", recovered);
         return recovered;
+    }
+
+    private static bool IsRematch(DocumentProcessingJob job) => string.Equals(job.CurrentStage, Rematch.Stage, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Schema-change reprocessing. The document's saved extraction is rebuilt from the extractor's raw output (no OCR, no extractor run),
+    /// matched again to the current schema, saved, and a new review is created with the schema's current confidence, required flags and
+    /// rules. Classification and the assigned schema stay as they are. When the saved extraction cannot be reused the document is
+    /// processed in full. Safe to call from several workers at once for different documents.
+    /// </summary>
+    public async Task RematchJobAsync(Guid jobId, CancellationToken cancellationToken = default)
+    {
+        var job = await _processingJobRepository.GetAsync(jobId, cancellationToken);
+        if (job is null)
+        {
+            _logger.LogWarning("Re-match job {JobId} was not found.", jobId);
+            return;
+        }
+
+        if (string.Equals(job.Status, DocumentStatusCompleted, StringComparison.OrdinalIgnoreCase) || string.Equals(job.Status, DocumentStatusFailed, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogInformation("Re-match job {JobId} is already {Status}; skipped.", jobId, job.Status);
+            return;
+        }
+
+        var document = await _documentRepository.GetAsync(job.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            _logger.LogWarning("Document {DocumentId} for re-match job {JobId} was not found.", job.DocumentId, jobId);
+            job.Status = DocumentStatusFailed;
+            job.CurrentStage = StageFailed;
+            await _processingJobRepository.UpdateAsync(job, cancellationToken);
+            return;
+        }
+
+        var legacyDocument = await ResolveLegacyDocumentAsync(document, cancellationToken);
+        if (legacyDocument.Status == DocumentStatus.Archived)
+        {
+            job.Status = DocumentStatusFailed;
+            job.CurrentStage = StageFailed;
+            job.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await _processingJobRepository.UpdateAsync(job, cancellationToken);
+            return;
+        }
+
+        BoldIdp.SharedKernel.CorrelationContext.Current = string.IsNullOrWhiteSpace(legacyDocument.CorrelationId) ? Guid.NewGuid().ToString("N") : legacyDocument.CorrelationId;
+        legacyDocument.TenantId = BoldIdp.Application.TenantGuard.EnsureTenant(legacyDocument.TenantId);
+
+        try
+        {
+            var saved = await _extractionStorageService.GetExtractionByDocumentIdAsync(document.Id, cancellationToken);
+            var replayed = saved is null || _replay is null || string.IsNullOrWhiteSpace(legacyDocument.SchemaName) ? null : _replay.Replay(legacyDocument, saved);
+            if (replayed is null)
+            {
+                _logger.LogInformation("Re-match of DocumentId={DocumentId} cannot reuse the saved extraction; processing it in full.", document.Id);
+                await _fullFallback.WaitAsync(cancellationToken);
+                try
+                {
+                    await ProcessDocumentAsync(document, job, legacyDocument, cancellationToken);
+                }
+                finally
+                {
+                    _fullFallback.Release();
+                }
+
+                return;
+            }
+
+            _logger.LogInformation("Re-match started for JobId={JobId} DocumentId={DocumentId} Schema={Schema}", job.JobId, document.Id, legacyDocument.SchemaName);
+            legacyDocument.AddAudit(HistoryEventTypes.SchemaRematched);
+            // The job keeps its re-match stage until it finishes, so the upload queue never picks it up.
+            await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatusProcessing, Rematch.Stage, 50, DocumentStatus.Processing, ProcessingStage.ExtractionProcessing, 50, cancellationToken);
+
+            legacyDocument.ExtractionResult = replayed;
+            await MatchSaveAndReviewAsync(document, job, legacyDocument, replayed.Normalized, cancellationToken);
+            _logger.LogInformation("Re-match completed for JobId={JobId} DocumentId={DocumentId}", job.JobId, document.Id);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await MarkFailedAsync(document, job, legacyDocument, ex, cancellationToken);
+        }
     }
 
     private async Task ProcessDocumentAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, CancellationToken cancellationToken)
@@ -419,6 +523,14 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             document.Id,
             StageClassificationProcessing);
 
+        await MatchSaveAndReviewAsync(document, job, legacyDocument, normalized, cancellationToken);
+    }
+
+    /// <summary>
+    /// The schema-dependent tail shared by full processing and re-match: match labels to the schema, save the extraction, create the review.
+    /// </summary>
+    private async Task MatchSaveAndReviewAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, NormalizedExtractionResult? normalized, CancellationToken cancellationToken)
+    {
         // REQ-3 (FR-7D.8): with the schema known, match the document's labels to schema fields (field name, then description).
         var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, legacyDocument.SchemaName, cancellationToken);
         if (package is not null && legacyDocument.ExtractionResult is { DetailedFields.Count: > 0 } extracted)
