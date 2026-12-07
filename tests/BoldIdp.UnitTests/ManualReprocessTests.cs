@@ -141,7 +141,7 @@ public sealed class ManualReprocessTests
     }
 
     [Fact]
-    public async Task Failed_and_rejected_documents_are_queued_directly()
+    public async Task A_document_whose_processing_failed_is_queued_directly_and_a_rejected_one_is_not_reprocessed()
     {
         var rig = new Rig();
         var failed = await rig.AddAsync(DocumentStatus.Failed);
@@ -149,8 +149,10 @@ public sealed class ManualReprocessTests
 
         var result = await rig.Service.RequestAsync(Tenant, [failed.Id, rejected.Id], reextract: false, "alice", default);
 
-        Assert.Equal([failed.Id, rejected.Id], result.Queued);
-        Assert.Equal(2, rig.Uploads.Queued.Count);
+        Assert.Equal([failed.Id], result.Queued);
+        Assert.Equal(DocumentReprocessService.RejectedReason, Assert.Single(result.Skipped).Reason);
+        Assert.Equal(DocumentStatus.Rejected, rig.Documents.Items[rejected.Id].Status);
+        Assert.Single(rig.Uploads.Queued);
         Assert.All(rig.Jobs.Saved, j => Assert.Equal(ManualReprocess.ReclassifyStage, j.CurrentStage));
         var doc = rig.Documents.Items[failed.Id];
         Assert.Equal(DocumentStatus.Processing, doc.Status);
@@ -194,7 +196,8 @@ public sealed class ManualReprocessTests
         Assert.Equal([unknown.Id], await rig.Service.CandidatesAsync(Tenant, ReprocessScopes.Unclassified, default));
         Assert.Equal([failed.Id], await rig.Service.CandidatesAsync(Tenant, ReprocessScopes.Failed, default));
         var all = await rig.Service.CandidatesAsync(Tenant, ReprocessScopes.NotApproved, default);
-        Assert.Equal(4, all.Count);
+        Assert.Equal(3, all.Count);
+        Assert.DoesNotContain(rejected.Id, all);
         Assert.DoesNotContain(approved.Id, all);
         Assert.DoesNotContain(processing.Id, all);
         Assert.True(ReprocessScopes.IsKnown("NotApproved"));

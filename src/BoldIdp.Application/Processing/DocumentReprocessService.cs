@@ -31,16 +31,17 @@ public static class ReprocessScopes
 }
 
 /// <summary>
-/// Manual reprocess of documents that are not approved: in review, failed or rejected. Typical use: a schema was added or deleted and
+/// Manual reprocess of documents in review or whose processing failed. Typical use: a schema was added or deleted and
 /// the documents should be classified against the current schemas. By default the saved extraction is reused (no OCR); with
 /// <c>reextract</c> OCR and extraction run again. An open review is closed as "replaced" (not rejected) and the document gets a fresh one.
-/// Approved and archived documents, and documents already processing, are skipped with a reason.
+/// Approved, archived and rejected documents, and documents already processing, are skipped with a reason.
 /// </summary>
 public sealed class DocumentReprocessService
 {
     public const int MaxDocumentsPerRequest = 500;
 
     public const string ApprovedReason = "Approved documents are not reprocessed.";
+    public const string RejectedReason = "Rejected documents are not reprocessed.";
     public const string ProcessingReason = "The document is already being processed.";
     public const string NotFoundReason = "Document not found.";
     public const string NotAllowedReason = "This document cannot be reprocessed in its current state.";
@@ -70,7 +71,7 @@ public sealed class DocumentReprocessService
     {
         var documents = (await _documents.GetAllAsync(ct))
             .Where(d => TenantGuard.EnsureTenant(d.TenantId) == tenantId)
-            .Where(d => d.Status is DocumentStatus.ReviewRequired or DocumentStatus.Failed or DocumentStatus.Rejected);
+            .Where(d => d.Status is DocumentStatus.ReviewRequired or DocumentStatus.Failed);
         documents = scope.ToLowerInvariant() switch
         {
             "unclassified" => documents.Where(d => d.Status != DocumentStatus.Failed && IsUnclassified(d)),
@@ -116,6 +117,8 @@ public sealed class DocumentReprocessService
         {
             case DocumentStatus.Completed or DocumentStatus.Archived:
                 return ApprovedReason;
+            case DocumentStatus.Rejected:
+                return RejectedReason;
             case DocumentStatus.Processing or DocumentStatus.Uploaded:
                 return ProcessingReason;
         }
@@ -145,7 +148,7 @@ public sealed class DocumentReprocessService
             }
         }
 
-        // Failed or rejected (or in review without an open review): send it back to processing and queue the job directly.
+        // Processing failed (or in review without an open review): send it back to processing and queue the job directly.
         if (!document.CanTransitionTo(DocumentStatus.Processing)) return NotAllowedReason;
         document.TransitionTo(DocumentStatus.Processing);
         document.CurrentStage = ProcessingStage.ReprocessRequired;

@@ -366,7 +366,7 @@ public sealed class DocumentsController : ControllerBase
     }
 
     /// <summary>
-    /// Reprocesses one document that is not approved (in review, failed or rejected), for example after a schema was added or deleted.
+    /// Reprocesses one document in review or whose processing failed, for example after a schema was added or deleted.
     /// By default it is classified again from the saved extraction (no OCR); <paramref name="reextract"/> also runs OCR and extraction.
     /// An open review is replaced by a fresh one; a reviewer's saved edits in it are not carried over.
     /// </summary>
@@ -386,7 +386,8 @@ public sealed class DocumentsController : ControllerBase
 
     /// <summary>
     /// Reprocesses several documents (at most 500). Documents that cannot be reprocessed (approved, archived, already processing) are
-    /// skipped and listed with the reason; the others are queued and processed in parallel by the processing workers.
+    /// skipped and listed with the reason (approved, archived, rejected, already processing); the others are queued and processed in
+    /// parallel by the processing workers.
     /// </summary>
     [HttpPost("reprocess")]
     [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
