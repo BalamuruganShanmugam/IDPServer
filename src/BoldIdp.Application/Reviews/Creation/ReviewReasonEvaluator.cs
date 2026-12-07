@@ -137,7 +137,8 @@ public static class ReviewReasonEvaluator
     }
 
     /// <summary>
-    /// A column that was not extracted for any row of a table that has rows gets one empty cell per row (Missing when required), so the reviewer can type the value in the grid.
+    /// A required column that was not extracted for any row of a table that has rows gets one empty Missing cell per row, so the reviewer
+    /// can type the value in the grid. An optional column nothing was matched to gets no cells: review does not show it.
     /// Rows are numbered by order within a column, so this is only done when the column has no cell at all (a gap in the middle of a column cannot be placed).
     /// </summary>
     private static bool AddMissingRequiredCells(List<DocumentExtractionField> fields, BoldIdp.Domain.SchemaPackages.SchemaDefinition schema, Guid extractionId)
@@ -161,16 +162,15 @@ public static class ReviewReasonEvaluator
                 if (def.DataType == BoldIdp.Domain.SchemaPackages.FieldDataType.Table)
                 {
                     if (!rowsByTable.TryGetValue(path, out var rows)) continue;
-                    foreach (var column in def.Children.Where(c => !placedPaths.Contains($"{path}.{c.Name}")))
+                    foreach (var column in def.Children.Where(c => c.Required && !placedPaths.Contains($"{path}.{c.Name}")))
                         for (var row = 0; row < rows; row++)
                         {
-                            // An empty optional cell is not an issue; it is there so the reviewer can fill it in.
-                            if (column.Required) added = true;
+                            added = true;
                             fields.Add(new DocumentExtractionField
                             {
                                 ExtractionId = extractionId,
                                 FieldName = $"{path}.{column.Name}",
-                                ValidationStatus = (column.Required ? FieldValidationStatus.Missing : FieldValidationStatus.Validated).ToString(),
+                                ValidationStatus = nameof(FieldValidationStatus.Missing),
                             });
                         }
                 }

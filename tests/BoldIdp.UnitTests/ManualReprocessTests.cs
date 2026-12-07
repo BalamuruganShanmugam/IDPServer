@@ -72,24 +72,26 @@ public sealed class ManualReprocessTests
         public readonly Queue Uploads = new();
         public readonly RematchQueue Rematch = new();
         public readonly DocumentReprocessService Service;
+        public readonly ReviewLockService Locks;
+        public readonly ReviewEventDrain Drain;
 
         public Rig()
         {
-            var drain = new ReviewEventDrain(new InMemoryReviewAuditRepository(), Publisher, new NoSignature(), documents: Documents);
-            var locks = new ReviewLockService(new ReviewTenantGuard(Reviews, new AnyReviewer()), Reviews, new ReviewLockOptions(), drain);
-            Service = new DocumentReprocessService(Documents, Reviews, locks, drain, Jobs, Uploads);
+            Drain = new ReviewEventDrain(new InMemoryReviewAuditRepository(), Publisher, new NoSignature(), documents: Documents);
+            Locks = new ReviewLockService(new ReviewTenantGuard(Reviews, new AnyReviewer()), Reviews, new ReviewLockOptions(), Drain);
+            Service = new DocumentReprocessService(Documents, Reviews, Locks, Drain, Jobs, Uploads);
         }
 
-        public async Task<DocumentContext> AddAsync(DocumentStatus status)
+        public async Task<DocumentContext> AddAsync(DocumentStatus status, Guid? tenant = null)
         {
-            var document = new DocumentContext { Id = Guid.NewGuid(), TenantId = Tenant, Status = status, SchemaName = "Invoice", DocumentType = "Unknown" };
+            var document = new DocumentContext { Id = Guid.NewGuid(), TenantId = tenant ?? Tenant, Status = status, SchemaName = "Invoice", DocumentType = "Unknown" };
             await Documents.UpsertAsync(document);
             return document;
         }
 
         public async Task<Review> AddReviewAsync(DocumentContext document)
         {
-            var review = Review.Create(Tenant, document.Id, Guid.NewGuid(), "a.pdf", "Unknown", "Invoice", "1.0", [ReviewReason.ManualReviewRequired], Array.Empty<DocumentExtractionField>(), DateTime.UtcNow);
+            var review = Review.Create(document.TenantId, document.Id, Guid.NewGuid(), "a.pdf", "Unknown", "Invoice", "1.0", [ReviewReason.ManualReviewRequired], Array.Empty<DocumentExtractionField>(), DateTime.UtcNow);
             review.ClearDomainEvents();
             await Reviews.SaveAsync(review);
             return review;
@@ -197,6 +199,51 @@ public sealed class ManualReprocessTests
         Assert.DoesNotContain(processing.Id, all);
         Assert.True(ReprocessScopes.IsKnown("NotApproved"));
         Assert.False(ReprocessScopes.IsKnown("everything"));
+    }
+
+    private sealed class NoSystemPackages : BoldIdp.Application.SchemaPackages.ISchemaPackageSource
+    {
+        public IReadOnlyList<BoldIdp.Domain.SchemaPackages.SchemaPackage> GetAll() => [];
+        public BoldIdp.Domain.SchemaPackages.SchemaPackage? FindByDocumentType(string documentType) => null;
+        public BoldIdp.Domain.SchemaPackages.SchemaPackage? FindBySchemaName(string schemaName) => null;
+    }
+
+    private sealed class NoDestinations : BoldIdp.Domain.Integrations.IIntegrationDestinationRepository
+    {
+        private static Task<IEnumerable<BoldIdp.Domain.Integrations.IntegrationDestination>> None() => Task.FromResult(Enumerable.Empty<BoldIdp.Domain.Integrations.IntegrationDestination>());
+        public Task<BoldIdp.Domain.Integrations.IntegrationDestination?> GetByIdAsync(Guid id, Guid tenantId, CancellationToken ct = default) => Task.FromResult<BoldIdp.Domain.Integrations.IntegrationDestination?>(null);
+        public Task<IEnumerable<BoldIdp.Domain.Integrations.IntegrationDestination>> GetAllByTenantAsync(Guid tenantId, CancellationToken ct = default) => None();
+        public Task<IEnumerable<BoldIdp.Domain.Integrations.IntegrationDestination>> GetByTypeAsync(Guid tenantId, BoldIdp.Domain.Integrations.IntegrationDestinationType destinationType, CancellationToken ct = default) => None();
+        public Task<IEnumerable<BoldIdp.Domain.Integrations.IntegrationDestination>> GetActiveAsync(Guid tenantId, CancellationToken ct = default) => None();
+        public Task<BoldIdp.Domain.Integrations.IntegrationDestination> CreateAsync(BoldIdp.Domain.Integrations.IntegrationDestination destination, CancellationToken ct = default) => Task.FromResult(destination);
+        public Task<BoldIdp.Domain.Integrations.IntegrationDestination> UpdateAsync(BoldIdp.Domain.Integrations.IntegrationDestination destination, CancellationToken ct = default) => Task.FromResult(destination);
+        public Task DeleteAsync(Guid id, Guid tenantId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<bool> NameExistsAsync(string name, Guid tenantId, Guid? excludeId = null, CancellationToken ct = default) => Task.FromResult(false);
+    }
+
+    [Fact]
+    public async Task A_schema_change_reprocesses_reviews_of_every_tenant_not_only_the_default_one()
+    {
+        var rig = new Rig();
+        var signedInTenant = Guid.Parse("7a1c2f00-0000-0000-0000-00000000abcd");
+        var theirs = await rig.AddAsync(DocumentStatus.ReviewRequired, signedInTenant);
+        var theirReview = await rig.AddReviewAsync(theirs);
+        var defaults = await rig.AddAsync(DocumentStatus.ReviewRequired);
+        var defaultReview = await rig.AddReviewAsync(defaults);
+        var service = new BoldIdp.Application.SchemaPackages.SchemaChangeService(
+            new InMemorySchemaPackageRepository(new NoSystemPackages()), new NoDestinations(), rig.Reviews, rig.Locks, rig.Drain, rig.Documents);
+        var change = new BoldIdp.Application.SchemaPackages.SchemaFieldChange(BoldIdp.Application.SchemaPackages.SchemaFieldChangeKind.Renamed, "InvoiceNo", "InvoiceNumber", null, null);
+
+        var outcome = await service.ApplyAsync("Invoice", [change], "1.0", "1.1", default);
+        await rig.ConsumeAsync();
+
+        Assert.Equal(2, outcome.DocumentsReprocessing);
+        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.Superseded, (await rig.Reviews.GetAsync(signedInTenant, theirReview.Id))!.ReviewStatus);
+        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.Superseded, (await rig.Reviews.GetAsync(Tenant, defaultReview.Id))!.ReviewStatus);
+        Assert.Equal(DocumentStatus.Processing, rig.Documents.Items[theirs.Id].Status);
+        // Listed as reprocessing until the re-match finishes.
+        Assert.Contains(await service.ReprocessingAsync("Invoice", default), d => d.DocumentId == theirs.Id && d.Reason == Review.SchemaChangedReason);
+        Assert.Equal(2, rig.Rematch.Queued.Count);
     }
 
     [Fact]

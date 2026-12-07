@@ -199,10 +199,27 @@ public sealed class SchemaChangeService
         return finished ? null : trail[index];
     }
 
+    /// <summary>
+    /// Open reviews of the schema in every tenant that has documents on it. Schema packages are shared by all tenants, but reviews are
+    /// stored under their document's tenant, so looking only in the default tenant missed the reviews of signed-in tenants: their
+    /// documents were never reprocessed after a schema change and stayed "Review Required".
+    /// </summary>
     private async Task<List<Review>> ActiveReviewsAsync(string schemaName, CancellationToken ct)
     {
-        var all = await _reviews.ListAsync(ReviewTenant, null, ct);
-        return all.Where(r => r.ReviewStatus is ReviewStatus.NeedsReview or ReviewStatus.InReview && Same(r.SchemaName, schemaName)).ToList();
+        var tenants = new HashSet<Guid> { ReviewTenant };
+        foreach (var document in await _documents.GetAllAsync(ct))
+        {
+            if (Same(document.SchemaName, schemaName)) tenants.Add(TenantGuard.EnsureTenant(document.TenantId));
+        }
+
+        var result = new List<Review>();
+        foreach (var tenant in tenants)
+        {
+            result.AddRange((await _reviews.ListAsync(tenant, null, ct))
+                .Where(r => r.ReviewStatus is ReviewStatus.NeedsReview or ReviewStatus.InReview && Same(r.SchemaName, schemaName)));
+        }
+
+        return result.GroupBy(r => r.Id).Select(g => g.First()).ToList();
     }
 
     private static bool Same(string? a, string? b) =>
