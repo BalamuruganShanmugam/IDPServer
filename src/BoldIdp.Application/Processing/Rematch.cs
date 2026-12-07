@@ -16,6 +16,17 @@ public static class Rematch
     public const string Stage = "SchemaRematch";
 }
 
+/// <summary>
+/// Manual reprocess from the document page or the Documents list. By default the document is classified again from its saved
+/// extraction (no OCR), so a schema that was added or deleted is taken into account; a re-extract also runs OCR and extraction again.
+/// Both run on the upload queue.
+/// </summary>
+public static class ManualReprocess
+{
+    /// <summary>The queued job stage that asks the processor to reuse the saved extraction instead of running OCR and extraction.</summary>
+    public const string ReclassifyStage = "Reclassify";
+}
+
 /// <summary>The queue of re-match jobs, separate from the upload queue.</summary>
 public interface IRematchQueue
 {

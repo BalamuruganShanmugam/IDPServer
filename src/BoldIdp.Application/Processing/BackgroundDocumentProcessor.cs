@@ -376,8 +376,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
         try
         {
-            var saved = await _extractionStorageService.GetExtractionByDocumentIdAsync(document.Id, cancellationToken);
-            var replayed = saved is null || _replay is null || string.IsNullOrWhiteSpace(legacyDocument.SchemaName) ? null : _replay.Replay(legacyDocument, saved);
+            var replayed = string.IsNullOrWhiteSpace(legacyDocument.SchemaName) ? null : await TryReplaySavedExtractionAsync(legacyDocument, cancellationToken);
             if (replayed is null)
             {
                 _logger.LogInformation("Re-match of DocumentId={DocumentId} cannot reuse the saved extraction; processing it in full.", document.Id);
@@ -415,6 +414,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
     private async Task ProcessDocumentAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, CancellationToken cancellationToken)
     {
+        // Read before the first state update, which moves the job's stage on.
+        var reclassify = string.Equals(job.CurrentStage, ManualReprocess.ReclassifyStage, StringComparison.Ordinal);
         _logger.LogInformation(
             "Processing started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
             job.JobId,
@@ -425,67 +426,19 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         legacyDocument.AddAudit(HistoryEventTypes.ProcessingStarted);
         await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageQueued, 0, DocumentStatusProcessing, StageQueued, 0, DocumentStatus.Processing, ProcessingStage.Queued, 0, cancellationToken);
 
-        var fileBytes = await ReadStorageBytesAsync(document.StoragePath, cancellationToken);
-        legacyDocument.ContentBytes = fileBytes;
-        legacyDocument.ContentLength = fileBytes.LongLength;
-        legacyDocument.FileSize = fileBytes.LongLength;
-        legacyDocument.ContentType = document.ContentType;
-        legacyDocument.FileName = document.FileName;
-        legacyDocument.DisplayFileName = document.FileName;
-        legacyDocument.StoragePath = document.StoragePath;
-        legacyDocument.UpdatedAtUtc = DateTimeOffset.UtcNow;
-
-        _logger.LogInformation(
-            "OCR started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
-            job.JobId,
-            document.Id,
-            StageOcrProcessing);
-
-        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageOcrProcessing, 25, DocumentStatusProcessing, StageOcrProcessing, 25, DocumentStatus.Processing, ProcessingStage.OCRProcessing, 25, cancellationToken);
-        legacyDocument.AddAudit(HistoryEventTypes.OcrStarted);
-        try
+        // A manual reprocess (default) classifies again from the saved extraction: no OCR, no extractor run. It falls back to the full
+        // pipeline when the saved extraction cannot be reused (none yet, or a fallback result).
+        var replayed = reclassify ? await TryReplaySavedExtractionAsync(legacyDocument, cancellationToken) : null;
+        if (replayed is not null)
         {
-            legacyDocument.OcrResult = await _ocrProvider.ProcessAsync(legacyDocument, cancellationToken);
-            legacyDocument.AddAudit(HistoryEventTypes.OcrCompleted);
-            _logger.LogInformation(
-                "OCR completed for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
-                job.JobId,
-                document.Id,
-                StageOcrProcessing);
+            legacyDocument.ExtractionResult = replayed;
+            legacyDocument.AddAudit(HistoryEventTypes.SavedExtractionReused, metadata: new Dictionary<string, string> { ["fieldCount"] = replayed.DetailedFields.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+            _logger.LogInformation("Reprocess of DocumentId={DocumentId} reuses the saved extraction; classifying again.", document.Id);
         }
-        catch (OcrUnavailableException ex)
+        else
         {
-            // IDP-EX-002: no OCR result is invented. The standalone OCR stage is not an input to extraction (the data extractor runs its own OCR on
-            // scans), so the document continues, but the missing OCR is recorded explicitly instead of looking like a success.
-            legacyDocument.OcrResult = null;
-            legacyDocument.AddAudit(HistoryEventTypes.OcrFailed, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                [HistoryEventTypes.ErrorMetadata.ErrorCode] = ex.GetType().Name,
-                [HistoryEventTypes.ErrorMetadata.ErrorSource] = nameof(ProcessingStage.OCRProcessing),
-                [HistoryEventTypes.ErrorMetadata.Message] = ex.Message
-            });
-            _logger.LogWarning(
-                ex,
-                "OCR unavailable for JobId={JobId} DocumentId={DocumentId} Stage={Stage}; continuing with the data extractor. Reason={Reason}",
-                job.JobId,
-                document.Id,
-                StageOcrProcessing,
-                ex.Message);
+            await RunOcrAndExtractionAsync(document, job, legacyDocument, cancellationToken);
         }
-
-        _logger.LogInformation(
-            "Extraction started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
-            job.JobId,
-            document.Id,
-            StageExtractionProcessing);
-
-        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatus.Processing, ProcessingStage.ExtractionProcessing, 50, cancellationToken);
-
-        // Single extraction call per run (FR-4); an exception here is fatal and no classification runs.
-        legacyDocument.AddAudit(HistoryEventTypes.ExtractionStarted);
-        legacyDocument.ExtractionResult = await _extractionProvider.ProcessAsync(legacyDocument, cancellationToken);
-        legacyDocument.AddAudit(HistoryEventTypes.ExtractionCompleted, metadata: new Dictionary<string, string> { ["confidence"] = (legacyDocument.ExtractionResult?.OverallConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture), ["fieldCount"] = (legacyDocument.ExtractionResult?.DetailedFields.Count ?? 0).ToString() });
-        RecordExtractionQuality(legacyDocument, job);
 
         var normalized = legacyDocument.ExtractionResult?.Normalized;
 
@@ -637,6 +590,80 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             job.JobId,
             document.Id,
             StageExtractionCompleted);
+    }
+
+    /// <summary>Reads the file, runs OCR and the single extraction call (FR-4).</summary>
+    private async Task RunOcrAndExtractionAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, CancellationToken cancellationToken)
+    {
+        var fileBytes = await ReadStorageBytesAsync(document.StoragePath, cancellationToken);
+        legacyDocument.ContentBytes = fileBytes;
+        legacyDocument.ContentLength = fileBytes.LongLength;
+        legacyDocument.FileSize = fileBytes.LongLength;
+        legacyDocument.ContentType = document.ContentType;
+        legacyDocument.FileName = document.FileName;
+        legacyDocument.DisplayFileName = document.FileName;
+        legacyDocument.StoragePath = document.StoragePath;
+        legacyDocument.UpdatedAtUtc = DateTimeOffset.UtcNow;
+
+        _logger.LogInformation(
+            "OCR started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageOcrProcessing);
+
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageOcrProcessing, 25, DocumentStatusProcessing, StageOcrProcessing, 25, DocumentStatus.Processing, ProcessingStage.OCRProcessing, 25, cancellationToken);
+        legacyDocument.AddAudit(HistoryEventTypes.OcrStarted);
+        try
+        {
+            legacyDocument.OcrResult = await _ocrProvider.ProcessAsync(legacyDocument, cancellationToken);
+            legacyDocument.AddAudit(HistoryEventTypes.OcrCompleted);
+            _logger.LogInformation(
+                "OCR completed for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+                job.JobId,
+                document.Id,
+                StageOcrProcessing);
+        }
+        catch (OcrUnavailableException ex)
+        {
+            // IDP-EX-002: no OCR result is invented. The standalone OCR stage is not an input to extraction (the data extractor runs its own OCR on
+            // scans), so the document continues, but the missing OCR is recorded explicitly instead of looking like a success.
+            legacyDocument.OcrResult = null;
+            legacyDocument.AddAudit(HistoryEventTypes.OcrFailed, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [HistoryEventTypes.ErrorMetadata.ErrorCode] = ex.GetType().Name,
+                [HistoryEventTypes.ErrorMetadata.ErrorSource] = nameof(ProcessingStage.OCRProcessing),
+                [HistoryEventTypes.ErrorMetadata.Message] = ex.Message
+            });
+            _logger.LogWarning(
+                ex,
+                "OCR unavailable for JobId={JobId} DocumentId={DocumentId} Stage={Stage}; continuing with the data extractor. Reason={Reason}",
+                job.JobId,
+                document.Id,
+                StageOcrProcessing,
+                ex.Message);
+        }
+
+        _logger.LogInformation(
+            "Extraction started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            job.JobId,
+            document.Id,
+            StageExtractionProcessing);
+
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatus.Processing, ProcessingStage.ExtractionProcessing, 50, cancellationToken);
+
+        // Single extraction call per run (FR-4); an exception here is fatal and no classification runs.
+        legacyDocument.AddAudit(HistoryEventTypes.ExtractionStarted);
+        legacyDocument.ExtractionResult = await _extractionProvider.ProcessAsync(legacyDocument, cancellationToken);
+        legacyDocument.AddAudit(HistoryEventTypes.ExtractionCompleted, metadata: new Dictionary<string, string> { ["confidence"] = (legacyDocument.ExtractionResult?.OverallConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture), ["fieldCount"] = (legacyDocument.ExtractionResult?.DetailedFields.Count ?? 0).ToString() });
+        RecordExtractionQuality(legacyDocument, job);
+    }
+
+    /// <summary>The saved extraction rebuilt as the extractor produced it (no OCR, no extractor run), or null when it cannot be reused.</summary>
+    private async Task<ExtractionResult?> TryReplaySavedExtractionAsync(DocumentContext legacyDocument, CancellationToken cancellationToken)
+    {
+        if (_replay is null) return null;
+        var saved = await _extractionStorageService.GetExtractionByDocumentIdAsync(legacyDocument.Id, cancellationToken);
+        return saved is null ? null : _replay.Replay(legacyDocument, saved);
     }
 
     // IDP-EX-003: the processor tells a real extraction from a fallback or an empty one and records it. The document still goes to review

@@ -56,6 +56,7 @@ public static class DependencyInjection
         services.AddScoped<BoldIdp.Application.Exports.CreateExportJobHandler>();
         services.AddScoped<BoldIdp.Application.Exports.DocumentDataExport>();
         services.AddScoped<BoldIdp.Application.SchemaPackages.SchemaChangeService>();
+        services.AddScoped<BoldIdp.Application.Processing.DocumentReprocessService>();
         services.AddOptions<BoldIdp.Application.Exports.ExportSchedulerOptions>().BindConfiguration(BoldIdp.Application.Exports.ExportSchedulerOptions.SectionName);
         services.AddScoped<BoldIdp.Application.Exports.ExportExecutor>();
         services.AddScoped<BoldIdp.Application.Exports.ExportScheduler>();

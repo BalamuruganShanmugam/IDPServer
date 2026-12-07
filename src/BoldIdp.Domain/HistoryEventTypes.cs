@@ -66,6 +66,9 @@ public static class HistoryEventTypes
 
     /// <summary>After a schema change the saved extraction was matched to the new schema again, without OCR or re-extraction.</summary>
     public const string SchemaRematched = nameof(SchemaRematched);
+
+    /// <summary>A manual reprocess classified the document again from its saved extraction, without OCR or re-extraction.</summary>
+    public const string SavedExtractionReused = nameof(SavedExtractionReused);
     public const string ReviewEscalated = nameof(ReviewEscalated);
     public const string Approved = nameof(Approved);
     public const string Rejected = nameof(Rejected);
@@ -144,6 +147,7 @@ public static class HistoryEventTypes
         [ReviewSuperseded] = new("Review Replaced (Schema Changed)", HistoryCategories.Review, ReviewSuperseded),
         [ReprocessRequested] = new("Reprocessing Requested", HistoryCategories.Workflow, ReprocessRequested),
         [SchemaRematched] = new("Matched to Updated Schema", HistoryCategories.Workflow, SchemaRematched),
+        [SavedExtractionReused] = new("Classified Again (Saved Extraction)", HistoryCategories.Workflow, SavedExtractionReused),
         [ReviewEscalated] = new("Review Escalated", HistoryCategories.Review, ReviewEscalated),
         [Approved] = new("Approved", HistoryCategories.Review, ReviewApproved),
         [Rejected] = new("Rejected", HistoryCategories.Review, ReviewRejected),

@@ -366,6 +366,43 @@ public sealed class DocumentsController : ControllerBase
     }
 
     /// <summary>
+    /// Reprocesses one document that is not approved (in review, failed or rejected), for example after a schema was added or deleted.
+    /// By default it is classified again from the saved extraction (no OCR); <paramref name="reextract"/> also runs OCR and extraction.
+    /// An open review is replaced by a fresh one; a reviewer's saved edits in it are not carried over.
+    /// </summary>
+    [HttpPost("{id:guid}/reprocess")]
+    [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Processing.ReprocessResult), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Reprocess([FromRoute] Guid id, [FromQuery] bool reextract, [FromServices] BoldIdp.Application.Processing.DocumentReprocessService reprocess, CancellationToken cancellationToken)
+    {
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var result = await reprocess.RequestAsync(BoldIdp.Application.TenantGuard.EnsureTenant(viewerContext.TenantId), [id], reextract, User.Identity?.Name, cancellationToken);
+        if (result.Queued.Count == 1) return Accepted(result);
+        var reason = result.Skipped.FirstOrDefault()?.Reason ?? BoldIdp.Application.Processing.DocumentReprocessService.NotAllowedReason;
+        return reason == BoldIdp.Application.Processing.DocumentReprocessService.NotFoundReason ? NotFound(new { error = reason }) : Conflict(new { error = reason });
+    }
+
+    /// <summary>
+    /// Reprocesses several documents (at most 500). Documents that cannot be reprocessed (approved, archived, already processing) are
+    /// skipped and listed with the reason; the others are queued and processed in parallel by the processing workers.
+    /// </summary>
+    [HttpPost("reprocess")]
+    [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Processing.ReprocessResult), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ReprocessMany([FromBody] ReprocessDocumentsRequest request, [FromServices] BoldIdp.Application.Processing.DocumentReprocessService reprocess, CancellationToken cancellationToken)
+    {
+        var ids = request?.DocumentIds ?? [];
+        if (ids.Count == 0) return BadRequest(new { error = "Select at least one document." });
+        if (ids.Count > BoldIdp.Application.Processing.DocumentReprocessService.MaxDocumentsPerRequest)
+            return BadRequest(new { error = $"At most {BoldIdp.Application.Processing.DocumentReprocessService.MaxDocumentsPerRequest} documents can be reprocessed at once." });
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        return Accepted(await reprocess.RequestAsync(BoldIdp.Application.TenantGuard.EnsureTenant(viewerContext.TenantId), ids, request!.Reextract, User.Identity?.Name, cancellationToken));
+    }
+
+    /// <summary>
     /// "Export Data": the document's data shaped like its schema, as json, xml, csv or xlsx. Destination field mappings are not applied.
     /// Approved values once approved; before that the current review values, or the extracted values.
     /// </summary>
@@ -588,3 +625,6 @@ public sealed class DashboardController : ControllerBase
         return Ok(response);
     }
 }
+
+/// <summary>Documents to reprocess; <see cref="Reextract"/> also runs OCR and extraction again.</summary>
+public sealed record ReprocessDocumentsRequest(IReadOnlyList<Guid>? DocumentIds, bool Reextract = false);

@@ -1,0 +1,137 @@
+using Bold.IDP.Application.Abstractions.Queue;
+using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Reviews.Audit;
+using BoldIdp.Application.Reviews.Locking;
+using BoldIdp.Domain;
+using BoldIdp.Domain.Processing;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using ReviewStatus = BoldIdp.Domain.Reviews.ReviewStatus;
+
+namespace BoldIdp.Application.Processing;
+
+public sealed record ReprocessSkip(Guid DocumentId, string Reason);
+
+public sealed record ReprocessResult(IReadOnlyList<Guid> Queued, IReadOnlyList<ReprocessSkip> Skipped);
+
+/// <summary>
+/// Manual reprocess of documents that are not approved: in review, failed or rejected. Typical use: a schema was added or deleted and
+/// the documents should be classified against the current schemas. By default the saved extraction is reused (no OCR); with
+/// <c>reextract</c> OCR and extraction run again. An open review is closed as "replaced" (not rejected) and the document gets a fresh one.
+/// Approved and archived documents, and documents already processing, are skipped with a reason.
+/// </summary>
+public sealed class DocumentReprocessService
+{
+    public const int MaxDocumentsPerRequest = 500;
+
+    public const string ApprovedReason = "Approved documents are not reprocessed.";
+    public const string ProcessingReason = "The document is already being processed.";
+    public const string NotFoundReason = "Document not found.";
+    public const string NotAllowedReason = "This document cannot be reprocessed in its current state.";
+
+    private readonly BoldIdp.Domain.IDocumentRepository _documents;
+    private readonly IReviewRepository _reviews;
+    private readonly ReviewLockService _locks;
+    private readonly ReviewEventDrain _drain;
+    private readonly IProcessingJobRepository _jobs;
+    private readonly IBackgroundJobQueue _queue;
+    private readonly ILogger<DocumentReprocessService> _logger;
+
+    public DocumentReprocessService(BoldIdp.Domain.IDocumentRepository documents, IReviewRepository reviews, ReviewLockService locks, ReviewEventDrain drain,
+        IProcessingJobRepository jobs, IBackgroundJobQueue queue, ILogger<DocumentReprocessService>? logger = null)
+    {
+        _documents = documents;
+        _reviews = reviews;
+        _locks = locks;
+        _drain = drain;
+        _jobs = jobs;
+        _queue = queue;
+        _logger = logger ?? NullLogger<DocumentReprocessService>.Instance;
+    }
+
+    public async Task<ReprocessResult> RequestAsync(Guid tenantId, IReadOnlyCollection<Guid> documentIds, bool reextract, string? actor, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        var queued = new List<Guid>();
+        var skipped = new List<ReprocessSkip>();
+        foreach (var id in documentIds.Distinct())
+        {
+            try
+            {
+                var reason = await RequestOneAsync(tenantId, id, reextract, actor, ct);
+                if (reason is null) queued.Add(id);
+                else skipped.Add(new ReprocessSkip(id, reason));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Manual reprocess of DocumentId={DocumentId} failed.", id);
+                skipped.Add(new ReprocessSkip(id, NotAllowedReason));
+            }
+        }
+
+        _logger.LogInformation("Manual reprocess requested by {Actor}: {Queued} queued, {Skipped} skipped, reextract={Reextract}.", actor ?? "unknown", queued.Count, skipped.Count, reextract);
+        return new ReprocessResult(queued, skipped);
+    }
+
+    /// <summary>Null when queued, otherwise why the document was skipped.</summary>
+    private async Task<string?> RequestOneAsync(Guid tenantId, Guid documentId, bool reextract, string? actor, CancellationToken ct)
+    {
+        var document = await _documents.GetByIdAsync(documentId, ct);
+        if (document is null) return NotFoundReason;
+        switch (document.Status)
+        {
+            case DocumentStatus.Completed or DocumentStatus.Archived:
+                return ApprovedReason;
+            case DocumentStatus.Processing or DocumentStatus.Uploaded:
+                return ProcessingReason;
+        }
+
+        var notes = reextract
+            ? "Reprocessed manually with OCR and extraction run again."
+            : "Reprocessed manually: classified again against the current schemas from the saved extraction.";
+
+        // In review: close the review as replaced. The drain sends the document back to processing and the review consumer queues the job.
+        if (document.Status == DocumentStatus.ReviewRequired)
+        {
+            var active = (await _reviews.GetByDocumentIdAsync(tenantId, documentId, ct))
+                .Where(r => r.ReviewStatus is ReviewStatus.NeedsReview or ReviewStatus.InReview)
+                .OrderByDescending(r => r.CreatedAt)
+                .FirstOrDefault();
+            if (active is not null)
+            {
+                var closed = await _locks.RunExclusiveAsync(active.TenantId, active.Id, async (current, now) =>
+                {
+                    if (current.ReviewStatus is not (ReviewStatus.NeedsReview or ReviewStatus.InReview)) return false;
+                    current.CloseForReprocess(reextract, notes, now);
+                    await _reviews.UpdateAsync(current, ct);
+                    await _drain.DrainAsync(current, BoldIdp.SharedKernel.CorrelationContext.Current is { Length: > 0 } c ? c : Guid.NewGuid().ToString("N"), ct);
+                    return true;
+                }, ct);
+                return closed ? null : NotAllowedReason;
+            }
+        }
+
+        // Failed or rejected (or in review without an open review): send it back to processing and queue the job directly.
+        if (!document.CanTransitionTo(DocumentStatus.Processing)) return NotAllowedReason;
+        document.TransitionTo(DocumentStatus.Processing);
+        document.CurrentStage = ProcessingStage.ReprocessRequired;
+        document.Progress = 0;
+        document.AddAudit(HistoryEventTypes.ReprocessRequested, actor, metadata: new Dictionary<string, string>
+        {
+            ["reason"] = reextract ? BoldIdp.Domain.Reviews.Review.ManualReextractReason : BoldIdp.Domain.Reviews.Review.ManualReprocessReason,
+            ["notes"] = notes
+        });
+        await _documents.UpsertAsync(document, ct);
+
+        var job = new DocumentProcessingJob
+        {
+            DocumentId = documentId,
+            Status = "Queued",
+            CurrentStage = reextract ? "Queued" : ManualReprocess.ReclassifyStage,
+            Progress = 0
+        };
+        await _jobs.SaveAsync(job, ct);
+        await _queue.QueueAsync(job.JobId, ct);
+        return null;
+    }
+}

@@ -125,6 +125,57 @@ public sealed class SchemaRematchTests
         Assert.Equal(job.JobId, await rematch.DequeueAsync(default));
     }
 
+    // ---- manual reprocess: classify again from the saved extraction ------------------------------------------------------
+
+    [Fact]
+    public async Task A_manual_reprocess_classifies_again_from_the_saved_extraction_without_ocr_or_extraction()
+    {
+        var rig = await Rig.CreateAsync();
+        var (docId, jobId) = await rig.AddDocumentUnderReprocessAsync();
+        var job = (await rig.Jobs.GetAsync(jobId))!;
+        job.CurrentStage = ManualReprocess.ReclassifyStage;
+
+        await rig.Processor.ProcessJobAsync(jobId);
+
+        Assert.Equal(0, rig.Ocr.Calls);
+        Assert.Equal(0, rig.Extractor.Calls);
+        Assert.Equal(1, rig.Replay.Calls);
+        Assert.Equal(1, rig.Engine.Calls);
+        var doc = (await rig.Legacy.GetByIdAsync(docId))!;
+        Assert.Equal(DocumentStatus.ReviewRequired, doc.Status);
+        Assert.Contains(doc.AuditTrail, a => a.Action.StartsWith(HistoryEventTypes.SavedExtractionReused, StringComparison.Ordinal));
+        Assert.Contains(doc.AuditTrail, a => a.Action.StartsWith(HistoryEventTypes.ClassificationCompleted, StringComparison.Ordinal));
+        Assert.Equal("Completed", (await rig.Jobs.GetAsync(jobId))!.Status);
+    }
+
+    [Fact]
+    public async Task A_manual_reprocess_runs_ocr_and_extraction_when_the_saved_extraction_cannot_be_reused()
+    {
+        var rig = await Rig.CreateAsync();
+        rig.Replay.ReturnNothing = true;
+        var (_, jobId) = await rig.AddDocumentUnderReprocessAsync();
+        (await rig.Jobs.GetAsync(jobId))!.CurrentStage = ManualReprocess.ReclassifyStage;
+
+        await rig.Processor.ProcessJobAsync(jobId);
+
+        Assert.Equal(1, rig.Ocr.Calls);
+        Assert.Equal(1, rig.Extractor.Calls);
+        Assert.Equal(1, rig.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task A_normal_upload_job_never_reuses_a_saved_extraction()
+    {
+        var rig = await Rig.CreateAsync();
+        var (_, jobId) = await rig.AddDocumentUnderReprocessAsync();
+        (await rig.Jobs.GetAsync(jobId))!.CurrentStage = "Queued";
+
+        await rig.Processor.ProcessJobAsync(jobId);
+
+        Assert.Equal(0, rig.Replay.Calls);
+        Assert.Equal(1, rig.Extractor.Calls);
+    }
+
     // ---- parallel upload processing --------------------------------------------------------------------------------------
 
     [Fact]
@@ -259,6 +310,7 @@ public sealed class SchemaRematchTests
         public required CountingExtractor Extractor { get; init; }
         public required FakeReplay Replay { get; init; }
         public required Storage Files { get; init; }
+        public required InvoiceEngine Engine { get; init; }
 
         public static async Task<Rig> CreateAsync()
         {
@@ -272,10 +324,11 @@ public sealed class SchemaRematchTests
             var extractor = new CountingExtractor();
             var replay = new FakeReplay();
             var files = new Storage();
-            var processor = new BackgroundDocumentProcessor(docs, jobs, files, new ChannelUploadQueue(), legacy, ocr, extractor, extractions, new InvoiceEngine(),
+            var engine = new InvoiceEngine();
+            var processor = new BackgroundDocumentProcessor(docs, jobs, files, new ChannelUploadQueue(), legacy, ocr, extractor, extractions, engine,
                 new DocumentSchemaResolver(new StaticSchemaMatchEngine(new SystemSchemaPackageLibrary())), new NoopLogger<BackgroundDocumentProcessor>(),
                 packages: packages, replay: replay, rematchQueue: new ChannelRematchQueue());
-            return new Rig { Processor = processor, Documents = docs, Jobs = jobs, Legacy = legacy, Extractions = extractions, Ocr = ocr, Extractor = extractor, Replay = replay, Files = files };
+            return new Rig { Processor = processor, Documents = docs, Jobs = jobs, Legacy = legacy, Extractions = extractions, Ocr = ocr, Extractor = extractor, Replay = replay, Files = files, Engine = engine };
         }
 
         /// <summary>A document whose review was closed by a schema change: Processing, stage ReprocessRequired, with a saved extraction.</summary>
@@ -379,8 +432,12 @@ public sealed class SchemaRematchTests
 
     private sealed class InvoiceEngine : IClassificationEngine
     {
-        public ClassificationResult Classify(NormalizedExtractionResult? extraction) =>
-            new(Guid.Empty, "Invoice", 0.9m, "Test", "1", "Classified", ["Invoice"]);
+        public int Calls;
+        public ClassificationResult Classify(NormalizedExtractionResult? extraction)
+        {
+            Interlocked.Increment(ref Calls);
+            return new(Guid.Empty, "Invoice", 0.9m, "Test", "1", "Classified", ["Invoice"]);
+        }
     }
 
     private sealed class ExtractionStore : IExtractionStorageService

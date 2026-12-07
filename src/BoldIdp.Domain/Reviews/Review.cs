@@ -567,7 +567,22 @@ public sealed class Review
     /// NeedsReview/InReview -> Superseded, done by the system when the document's schema changed: the document is processed again
     /// against the new schema and gets a fresh review. Not a rejection. Works whoever holds the lock; the draft is kept for audit.
     /// </summary>
-    public void CloseForSchemaChange(string notes, DateTime now)
+    public void CloseForSchemaChange(string notes, DateTime now) => Supersede(SchemaChangedReason, notes, now);
+
+    /// <summary>The reason recorded when a user reprocesses the document: classified again from the saved extraction (no OCR).</summary>
+    public const string ManualReprocessReason = "Reprocessed manually";
+
+    /// <summary>The reason recorded when a user reprocesses the document with OCR and extraction run again.</summary>
+    public const string ManualReextractReason = "Re-extracted manually";
+
+    /// <summary>
+    /// NeedsReview/InReview -> Superseded, when a user reprocesses the document (for example after adding or deleting a schema, so it is
+    /// classified against the current schemas). Not a rejection; the document gets a fresh review. The draft is kept for audit.
+    /// </summary>
+    public void CloseForReprocess(bool reextract, string notes, DateTime now) =>
+        Supersede(reextract ? ManualReextractReason : ManualReprocessReason, notes, now);
+
+    private void Supersede(string reason, string notes, DateTime now)
     {
         EnsureNotTerminal();
         var before = ReviewStatus;
@@ -576,7 +591,7 @@ public sealed class Review
         CompletedAt = now;
         Lock = null;
         UpdatedAt = now;
-        Raise(new ReviewSuperseded(Id, TenantId, before, SchemaChangedReason, notes, now));
+        Raise(new ReviewSuperseded(Id, TenantId, before, reason, notes, now));
     }
 
     /// <summary>Assigns an unassigned review in NeedsReview/InReview; never changes state (S-004R §2.7).</summary>

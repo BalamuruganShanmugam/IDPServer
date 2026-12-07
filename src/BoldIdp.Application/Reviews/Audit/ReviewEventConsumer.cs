@@ -62,11 +62,16 @@ public sealed class ReviewEventProcessor
                     return;
                 }
 
-                // Re-match only (no OCR or re-extraction) on its own queue, so schema changes never hold up new uploads.
-                // Without a re-match queue the document is processed in full on the upload queue, as before.
-                var reprocess = new DocumentProcessingJob { DocumentId = old.DocumentId, Status = "Queued", CurrentStage = _rematch is null ? "Queued" : BoldIdp.Application.Processing.Rematch.Stage, Progress = 0 };
+                // A manual reprocess classifies again on the upload queue: from the saved extraction, or with OCR and extraction when asked.
+                // A schema change only re-matches (no OCR or re-extraction) on its own queue, so it never holds up new uploads; without a
+                // re-match queue the document is processed in full on the upload queue, as before.
+                var manual = superseded.Reason is Review.ManualReprocessReason or Review.ManualReextractReason;
+                var stage = superseded.Reason == Review.ManualReprocessReason ? BoldIdp.Application.Processing.ManualReprocess.ReclassifyStage
+                    : manual || _rematch is null ? "Queued"
+                    : BoldIdp.Application.Processing.Rematch.Stage;
+                var reprocess = new DocumentProcessingJob { DocumentId = old.DocumentId, Status = "Queued", CurrentStage = stage, Progress = 0 };
                 await _jobs.SaveAsync(reprocess, cancellationToken);
-                if (_rematch is not null) await _rematch.QueueAsync(reprocess.JobId, cancellationToken);
+                if (!manual && _rematch is not null) await _rematch.QueueAsync(reprocess.JobId, cancellationToken);
                 else await _queue.QueueAsync(reprocess.JobId, cancellationToken);
                 _logger.LogInformation("Reprocessing queued after schema change JobId={JobId} ReviewId={ReviewId} DocumentId={DocumentId} Rematch={Rematch}", reprocess.JobId, superseded.ReviewId, old.DocumentId, _rematch is not null);
                 break;
