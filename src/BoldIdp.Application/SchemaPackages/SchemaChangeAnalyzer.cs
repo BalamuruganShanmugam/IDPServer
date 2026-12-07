@@ -40,9 +40,10 @@ public sealed record SchemaFieldChange(SchemaFieldChangeKind Kind, string Path, 
 /// <summary>
 /// Lists the changes between two schemas: fields added, removed, renamed or changed in type; field settings changed (aliases,
 /// confidence threshold, required, display name); business rules added, removed or edited. Fields are compared by dotted path, so table
-/// columns and group members are covered. Display order alone is not a change. A removed and an added field of the same type under the
-/// same parent, one each, are reported as a rename, unless the caller lists the old path in <c>notRenamed</c> (the person said it is
-/// really a removal plus a new field). Pure.
+/// columns and group members are covered. Display order alone is not a change. Fields carry a permanent id: a field whose id is now on
+/// another path was renamed (or moved), a field whose id is gone was removed. Only fields saved before ids existed are guessed: a removed
+/// and an added field of the same type under the same parent, one each, are reported as a rename, unless the caller lists the old path
+/// in <c>notRenamed</c>. Pure.
 /// </summary>
 public static class SchemaChangeAnalyzer
 {
@@ -61,6 +62,15 @@ public static class SchemaChangeAnalyzer
         var removed = old.Where(o => !now.ContainsKey(o.Key)).ToList();
         var added = now.Where(n => !old.ContainsKey(n.Key)).ToList();
         var pairedAdds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Ids decide only when the new schema carries them (the editor keeps them). A caller that sends no ids at all (API, older
+        // client, hand-edited JSON) is compared the way schemas were before ids existed.
+        var useIds = now.Values.Any(v => v.Field.Id is not null);
+        string? IdOf(FieldDefinition f) => useIds ? f.Id : null;
+        var oldIds = old.Values.Select(v => IdOf(v.Field)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var addedById = added.Where(a => IdOf(a.Value.Field) is not null).GroupBy(a => a.Value.Field.Id!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Key, StringComparer.Ordinal);
+        // An added field that has no id, or an id no old field had, is new or (for old fields without ids) possibly a guessed rename.
+        bool Unidentified(KeyValuePair<string, Entry> a) => IdOf(a.Value.Field) is not { } id || !oldIds.Contains(id);
         // A field under a renamed parent is carried by the parent's rename, so only the topmost renamed path is reported.
         var renamedParents = new List<(string From, string To)>();
         foreach (var group in removed.OrderBy(r => r.Key.Count(ch => ch == '.')).GroupBy(r => r.Value.Parent, StringComparer.OrdinalIgnoreCase))
@@ -74,9 +84,26 @@ public static class SchemaChangeAnalyzer
                     if (now.ContainsKey(moved)) { pairedAdds.Add(moved); continue; }
                 }
 
-                var sameParentAdded = added.Where(a => string.Equals(a.Value.Parent, RenamedParent(gone.Value.Parent, renamedParents), StringComparison.OrdinalIgnoreCase) && !pairedAdds.Contains(a.Key)).ToList();
+                // Known identity: its id is on another path (renamed or moved), or it is gone (removed). No guessing.
+                if (IdOf(gone.Value.Field) is { } id)
+                {
+                    if (addedById.TryGetValue(id, out var to) && !pairedAdds.Contains(to))
+                    {
+                        changes.Add(new SchemaFieldChange(SchemaFieldChangeKind.Renamed, gone.Value.Path, now[to].Path));
+                        pairedAdds.Add(to);
+                        renamedParents.Add((gone.Key, to));
+                    }
+                    else
+                    {
+                        changes.Add(new SchemaFieldChange(SchemaFieldChangeKind.Removed, gone.Value.Path));
+                    }
+
+                    continue;
+                }
+
+                var sameParentAdded = added.Where(a => string.Equals(a.Value.Parent, RenamedParent(gone.Value.Parent, renamedParents), StringComparison.OrdinalIgnoreCase) && !pairedAdds.Contains(a.Key) && Unidentified(a)).ToList();
                 var candidates = sameParentAdded.Where(a => a.Value.Field.DataType == gone.Value.Field.DataType).ToList();
-                var sameTypeRemoved = group.Count(r => r.Value.Field.DataType == gone.Value.Field.DataType);
+                var sameTypeRemoved = group.Count(r => IdOf(r.Value.Field) is null && r.Value.Field.DataType == gone.Value.Field.DataType);
                 if (!separate.Contains(gone.Key) && candidates.Count == 1 && sameTypeRemoved == 1)
                 {
                     changes.Add(new SchemaFieldChange(SchemaFieldChangeKind.Renamed, gone.Value.Path, candidates[0].Value.Path));

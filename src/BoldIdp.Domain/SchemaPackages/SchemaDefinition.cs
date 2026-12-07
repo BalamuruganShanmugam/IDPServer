@@ -58,7 +58,8 @@ public sealed record FieldDefinition
         int displayOrder,
         string? displayName = null,
         IReadOnlyList<FieldDefinition>? children = null,
-        int? confidenceThreshold = null)
+        int? confidenceThreshold = null,
+        string? id = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Field name is required.", nameof(name));
@@ -72,10 +73,17 @@ public sealed record FieldDefinition
         Hints = hints is null ? Array.Empty<string>() : hints.ToArray();
         DisplayOrder = displayOrder;
         ConfidenceThreshold = confidenceThreshold;
+        Id = string.IsNullOrWhiteSpace(id) ? null : id.Trim();
         if (children is not null && children.Any(c => c is null))
             throw new ArgumentException("Children must not contain null.", nameof(children));
         Children = children is null ? Array.Empty<FieldDefinition>() : children.ToArray();
     }
+
+    /// <summary>
+    /// Permanent identity of the field, kept when it is renamed or moved. A save compares fields by it, so a rename is never mistaken
+    /// for a removal plus a new field. Null on fields saved before ids existed; a save gives them one. Not part of equality.
+    /// </summary>
+    public string? Id { get; init; }
 
     public string Name { get; }
 

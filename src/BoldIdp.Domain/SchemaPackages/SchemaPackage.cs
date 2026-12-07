@@ -77,6 +77,10 @@ public sealed class SchemaPackage : IEquatable<SchemaPackage>
     /// <summary>Manual-review behaviour tied to the validation rules; all flags false for packages that never set it.</summary>
     public ReviewSettingsDefinition ReviewSettings { get; }
 
+    /// <summary>The same package with a different schema (for example the same fields with permanent ids filled in).</summary>
+    public SchemaPackage WithSchema(SchemaDefinition schema) =>
+        new(Metadata, DocumentType, SchemaName, schema, Classifier, Documentation, Mappings, Tests, ValidationRules, TestAssetFiles, ReviewSettings);
+
     /// <summary>The same package with different review settings.</summary>
     public SchemaPackage WithReviewSettings(ReviewSettingsDefinition? settings) =>
         new(Metadata, DocumentType, SchemaName, Schema, Classifier, Documentation, Mappings, Tests, ValidationRules, TestAssetFiles, settings);

@@ -375,7 +375,9 @@ public sealed record UpdateSchemaFieldArtifactChange(string FieldId, UpdateSchem
             Request.DisplayOrder ?? existing.DisplayOrder,
             // A renamed field keeps a custom label; a label that was just the generated one follows the new name.
             Request.DisplayName ?? (existing.DisplayName == SchemaFieldMetadata.DisplayNameFrom(existing.Name) ? null : existing.DisplayName),
-            Request.Children ?? existing.Children);
+            Request.Children ?? existing.Children,
+            existing.ConfidenceThreshold,
+            existing.Id);
 
         if (!string.Equals(existing.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)
             && fields.Where((_, i) => i != index).Any(x => string.Equals(x.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)))
@@ -1039,6 +1041,7 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
         var classifier = new ClassifierDefinition([new KeywordDefinition(name)], [], [], 0.5, [], LlmEscalationDefinition.Disabled);
         var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], []);
 
+        package = package.WithSchema(BoldIdp.Application.SchemaPackages.SchemaFieldIds.Ensure(package.Schema));
         await _packages.AddAsync(package, ct);
         PackageRules.AuditClassifier(_logger, _context, package.PackageId.Value, "Created", package.UpdatedDate);
         PackageRules.AuditPackage(_logger, _context, package.PackageId.Value, "Created", "blank", package.UpdatedDate);
@@ -1113,7 +1116,10 @@ public sealed class SaveArtifactCommandHandler : IRequestHandler<SaveArtifactCom
         if (!candidate.Schema.Equals(existing.Schema))
             metadata = metadata with { SchemaVersion = new SchemaVersion(PackageRules.BumpMinor(existing.SchemaVersion)) };
 
-        var replacement = record with { Package = BoldIdp.Application.SchemaPackages.PackageFieldReferences.Reconcile(request.Change.Apply(existing, metadata), fieldChanges) };
+        var saved = BoldIdp.Application.SchemaPackages.PackageFieldReferences.Reconcile(request.Change.Apply(existing, metadata), fieldChanges);
+        // Every field leaves with a permanent id, so the next save tells a rename from a removal without asking.
+        saved = saved.WithSchema(BoldIdp.Application.SchemaPackages.SchemaFieldIds.Ensure(saved.Schema));
+        var replacement = record with { Package = saved };
         if (!await _packages.ReplaceAsync(record, replacement, ct)) return PackageRules.ConcurrentChange();
         PackageRules.AuditPackage(_logger, _context, existing.PackageId.Value, "Artifact Updated",
             $"{request.Change.GetType().Name.Replace("ArtifactChange", "")};version={replacement.Package.PackageVersion.Value}", replacement.Package.UpdatedDate);
