@@ -381,6 +381,21 @@ public sealed class IntegrationDestinationsController : ControllerBase
         }
     }
 
+    /// <summary>The tables of the connection's database schema, with whether Bold IDP manages each, for the table-name dropdown.</summary>
+    [HttpPost("database/tables")]
+    public async Task<IActionResult> ListTables([FromBody] AdHocDestinationRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _operations.ListTablesAsync(ResolveTenantId(), request.ConfigurationJson, ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Listing tables failed");
+            return BadRequest(new { error = ex is ArgumentException ? ex.Message : "Could not list the tables. Check the connection." });
+        }
+    }
+
     /// <summary>
     /// The state of one schema's tables (main and child tables): whether each exists, whether Bold IDP manages it, and its columns with
     /// what a delivery needs to know (nullable, default, filled by the database).

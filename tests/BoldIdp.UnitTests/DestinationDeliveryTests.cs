@@ -39,6 +39,8 @@ public sealed class DestinationDeliveryTests
         public Dictionary<string, DatabaseTableInfo> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Task<DatabaseOperationResult> TestAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) => Task.FromResult(new DatabaseOperationResult(true, "ok"));
         public Task<IReadOnlyList<DatabaseColumn>> DiscoverColumnsAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<DatabaseColumn>>([]);
+        public Task<IReadOnlyList<DatabaseTableSummary>> ListTablesAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DatabaseTableSummary>>(Tables.Values.Where(t => t.Exists).Select(t => new DatabaseTableSummary(t.Table, t.Managed)).ToList());
         public Task<DatabaseTableInfo> InspectTableAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) =>
             Task.FromResult(Tables.TryGetValue(target.Table, out var t) ? t : new DatabaseTableInfo(target.Table, false, false, []));
         public Task<DatabaseOperationResult> WriteAsync(Guid tenantId, DatabaseTarget target, DatabaseWrite write, CancellationToken cancellationToken = default)

@@ -46,11 +46,17 @@ public sealed record DatabaseSchemaChange(string Kind, string Table, string? Fro
 
 public sealed record DatabaseOperationResult(bool Success, string Message);
 
+/// <summary>A table in the destination's database schema, for picking it by name.</summary>
+public sealed record DatabaseTableSummary(string Name, bool Managed);
+
 public interface IDatabaseDestinationDispatcher
 {
     Task<DatabaseOperationResult> TestAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DatabaseColumn>> DiscoverColumnsAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default);
+
+    /// <summary>The tables in the database schema of <paramref name="target"/> (its Table is ignored), by name.</summary>
+    Task<IReadOnlyList<DatabaseTableSummary>> ListTablesAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default);
 
     /// <summary>The state of the table named in <paramref name="target"/>.</summary>
     Task<DatabaseTableInfo> InspectTableAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default);

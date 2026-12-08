@@ -414,6 +414,10 @@ public sealed class DestinationOperationsService
     public async Task<IReadOnlyList<DatabaseColumn>> DiscoverColumnsAsync(Guid tenantId, string configJson, CancellationToken ct) =>
         await _db.DiscoverColumnsAsync(tenantId, DbTarget(ParseConfig(configJson)), ct);
 
+    /// <summary>The tables of the connection's database schema, so the wizard can offer them by name.</summary>
+    public async Task<IReadOnlyList<DatabaseTableSummary>> ListTablesAsync(Guid tenantId, string configJson, CancellationToken ct) =>
+        await _db.ListTablesAsync(tenantId, DbTarget(ParseConfig(configJson)), ct);
+
     /// <summary>The state of one schema's tables: the main table and every named child table (keyed by schema path).</summary>
     public sealed record DatabaseInspection(DatabaseTableInfo Main, IReadOnlyDictionary<string, DatabaseTableInfo> Children);
 

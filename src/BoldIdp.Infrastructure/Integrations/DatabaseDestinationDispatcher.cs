@@ -71,6 +71,32 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
         return info.Columns.Select(c => new DatabaseColumn(c.Name, c.Type, c.IsPrimaryKey)).ToList();
     }
 
+    public async Task<IReadOnlyList<DatabaseTableSummary>> ListTablesAsync(Guid tenantId, DatabaseTarget target, CancellationToken ct = default)
+    {
+        if (!IsValidIdentifier(target.Schema)) throw new ArgumentException("Schema name is not valid.");
+        await using var connection = await OpenAsync(tenantId, target, ct);
+        await using var command = connection.CreateCommand();
+        AddParameter(command, "schema", target.Schema);
+        command.CommandText = IsPostgres(target.DbType)
+            ? """
+              SELECT c.relname, COALESCE(obj_description(c.oid, 'pg_class'), '') LIKE '%BoldIdpManaged%'
+              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = @schema AND c.relkind IN ('r', 'p')
+              ORDER BY c.relname
+              """
+            : """
+              SELECT t.name, CASE WHEN EXISTS (SELECT 1 FROM sys.extended_properties ep WHERE ep.class = 1 AND ep.minor_id = 0
+                AND ep.major_id = t.object_id AND ep.name = N'BoldIdpManaged') THEN 1 ELSE 0 END
+              FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
+              WHERE s.name = @schema
+              ORDER BY t.name
+              """;
+        var tables = new List<DatabaseTableSummary>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) tables.Add(new DatabaseTableSummary(reader.GetString(0), Convert.ToBoolean(reader.GetValue(1))));
+        return tables;
+    }
+
     public async Task<DatabaseTableInfo> InspectTableAsync(Guid tenantId, DatabaseTarget target, CancellationToken ct = default)
     {
         RequireIdentifiers(target);
