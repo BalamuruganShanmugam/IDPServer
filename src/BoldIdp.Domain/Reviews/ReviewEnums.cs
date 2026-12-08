@@ -67,19 +67,30 @@ public enum ReviewFailureKind
 /// </summary>
 public sealed record UnresolvedRequiredField(string FieldName, bool HasValue, bool Required = true);
 
+/// <summary>A schema rule that a review's final values break. <paramref name="Severity"/> is "error", "warning" or "info".</summary>
+public sealed record ApprovalRuleIssue(string FieldName, string RuleId, string Code, string Severity, string Message);
+
+/// <summary>A privileged reviewer's reason for approving despite error-severity rule violations.</summary>
+public sealed record ApprovalOverride(string Reason);
+
 public sealed class ReviewDomainException : BoldIdp.SharedKernel.BoldIdpException
 {
-    public ReviewDomainException(ReviewFailureKind kind, string message, Guid? lockedBy = null, DateTime? lockExpiresAt = null, IReadOnlyList<UnresolvedRequiredField>? unresolvedFields = null)
+    public ReviewDomainException(ReviewFailureKind kind, string message, Guid? lockedBy = null, DateTime? lockExpiresAt = null, IReadOnlyList<UnresolvedRequiredField>? unresolvedFields = null,
+        IReadOnlyList<ApprovalRuleIssue>? ruleIssues = null)
         : base(message)
     {
         Kind = kind;
         LockedBy = lockedBy;
         LockExpiresAt = lockExpiresAt;
         UnresolvedFields = unresolvedFields ?? Array.Empty<UnresolvedRequiredField>();
+        RuleIssues = ruleIssues ?? Array.Empty<ApprovalRuleIssue>();
     }
 
     /// <summary>Per-field detail when approval is refused because required fields are unresolved (S-004R §2.5).</summary>
     public IReadOnlyList<UnresolvedRequiredField> UnresolvedFields { get; }
+
+    /// <summary>Error-severity rule violations that refuse approval; empty otherwise.</summary>
+    public IReadOnlyList<ApprovalRuleIssue> RuleIssues { get; }
 
     public ReviewFailureKind Kind { get; }
 

@@ -121,7 +121,50 @@ public static class SchemaRuleEvaluator
 
         return ValidationResult.From(errors, warnings);
     }
+
+    /// <summary>The rules whose expression is definitely false for the values, with the field names each expression reads (first one is the primary field).</summary>
+    public static IReadOnlyList<SchemaRuleViolation> Violations(SchemaDefinition schema, IReadOnlyDictionary<string, string?> values)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(values);
+
+        var lookup = new Dictionary<string, string?>(values, StringComparer.OrdinalIgnoreCase);
+        var result = new List<SchemaRuleViolation>();
+        foreach (var rule in schema.Rules)
+        {
+            if (!SchemaRuleExpression.TryParse(rule.Expression, out var expr, out _)) continue;
+            if (expr!.IsViolatedBy(lookup)) result.Add(new SchemaRuleViolation(rule, expr.Identifiers.Distinct(StringComparer.OrdinalIgnoreCase).ToList()));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The rules that could not run because a field they read has no value and the expression cannot be decided without it
+    /// (for example "TotalAmount &gt; 100" with no TotalAmount). The missing fields come first in <see cref="SchemaRuleViolation.Fields"/>, then the others.
+    /// </summary>
+    public static IReadOnlyList<SchemaRuleViolation> NotEvaluated(SchemaDefinition schema, IReadOnlyDictionary<string, string?> values)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(values);
+
+        var lookup = new Dictionary<string, string?>(values, StringComparer.OrdinalIgnoreCase);
+        var result = new List<SchemaRuleViolation>();
+        foreach (var rule in schema.Rules)
+        {
+            if (!SchemaRuleExpression.TryParse(rule.Expression, out var expr, out _) || !expr!.IsUndecidedBy(lookup)) continue;
+            var all = expr.Identifiers.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var missing = all.Where(n => !lookup.TryGetValue(n, out var v) || string.IsNullOrWhiteSpace(v)).ToList();
+            if (missing.Count == 0) continue;
+            result.Add(new SchemaRuleViolation(rule, missing.Concat(all.Except(missing, StringComparer.OrdinalIgnoreCase)).ToList()));
+        }
+
+        return result;
+    }
 }
+
+/// <summary>A schema rule that failed, with the fields its expression reads.</summary>
+public sealed record SchemaRuleViolation(SchemaRuleDefinition Rule, IReadOnlyList<string> Fields);
 
 /// <summary>
 /// Small expression language: field names, numbers, 'strings', null, + - * /, == != &lt; &lt;= &gt; &gt;=, matches, &amp;&amp;, ||, parentheses.
@@ -138,6 +181,9 @@ internal sealed class SchemaRuleExpression
 
     /// <summary>Returns true when the expression is definitely false (rule violated), false when satisfied or undecidable.</summary>
     public bool IsViolatedBy(IReadOnlyDictionary<string, string?> values) => _root.Eval(values) is false;
+
+    /// <summary>True when the expression is neither true nor false for the values (an operand is missing or unusable).</summary>
+    public bool IsUndecidedBy(IReadOnlyDictionary<string, string?> values) => _root.Eval(values) is not bool;
 
     public static bool TryParse(string text, out SchemaRuleExpression? expression, out string error)
     {
@@ -245,9 +291,20 @@ internal sealed class SchemaRuleExpression
         switch (o)
         {
             case decimal d: n = d; return true;
-            case string s when decimal.TryParse(s, NumberStyles.Currency, CultureInfo.InvariantCulture, out n): return true;
+            case string s when decimal.TryParse(AmountText(s), NumberStyles.Number, CultureInfo.InvariantCulture, out n): return true;
             default: n = 0; return false;
         }
+    }
+
+    // Extracted amounts carry currency marks ("$12,600.00", "USD 12,600.00", "€12.600,00"); compare the number only.
+    // "12.600,00" and "12,60" are read as decimal commas; "1,008" stays one thousand and eight.
+    private static string AmountText(string s)
+    {
+        var t = Regex.Replace(s, @"[\p{Sc}\s]", string.Empty, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        t = Regex.Replace(t, @"^[A-Za-z]{3}(?=[-\d.,])|(?<=[\d.,])[A-Za-z]{3}$", string.Empty, RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        if (Regex.IsMatch(t, @"^-?\d{1,3}(\.\d{3})+(,\d+)?$|^-?\d+,\d{1,2}$", RegexOptions.None, TimeSpan.FromMilliseconds(100)))
+            t = t.Replace(".", string.Empty, StringComparison.Ordinal).Replace(',', '.');
+        return t;
     }
 
     private static bool TryDate(object? o, out DateTimeOffset d)

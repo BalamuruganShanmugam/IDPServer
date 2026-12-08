@@ -70,6 +70,7 @@ public static class RolePermissionMap
                     set.Add((ReviewPermissions.ClaimType, ReviewPermissions.Work));
                     set.Add((ReviewPermissions.ClaimType, ReviewPermissions.Assign));
                     set.Add((ReviewPermissions.ClaimType, ReviewPermissions.AuditRead));
+                    set.Add((ReviewPermissions.ClaimType, ReviewPermissions.Override));
                     set.Add((AnalyticsPermissions.ClaimType, AnalyticsPermissions.Read));
                     set.Add((DocumentPermissions.ClaimType, DocumentPermissions.Classify));
                     break;

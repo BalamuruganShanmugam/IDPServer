@@ -119,6 +119,17 @@ Review:schemaVersion
 Review:startedAt
 Review:tenantId
 Review:updatedAt
+ReviewApprovalOverridden:ActorId
+ReviewApprovalOverridden:CorrelationId
+ReviewApprovalOverridden:Issues
+ReviewApprovalOverridden:OccurredAt
+ReviewApprovalOverridden:Reason
+ReviewApprovalOverridden:ReviewId
+ReviewApprovalOverridden:TenantId
+ReviewApprovalOverridden:actor
+ReviewApprovalOverridden:occurredAt
+ReviewApprovalOverridden:reviewId
+ReviewApprovalOverridden:tenantId
 ReviewApproved:ActorId
 ReviewApproved:ApprovalNotes
 ReviewApproved:CorrelationId

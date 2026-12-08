@@ -110,15 +110,6 @@ public sealed class SystemSchemaPackageLibraryTests
     }
 
     [Fact]
-    public void Weak_Keywords_Cannot_Pass_Threshold_Alone()
-    {
-        string[] weak = ["tax", "tin", "return", "total", "account", "statement"];
-        foreach (var p in Lib.GetAll())
-            foreach (var k in p.Classifier.Keywords.Where(k => weak.Contains(k.Term)))
-                Assert.True(k.Weight < p.Classifier.Threshold, $"{p.SchemaName}/{k.Term}");
-    }
-
-    [Fact]
     public void Invoice_Has_SAP_Example_And_Four_Placeholder_Destinations()
     {
         var m = Lib.FindByDocumentType("Invoice")!.Mappings.ToDictionary(x => x.Destination);

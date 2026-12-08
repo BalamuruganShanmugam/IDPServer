@@ -89,7 +89,8 @@ public sealed record ApproveReviewRequest(
     IReadOnlyList<ModifiedFieldDto>? ModifiedFields,
     string? Notes,
     string? RowVersion,
-    Guid? CorrelationId = null);
+    Guid? CorrelationId = null,
+    string? OverrideReason = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RejectReviewRequest(

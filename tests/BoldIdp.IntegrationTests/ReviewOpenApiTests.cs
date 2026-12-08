@@ -19,7 +19,7 @@ public sealed class ReviewOpenApiTests : IClassFixture<WebApplicationFactory<Pro
     private static readonly string[] ReviewOperations =
     {
         "GetReviewQueue", "GetReviewStats", "GetReviewWorkspace", "GetReviewAudit", "GetReviewHistory", "ExportReviewAudit", "AcquireReviewLock",
-        "ReleaseReviewLock", "SaveReviewDraft", "ApproveReview", "RejectReview", "AssignReview", "ReassignReview"
+        "ReleaseReviewLock", "SaveReviewDraft", "ApproveReview", "RejectReview", "AssignReview", "ReassignReview", "ValidateReview"
     };
 
     private readonly WebApplicationFactory<Program> _factory;

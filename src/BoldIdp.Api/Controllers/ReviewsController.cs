@@ -153,6 +153,17 @@ public sealed class ReviewsController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>Runs the schema's validation rules on the review with unsaved edits applied. Saves nothing.</summary>
+    [HttpPost("{reviewId:guid}/validate", Name = "ValidateReview")]
+    [Authorize(Policy = ReviewPermissions.Work)]
+    [ProducesResponseType(typeof(ReviewWorkspaceValidationDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<ReviewWorkspaceValidationDto?>> Validate([FromRoute] Guid reviewId, [FromBody] ValidateReviewRequest body, CancellationToken cancellationToken)
+    {
+        var caller = _principal.Resolve(User);
+        return Ok(await _mediator.Send(new ValidateReviewQuery(caller.TenantId, reviewId, body.ModifiedFields), cancellationToken));
+    }
+
     /// <summary>Acquires or renews the edit lock; starts a NeedsReview review (S-004R §2.4).</summary>
     [HttpPost("{reviewId:guid}/lock", Name = "AcquireReviewLock")]
     [Authorize(Policy = ReviewPermissions.Work)]
@@ -224,7 +235,7 @@ public sealed class ReviewsController : ControllerBase
     {
         var caller = _principal.Resolve(User);
         var result = await _mediator.Send(
-            new ApproveReviewCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId),
+            new ApproveReviewCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId, body.OverrideReason, caller.Permissions.Contains(ReviewPermissions.Override)),
             cancellationToken);
         return Ok(result);
     }

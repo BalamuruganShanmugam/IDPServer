@@ -12,7 +12,10 @@ public static class ReviewPermissions
     public const string ForceUnlock = "Review.ForceUnlock";
     public const string AuditRead = "Review.Audit.Read";
 
-    public static IReadOnlyList<string> All { get; } = new[] { Read, Work, Assign, Manage, ForceUnlock, AuditRead };
+    /// <summary>Approve a review although error-severity validation rules fail (reason required, audited).</summary>
+    public const string Override = "Review.Override";
+
+    public static IReadOnlyList<string> All { get; } = new[] { Read, Work, Assign, Manage, ForceUnlock, AuditRead, Override };
 }
 
 /// <summary>
@@ -31,6 +34,7 @@ public static class ReviewEndpointPermissions
         ["saveReviewDraft"] = ReviewPermissions.Work,
         ["approveReview"] = ReviewPermissions.Work,
         ["rejectReview"] = ReviewPermissions.Work,
+        ["validateReview"] = ReviewPermissions.Work,
         ["assignReview"] = ReviewPermissions.Assign,
         ["reassignReview"] = ReviewPermissions.Assign,
         ["getReviewAudit"] = ReviewPermissions.AuditRead

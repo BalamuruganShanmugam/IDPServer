@@ -43,6 +43,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private readonly LegacyExtractionProvider _extractionProvider;
     private readonly LegacyExtractionStorageService _extractionStorageService;
     private readonly IClassificationEngine _classificationEngine;
+    private readonly SmartTypeFallbackClassifier? _smartFallback;
     private readonly ILogger<BackgroundDocumentProcessor> _logger;
     private readonly BoldIdp.Application.Reviews.Creation.IReviewRecordService? _reviewRecords;
 
@@ -97,11 +98,13 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null,
         IExtractionReplay? replay = null,
         IRematchQueue? rematchQueue = null,
-        Microsoft.Extensions.Options.IOptions<ProcessingOptions>? options = null)
+        Microsoft.Extensions.Options.IOptions<ProcessingOptions>? options = null,
+        SmartTypeFallbackClassifier? smartFallback = null)
     {
         _workers = ProcessingOptions.Resolve(options?.Value.Workers ?? 1, Environment.ProcessorCount);
         _replay = replay;
         _rematchQueue = rematchQueue;
+        _smartFallback = smartFallback;
         _activePackages = activePackages;
         _packages = packages;
         _workerState = workerState ?? new ProcessingWorkerState();
@@ -141,7 +144,23 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
     }
 
-    private async Task ProcessJobCoreAsync(Guid jobId, CancellationToken cancellationToken)
+    // The rule engine found nothing: try the Syncfusion built-in detector with the packages' ticked fields and keywords added.
+    // A failure here never fails the document; it stays Unknown.
+    private ClassificationResult? TrySmartFallback(DocumentContext legacyDocument)
+    {
+        try
+        {
+            var content = legacyDocument.ContentBytes;
+            return content is { Length: > 0 } ? _smartFallback!.TryClassify(content) : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Document type fallback failed; the document stays Unknown.");
+            return null;
+        }
+    }
+
+    public async Task ProcessJobCoreAsync(Guid jobId, CancellationToken cancellationToken = default)
     {
         var job = await _processingJobRepository.GetAsync(jobId, cancellationToken);
         if (job is null)
@@ -459,6 +478,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             // FR-7D.10: classify against the current enabled packages, custom ones included.
             await RefreshPackagesAsync(cancellationToken);
             var classification = _classificationEngine.Classify(normalized);
+            if (_smartFallback is not null && string.Equals(classification.DocumentType, "Unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                classification = TrySmartFallback(legacyDocument) ?? classification;
+            }
             classification.DocumentId = legacyDocument.Id;
             legacyDocument.ClassificationResult = classification;
             classificationSucceeded = true;

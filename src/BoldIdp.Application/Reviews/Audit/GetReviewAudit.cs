@@ -114,6 +114,9 @@ public sealed class GetReviewAuditQueryHandler : IRequestHandler<GetReviewAuditQ
             case nameof(ReviewUnlocked):
                 changes["lockOwner"] = new(Get("previousOwner"), null);
                 break;
+            case nameof(ReviewApprovalOverridden):
+                changes["overrideReason"] = new(null, Get("reason"));
+                break;
             case nameof(ReviewDraftSaved):
                 changes["notes"] = new(NullIfEmpty(Get("notesBefore")), NullIfEmpty(Get("notesAfter")));
                 break;

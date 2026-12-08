@@ -91,6 +91,10 @@ public class ReviewAuditEventCoverageTests
     }
 
     [Fact]
+    public void ReviewApprovalOverridden_Is_Audited() =>
+        Assert.Equal("Vendor confirmed", Check(new ReviewApprovalOverridden(Rid, Tenant, UserA, "Vendor confirmed", [new ApprovalRuleIssue("InvoiceNumber", "inv-pattern", "pattern", "error", "m")], Now), "ReviewApprovalOverridden", UserA).Metadata["reason"]);
+
+    [Fact]
     public void ReviewRejected_Is_Audited() =>
         Assert.Equal("bad scan", Check(new ReviewRejected(Rid, Tenant, UserA, "bad scan", true, "n", Now), "ReviewRejected", UserA).Metadata["reason"]);
 

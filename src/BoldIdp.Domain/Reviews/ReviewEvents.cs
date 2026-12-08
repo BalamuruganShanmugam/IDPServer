@@ -67,6 +67,10 @@ public sealed record ReviewCompleted(Guid reviewId, Guid tenantId, Guid actor, G
 public sealed record ReviewApproved(Guid reviewId, Guid tenantId, Guid actor, ReviewSummary FinalSummary, string? ApprovalNotes, DateTime occurredAt)
     : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
 
+/// <summary>A reviewer with override permission approved a review although error-severity rules failed.</summary>
+public sealed record ReviewApprovalOverridden(Guid reviewId, Guid tenantId, Guid actor, string Reason, IReadOnlyList<ApprovalRuleIssue> Issues, DateTime occurredAt)
+    : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
+
 public sealed record ReviewRejected(Guid reviewId, Guid tenantId, Guid actor, string Reason, bool RequiresReExtraction, string Notes, DateTime occurredAt)
     : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
 

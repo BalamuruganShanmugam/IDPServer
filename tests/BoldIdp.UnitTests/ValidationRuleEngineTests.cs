@@ -90,12 +90,12 @@ public sealed class ValidationRuleEngineTests
         Assert.Empty(ValidationRuleEngine.Evaluate([Rule(ValidationRuleType.Pattern, new { pattern = "^x$" })], []));
     }
 
+    // FR-7D.7: confidence is decided by the field's own threshold in the schema; a rule's minimumConfidence no longer raises an issue.
     [Theory]
-    [InlineData(0.95, 90, true)]
-    [InlineData(0.90, 90, true)]
-    [InlineData(0.89, 90, false)]
-    public void Minimum_confidence_uses_a_0_to_100_threshold(double confidence, int minimum, bool passes) =>
-        Assert.Equal(passes, Run(Rule(ValidationRuleType.Custom, new { kind = "confidence" }, minConfidence: minimum), F("x", (decimal)confidence)).Count == 0);
+    [InlineData(0.95, 90)]
+    [InlineData(0.89, 90)]
+    public void A_rules_minimum_confidence_is_not_evaluated(double confidence, int minimum) =>
+        Assert.Empty(Run(Rule(ValidationRuleType.Custom, new { kind = "confidence" }, minConfidence: minimum), F("x", (decimal)confidence)));
 
     [Fact]
     public void Field_names_match_ignoring_case_spaces_and_punctuation()

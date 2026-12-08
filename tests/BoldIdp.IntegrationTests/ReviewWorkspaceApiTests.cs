@@ -186,8 +186,12 @@ public sealed class ReviewWorkspaceApiTests : IClassFixture<WebApplicationFactor
         Assert.True(validation.GetProperty("requireManualReview").GetBoolean());
         Assert.True(validation.GetProperty("blockExportOnValidationFailure").GetBoolean());
         Assert.True(validation.GetProperty("exportBlocked").GetBoolean());
-        Assert.Equal(1, validation.GetProperty("issueCount").GetInt32());
-        var issue = validation.GetProperty("issues")[0];
+        // FR-7D.7: the package's own schema expression rules (here "statement-period-required") are reported too, so find this rule's issue by id.
+        var issues = validation.GetProperty("issues").EnumerateArray().ToList();
+        // Rules that could not run (a field they read is missing) are listed but not counted.
+        var evaluated = issues.Count(i => !i.TryGetProperty("evaluation", out var e) || e.GetString() != "notEvaluated");
+        Assert.Equal(evaluated, validation.GetProperty("issueCount").GetInt32());
+        var issue = Assert.Single(issues, i => i.GetProperty("ruleId").GetString() == "acct");
         Assert.Equal("AccountNumber", issue.GetProperty("fieldName").GetString());
         Assert.Equal("pattern", issue.GetProperty("code").GetString());
         Assert.Equal("error", issue.GetProperty("severity").GetString());

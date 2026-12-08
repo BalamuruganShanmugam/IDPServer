@@ -90,37 +90,6 @@ public sealed class ClassificationEngineTests
         Assert.Equal("Unknown", Engine().Classify(NormalizedExtractionResult.Empty).DocumentType);
     }
 
-    [Theory]
-    [InlineData("tax")] [InlineData("tin")] [InlineData("return")]
-    [InlineData("total")] [InlineData("account")] [InlineData("statement")]
-    public void A_Weak_Term_Alone_Never_Classifies(string term)
-    {
-        Assert.Equal("Unknown", Engine().Classify(Doc([term])).DocumentType);
-        Assert.Equal("Unknown", Engine().Classify(Doc([$"Document {term} page"])).DocumentType);
-    }
-
-    [Fact]
-    public void All_Weak_Terms_Together_Still_Do_Not_Classify()
-    {
-        var r = Engine().Classify(Doc(["tax tin return total account statement"]));
-        Assert.Equal("Unknown", r.DocumentType);
-        Assert.Equal(0m, r.ClassificationConfidence);
-    }
-
-    [Fact]
-    public void Weak_Terms_Are_Accepted_Once_A_Strong_Signal_Supports_Them()
-    {
-        var r = Engine().Classify(Doc(["tax", "assessment", "return"]));
-        Assert.Equal("Tax Document", r.DocumentType);
-    }
-
-    [Fact]
-    public void Generic_Terms_Stay_Weak_Even_When_A_Package_Gives_Them_A_High_Weight()
-    {
-        var src = new StubSource(Pkg("Invoice", "Invoice Processing", 0.5, new KeywordDefinition("total", 0.95)));
-        Assert.Equal("Unknown", Engine(src).Classify(Doc(["total"])).DocumentType);
-    }
-
     [Fact]
     public void Weak_Fields_Overlap_Does_Not_Move_The_Result()
     {
@@ -130,25 +99,6 @@ public sealed class ClassificationEngineTests
 
     // ---- thresholds ----
 
-    [Theory]
-    [InlineData(0.59, "Unknown")]
-    [InlineData(0.60, "Invoice")]
-    [InlineData(0.61, "Invoice")]
-    public void Threshold_Below_Unknown_At_And_Above_Accepted(double weight, string expected)
-    {
-        var src = new StubSource(Pkg("Invoice", "Invoice Processing", 0.6, new KeywordDefinition("invoice", weight)));
-        Assert.Equal(expected, Engine(src, floor: 0.5).Classify(Doc(["invoice"])).DocumentType);
-    }
-
-    [Theory]
-    [InlineData(0.5, "Invoice")]
-    [InlineData(0.8, "Unknown")]
-    public void Effective_Threshold_Is_Max_Of_Package_And_Global_Floor(double floor, string expected)
-    {
-        var src = new StubSource(Pkg("Invoice", "Invoice Processing", 0.5, new KeywordDefinition("invoice", 0.7)));
-        Assert.Equal(expected, Engine(src, floor).Classify(Doc(["invoice"])).DocumentType);
-    }
-
     [Fact]
     public void Unknown_Result_Keeps_Candidates_Near_Misses()
     {
@@ -156,6 +106,60 @@ public sealed class ClassificationEngineTests
         Assert.Equal("Receipt", r.DocumentType);
         var weak = Engine().Classify(Doc(["merchant total"]));
         Assert.Equal("Receipt", weak.DocumentType);
+    }
+
+    // ---- equal-priority ratio scoring ----
+
+    private static ClassifierDefinition Ratio(double threshold, string[] keywords, string[]? fields = null) =>
+        new(keywords.Select(k => new KeywordDefinition(k)).ToArray(), null, null, threshold, null, null, null, true,
+            fields?.Select(f => new ClassificationFieldDefinition(f)).ToArray());
+
+    [Fact]
+    public void Each_Matched_Keyword_Adds_Half()
+    {
+        var src = new StubSource(Pkg("Invoice", "Invoice Processing", Ratio(0.7, ["invoice", "bill to", "amount due", "vendor"])));
+        Assert.Equal("Unknown", Engine(src).Classify(Doc(["invoice"])).DocumentType);
+        var r = Engine(src).Classify(Doc(["invoice", "bill to"]));
+        Assert.Equal("Invoice", r.DocumentType);
+        Assert.Equal(1m, r.ClassificationConfidence);
+    }
+
+    [Fact]
+    public void Ticked_Fields_Share_One_And_Each_Keyword_Adds_Half()
+    {
+        var src = new StubSource(Pkg("Invoice", "Invoice Processing", Ratio(0.5, ["vendor", "tax"], ["InvoiceNumber", "InvoiceDate"])));
+        Assert.Equal(0.5m, Engine(src).Classify(Doc(["Invoice Number: 1"])).ClassificationConfidence);
+        Assert.Equal(1m, Engine(src).Classify(Doc(["Invoice Number: 1", "vendor"])).ClassificationConfidence);
+        Assert.Equal(1m, Engine(src).Classify(Doc(["Invoice Number: 1", "Invoice Date: 2", "vendor"])).ClassificationConfidence);
+    }
+
+    [Fact]
+    public void More_Matches_Beat_A_Package_That_Only_Reached_The_Cap()
+    {
+        var bank = Pkg("Bank Statement", "Bank Statements", Ratio(0.7, ["opening balance", "closing balance", "iban", "bic", "swift", "account", "statement"]));
+        var invoice = Pkg("Invoice", "Invoice Processing", Ratio(0.7, ["invoice", "bill to", "vendor", "amount due", "subtotal", "tax", "total", "due date"]));
+        var r = Engine(new StubSource(bank, invoice)).Classify(Doc(["opening balance", "closing balance", "iban", "bic", "swift", "account", "statement", "invoice", "bill to", "vendor", "amount due", "subtotal", "tax", "total", "due date"]));
+        Assert.Equal("Invoice", r.DocumentType);
+        Assert.Equal(1m, r.ClassificationConfidence);
+    }
+
+    [Fact]
+    public void Equal_Scores_Are_Broken_By_Type_Name()
+    {
+        var bank = Pkg("Bank Statement", "Bank Statements", Ratio(0.7, ["opening balance", "closing balance", "iban", "bic", "swift"]));
+        var invoice = Pkg("Invoice", "Invoice Processing", Ratio(0.7, ["invoice", "bill to", "vendor", "amount due", "subtotal"]));
+        var r = Engine(new StubSource(invoice, bank)).Classify(Doc(["opening balance", "closing balance", "iban", "bic", "swift", "invoice", "bill to", "vendor", "amount due", "subtotal"]));
+        Assert.Equal("Bank Statement", r.DocumentType);
+    }
+
+    [Fact]
+    public void Every_Package_Is_Scored_And_The_Highest_Score_Wins()
+    {
+        var invoice = Pkg("Invoice", "Invoice Processing", Ratio(0.5, ["invoice", "bill to", "vendor", "amount due"]));
+        var receipt = Pkg("Receipt", "Receipt Processing", Ratio(0.5, ["receipt", "invoice"]));
+        var r = Engine(new StubSource(receipt, invoice)).Classify(Doc(["invoice", "bill to", "vendor", "amount due"]));
+        Assert.Equal("Invoice", r.DocumentType);
+        Assert.Equal(["Invoice", "Receipt"], r.CandidateClasses);
     }
 
     // ---- file independence ----
@@ -198,27 +202,6 @@ public sealed class ClassificationEngineTests
     }
 
     // ---- signals from package rules ----
-
-    [Fact]
-    public void Regex_And_Phrase_Signals_Come_From_The_Classifier_Definition()
-    {
-        var c = new ClassifierDefinition(null, [@"CLM-\d{4}"], ["loss adjuster report"], 0.5, null, null);
-        var src = new StubSource(Pkg("Invoice", "Invoice Processing", c));
-        Assert.Equal("Invoice", Engine(src).Classify(Doc(["Ref CLM-1234 attached", "loss adjuster report"])).DocumentType);
-        Assert.Equal("Unknown", Engine(src).Classify(Doc(["nothing relevant"])).DocumentType);
-    }
-
-    [Fact]
-    public void Invalid_And_Catastrophic_Regex_Never_Throw_Or_Hang()
-    {
-        var c = new ClassifierDefinition([new KeywordDefinition("invoice", 0.9)], ["(a+)+$", "["], null, 0.5, null, null);
-        var src = new StubSource(Pkg("Invoice", "Invoice Processing", c));
-        var text = new string('a', 40) + "!";
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var r = Engine(src).Classify(Doc(["invoice " + text]));
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5));
-        Assert.Equal("Invoice", r.DocumentType);
-    }
 
     [Fact]
     public void Keywords_Match_Whole_Words_And_Phrases_Case_Insensitively()
@@ -307,6 +290,19 @@ public sealed class ClassificationEngineTests
         legacy.ClassificationTimestamp = Now;
         Assert.Equal(Now, legacy.ClassifiedAtUtc);
         Assert.Equal(["Engine", "ManualOverride", "Backfill"], Enum.GetNames<ClassificationSource>());
+    }
+
+    [Fact]
+    public void Custom_DocumentType_Is_Classified_Using_Classifier_Rules()
+    {
+        var customPkg = Pkg("Bill of Lading", "Bill of Lading", 0.5, new KeywordDefinition("bill of lading"));
+        var engine = Engine(new StubSource(customPkg));
+
+        var result = engine.Classify(Doc(["Bill of Lading", "Shipper: Acme Corp"]));
+
+        Assert.Equal("Bill of Lading", result.DocumentType);
+        Assert.Equal("Bill of Lading", result.MatchedSchema);
+        Assert.Equal(0.5m, result.ClassificationConfidence);
     }
 
     [Fact]

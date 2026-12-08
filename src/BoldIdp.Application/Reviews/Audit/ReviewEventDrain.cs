@@ -336,6 +336,12 @@ public static class ReviewAuditMapper
                 meta["issueCount"] = x.FinalSummary.IssueCount.ToString();
                 meta["notes"] = x.ApprovalNotes ?? string.Empty;
                 break;
+            case ReviewApprovalOverridden x:
+                meta["reason"] = x.Reason;
+                meta["ruleIssueCount"] = x.Issues.Count.ToString();
+                // Rule ids and field names only; field values stay out of the audit entry.
+                meta["ruleIssues"] = string.Join("; ", x.Issues.Select(i => $"{i.RuleId}@{i.FieldName}"));
+                break;
             case ReviewSuperseded x:
                 meta["statusBefore"] = x.StatusBefore.ToString();
                 meta["statusAfter"] = nameof(ReviewStatus.Superseded);

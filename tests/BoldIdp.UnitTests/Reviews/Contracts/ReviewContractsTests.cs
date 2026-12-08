@@ -18,7 +18,7 @@ namespace BoldIdp.UnitTests.Reviews.Contracts;
 
 public sealed class ReviewAuthorizationTests
 {
-    private static readonly string[] Six = { "Review.Read", "Review.Work", "Review.Assign", "Review.Manage", "Review.ForceUnlock", "Review.Audit.Read" };
+    private static readonly string[] Seven = { "Review.Read", "Review.Work", "Review.Assign", "Review.Manage", "Review.ForceUnlock", "Review.Audit.Read", "Review.Override" };
 
     private static async Task<AuthorizationPolicy> PolicyAsync(string name)
     {
@@ -27,11 +27,11 @@ public sealed class ReviewAuthorizationTests
     }
 
     [Fact]
-    public void Registry_Has_Exactly_The_Six_Permissions() => Assert.Equal(Six, ReviewPermissions.All);
+    public void Registry_Has_Exactly_The_Seven_Permissions() => Assert.Equal(Seven, ReviewPermissions.All);
 
     [Theory]
     [InlineData("Review.Read")] [InlineData("Review.Work")] [InlineData("Review.Assign")]
-    [InlineData("Review.Manage")] [InlineData("Review.ForceUnlock")] [InlineData("Review.Audit.Read")]
+    [InlineData("Review.Manage")] [InlineData("Review.ForceUnlock")] [InlineData("Review.Audit.Read")] [InlineData("Review.Override")]
     public async Task Policy_Registered_And_Requires_Its_Permission_Claim(string permission)
     {
         var services = new ServiceCollection().AddLogging().AddAuthorization(o => o.AddReviewPolicies()).BuildServiceProvider();
@@ -41,14 +41,14 @@ public sealed class ReviewAuthorizationTests
         ClaimsPrincipal User(params string[] perms) => new(new ClaimsIdentity(perms.Select(p => new Claim(ReviewPermissions.ClaimType, p)), "test"));
 
         Assert.True((await auth.AuthorizeAsync(User(permission), null, policy)).Succeeded);
-        Assert.False((await auth.AuthorizeAsync(User(Six.First(p => p != permission)), null, policy)).Succeeded);
+        Assert.False((await auth.AuthorizeAsync(User(Seven.First(p => p != permission)), null, policy)).Succeeded);
         Assert.False((await auth.AuthorizeAsync(new ClaimsPrincipal(new ClaimsIdentity()), null, policy)).Succeeded);
     }
 
     [Fact]
     public async Task Matrix_Every_Operation_Maps_To_A_Registered_Policy()
     {
-        Assert.Equal(11, ReviewEndpointPermissions.Required.Count);
+        Assert.Equal(12, ReviewEndpointPermissions.Required.Count);
         foreach (var (_, permission) in ReviewEndpointPermissions.Required)
         {
             Assert.Contains(permission, ReviewPermissions.All);

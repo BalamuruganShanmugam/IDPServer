@@ -85,6 +85,14 @@ public static class ReviewProblemMapper
                         .ToList();
                 }
 
+                if (e.RuleIssues.Count > 0)
+                {
+                    invalid.Extensions["code"] = "ValidationRulesFailed";
+                    invalid.Extensions["ruleIssues"] = e.RuleIssues
+                        .Select(i => new { fieldName = i.FieldName, ruleId = i.RuleId, code = i.Code, severity = i.Severity, message = i.Message })
+                        .ToList();
+                }
+
                 return invalid;
             case ReviewFailureKind.Forbidden:
                 return Build(403, "forbidden", "Forbidden", e.Message, instance, correlationId);

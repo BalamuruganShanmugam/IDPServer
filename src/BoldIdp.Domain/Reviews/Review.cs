@@ -186,6 +186,21 @@ public sealed class Review
         return BuildEffective(DraftData?.Changes, approving: false);
     }
 
+    /// <summary>The fields as they would be approved if these unsaved changes were applied on top of the draft. Changes nothing.</summary>
+    public IReadOnlyList<DocumentExtractionField> PreviewEffectiveFields(IEnumerable<FieldChange>? changes)
+    {
+        var merged = new Dictionary<Guid, FieldChange>(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>());
+        var originals = _originalFields.ToDictionary(f => f.Id);
+        foreach (var change in changes ?? Array.Empty<FieldChange>())
+        {
+            if (!originals.TryGetValue(change.FieldId, out var original)) continue;
+            merged.TryGetValue(change.FieldId, out var existing);
+            merged[change.FieldId] = Resolve(change, original, existing);
+        }
+
+        return BuildEffective(merged, approving: true);
+    }
+
     public ReviewSummary GetSummary() => ReviewSummaryCalculator.Calculate(GetEffectiveFields());
 
     /// <summary>NeedsReview -> InReview (S-004R §6.3). Assigns the caller when unassigned.</summary>
@@ -360,7 +375,8 @@ public sealed class Review
     /// in scope (behaviour before FR-7D.3).
     /// </param>
     public void Approve(Guid reviewerId, IEnumerable<FieldChange>? changes, string? notes, IReadOnlyCollection<string> requiredFieldNames, DateTime now, bool canManage = false,
-        ReviewFieldScope? scope = null)
+        ReviewFieldScope? scope = null, Func<IReadOnlyList<DocumentExtractionField>, IReadOnlyList<ApprovalRuleIssue>>? ruleCheck = null,
+        ApprovalOverride? approvalOverride = null)
     {
         EnsureCanWrite(reviewerId, now, requireInReview: true, "approve", canManage);
 
@@ -389,6 +405,14 @@ public sealed class Review
         }
 
         var approved = BuildEffective(merged, approving: true);
+        // Rule check on the values that would be approved. Errors refuse approval unless a permitted reviewer overrides with a reason; warnings never block.
+        var blockingIssues = (ruleCheck?.Invoke(approved) ?? Array.Empty<ApprovalRuleIssue>())
+            .Where(i => string.Equals(i.Severity, "error", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (blockingIssues.Count > 0 && approvalOverride is null)
+        {
+            throw new ReviewDomainException(ReviewFailureKind.Validation, "Review cannot be approved while validation rules fail.", ruleIssues: blockingIssues);
+        }
+
         DraftData = merged.Count > 0 || DraftData is not null ? new ReviewDraftData(merged, notes ?? DraftData?.Notes, DraftData?.Added, DraftData?.Deleted, DraftData?.Renames) : null;
         ApprovedData = new ReviewApprovedData(approved, notes ?? DraftData?.Notes);
 
@@ -409,6 +433,12 @@ public sealed class Review
         var approvedSummary = ReviewSummaryCalculator.Calculate(scope is null ? approved : approved.Where(f => scope.Visible.Contains(f.Id)).ToList());
         IssueCount = approvedSummary.IssueCount;
         OverallConfidence = approvedSummary.OverallConfidence;
+        // The override is raised first so it is audited before ReviewCompleted is published to the export step, which reads it.
+        if (blockingIssues.Count > 0 && approvalOverride is not null)
+        {
+            Raise(new ReviewApprovalOverridden(Id, TenantId, reviewerId, approvalOverride.Reason, blockingIssues, now));
+        }
+
         Raise(new ReviewCompleted(Id, TenantId, reviewerId, DocumentId, now));
         Raise(new ReviewApproved(Id, TenantId, reviewerId, approvedSummary, ApprovedData.Notes, now));
     }

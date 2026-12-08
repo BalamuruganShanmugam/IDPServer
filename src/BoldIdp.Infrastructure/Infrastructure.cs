@@ -17,6 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using BoldIdp.SharedKernel;
 using Syncfusion.OCRProcessor;
+using BoldIdp.Application.Processing;
 using Syncfusion.SmartDataExtractor;
 
 namespace BoldIdp.Infrastructure;
@@ -90,6 +91,7 @@ public static class DependencyInjection
         services.AddSingleton<SyncfusionDocumentExtractionProvider>();
         services.AddSingleton<IExtractionProvider>(sp => sp.GetRequiredService<SyncfusionDocumentExtractionProvider>());
         services.AddSingleton<BoldIdp.Application.Processing.IExtractionReplay>(sp => sp.GetRequiredService<SyncfusionDocumentExtractionProvider>());
+        services.AddSingleton<ISmartDocumentTypeDetector, SyncfusionDocumentTypeDetector>();
         services.AddSingleton<Bold.IDP.Infrastructure.Storage.Local.LocalDocumentStorageService>();
         services.AddSingleton<Bold.IDP.Infrastructure.Storage.ObjectStoreDocumentStorageService>();
         services.AddSingleton<Bold.IDP.Application.Abstractions.Storage.IDocumentStorageService>(sp => sp.GetRequiredService<Bold.IDP.Infrastructure.Storage.ObjectStoreDocumentStorageService>());

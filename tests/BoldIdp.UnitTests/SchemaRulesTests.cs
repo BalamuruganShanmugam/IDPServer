@@ -117,4 +117,30 @@ public sealed class SchemaRulesTests
         Assert.True(SchemaRuleEvaluator.Evaluate(schema, values).IsValid);
         Assert.True(sw.ElapsedMilliseconds < 2000);
     }
+
+    [Fact]
+    public void NotEvaluated_Lists_Rule_Whose_Operand_Is_Missing_With_Missing_Field_First()
+    {
+        var schema = Schema(R("sum", "total == net + tax"));
+        var result = SchemaRuleEvaluator.NotEvaluated(schema, new Dictionary<string, string?> { ["total"] = "12", ["tax"] = "2" });
+        var issue = Assert.Single(result);
+        Assert.Equal(["net", "total", "tax"], issue.Fields);
+    }
+
+    [Fact]
+    public void NotEvaluated_Is_Empty_When_Rule_Is_Decided()
+    {
+        var schema = Schema(R("sum", "total == net + tax"));
+        Assert.Empty(SchemaRuleEvaluator.NotEvaluated(schema, new Dictionary<string, string?> { ["net"] = "10", ["tax"] = "2", ["total"] = "99" }));
+        Assert.Empty(SchemaRuleEvaluator.NotEvaluated(schema, new Dictionary<string, string?> { ["net"] = "10", ["tax"] = "2", ["total"] = "12" }));
+    }
+
+    [Fact]
+    public void NotEvaluated_Skips_Rule_That_Fails_Without_The_Missing_Field()
+    {
+        // "total != null" is decided (false) when total is missing, so it is a failure, not "not evaluated".
+        var schema = Schema(R("req", "total != null"));
+        Assert.Empty(SchemaRuleEvaluator.NotEvaluated(schema, new Dictionary<string, string?>()));
+        Assert.Single(SchemaRuleEvaluator.Violations(schema, new Dictionary<string, string?>()));
+    }
 }

@@ -20,20 +20,14 @@ public interface IClassificationEngine
 /// Deterministic, I/O-free rule engine. Rules come from each package's <see cref="ClassifierDefinition"/> via
 /// <see cref="ISchemaPackageSource"/>; the engine holds no rule copy. It reads only the extraction (fields, tables,
 /// entities, text), never file name, extension, MIME type or upload hint, and never calls an LLM (escalation settings are data).
-/// Score = capped sum of matched signal weights, so weak generic terms (tax, tin, return, total, account, statement)
-/// are capped below the effective threshold and can never decide a type alone.
+/// Every package is scored: ticked fields share 1.0 equally (1.0 / ticked count each), and each matched keyword adds 0.5.
+/// Packages are ranked on the uncapped score; the reported confidence is capped at 1.0. The score is the confidence, and the highest score at or above the threshold wins.
 /// Effective threshold = max(package threshold, <see cref="ClassificationOptions.MinConfidence"/>) (D6, D7).
 /// </summary>
 public sealed class RuleBasedClassificationEngine : IClassificationEngine
 {
     private const string ModelName = "Bold-IDP-RuleBased";
     private const string ModelVersion = "1.0";
-    private const double DefaultSignalWeight = 0.5;
-    private const double StrongSignalWeight = 0.8;
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
-
-    // Generic terms that need supporting evidence (FR-7E).
-    private static readonly HashSet<string> WeakTerms = new(["tax", "tin", "return", "total", "account", "statement"], StringComparer.OrdinalIgnoreCase);
 
     private readonly ISchemaPackageSource _source;
     private readonly ClassificationOptions _options;
@@ -54,14 +48,18 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
 
         foreach (var package in _source.GetAll().Where(p => p.Enabled))
         {
-            var type = VocabularyNormalizer.Normalize(package.DocumentType);
-            if (type == VocabularyNormalizer.Unknown) continue;
+            var rawType = package.DocumentType?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(rawType) || string.Equals(rawType, VocabularyNormalizer.Unknown, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var normalized = VocabularyNormalizer.Normalize(rawType);
+            var type = normalized == VocabularyNormalizer.Unknown ? rawType : normalized;
 
             var score = Score(package.Classifier, haystack, present);
             scored.Add((type, package.SchemaName, score, ClassifierDefinitionChecks.EffectiveThreshold(package.Classifier.Threshold, _options.MinConfidence), package.Classifier.AutoAssignSchema));
         }
 
-        // Stable order: score desc, then type name, so ties are deterministic regardless of source order.
+        // Rank on the uncapped score, so a package with more matches beats one that merely reached 1.0. The type name only breaks exact ties.
         var ranked = scored.Where(s => s.Score > 0).OrderByDescending(s => s.Score).ThenBy(s => s.Type, StringComparer.Ordinal).ToList();
         var winner = ranked.FirstOrDefault(s => s.Score >= s.Threshold - 1e-9);
 
@@ -95,37 +93,19 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
             ? []
             : e.Fields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).Select(f => FieldKey(f.Name)).Where(k => k.Length > 0).ToHashSet();
 
+    // Ticked fields share a total of 1.0 (e.g. 2 ticked fields = 0.5 each, 4 = 0.25 each). Each matched keyword adds 0.5.
+    // The score is not capped here so packages that match more rank higher; only the reported confidence is capped at 1.0.
+    private const double KeywordMatchScore = 0.5;
+
     private static double Score(ClassifierDefinition c, string haystack, HashSet<string> presentFields)
     {
-        double strong = 0, weak = 0;
+        var fields = c.ClassificationFields.Where(f => f.Enabled).Select(f => FieldKey(f.FieldName)).Distinct().ToList();
+        var keywords = c.Keywords.Select(k => Normalize(k.Term)).Where(k => k.Length > 0).Distinct().ToList();
 
-        // Enabled classification fields are signals when the field was actually extracted; High counts more than Low.
-        foreach (var field in c.ClassificationFields)
-            if (field.Enabled && presentFields.Contains(FieldKey(field.FieldName))) strong += field.Contribution;
+        var fieldScore = fields.Count == 0 ? 0.0 : (double)fields.Count(presentFields.Contains) / fields.Count;
+        var keywordScore = keywords.Count(k => ContainsPhrase(haystack, k)) * KeywordMatchScore;
 
-        foreach (var k in c.Keywords)
-        {
-            if (!ContainsPhrase(haystack, Normalize(k.Term))) continue;
-            var w = k.Weight ?? DefaultSignalWeight;
-            if (WeakTerms.Contains(k.Term.Trim())) weak = Math.Max(weak, Math.Min(w, 0.3));
-            else strong += w;
-        }
-
-        foreach (var phrase in c.ExamplePhrases)
-            if (ContainsPhrase(haystack, Normalize(phrase))) strong += StrongSignalWeight;
-
-        foreach (var pattern in c.RegexPatterns)
-        {
-            try
-            {
-                if (Regex.IsMatch(haystack, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout)) strong += StrongSignalWeight;
-            }
-            catch (ArgumentException) { }
-            catch (RegexMatchTimeoutException) { }
-        }
-
-        // Weak evidence only counts once at least one strong signal exists.
-        return strong > 0 ? strong + weak : 0.0;
+        return fieldScore + keywordScore;
     }
 
     private static string BuildText(NormalizedExtractionResult? e)

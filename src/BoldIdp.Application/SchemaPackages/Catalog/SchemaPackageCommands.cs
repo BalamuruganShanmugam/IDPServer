@@ -199,7 +199,20 @@ public sealed record SchemaArtifactChange(SchemaDefinition Schema) : PackageArti
     internal override SchemaPackage Apply(SchemaPackage p, PackageMetadata m)
     {
         ArgumentNullException.ThrowIfNull(Schema);
-        return new SchemaPackage(m, p.DocumentType, p.SchemaName, Schema, p.Classifier, p.Documentation, p.Mappings, p.Tests, p.ValidationRules, p.TestAssetFiles, p.ReviewSettings);
+        var existingByName = p.Classifier.ClassificationFields
+            .ToDictionary(f => f.FieldName, StringComparer.OrdinalIgnoreCase);
+        var syncedFields = Schema.Fields
+            .Select(f => existingByName.TryGetValue(f.Name, out var existing)
+                ? existing
+                : new ClassificationFieldDefinition(f.Name, f.Required, ClassificationWeight.Medium))
+            .ToArray();
+        if (syncedFields.Length > 0 && !syncedFields.Any(f => f.Enabled))
+            syncedFields[0] = new ClassificationFieldDefinition(syncedFields[0].FieldName, true, syncedFields[0].Weight);
+        var classifier = new ClassifierDefinition(
+            p.Classifier.Keywords, p.Classifier.RegexPatterns, p.Classifier.ExamplePhrases,
+            p.Classifier.Threshold, p.Classifier.ConfidenceRules, p.Classifier.LlmEscalation,
+            autoAssignSchema: p.Classifier.AutoAssignSchema, classificationFields: syncedFields);
+        return new SchemaPackage(m, p.DocumentType, p.SchemaName, Schema, classifier, p.Documentation, p.Mappings, p.Tests, p.ValidationRules, p.TestAssetFiles, p.ReviewSettings);
     }
 }
 
@@ -1038,7 +1051,9 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
         // Starter content so the package passes the activation checks: one field and the schema name as a classifier keyword.
         // Both are edited in the workspace like any other field or keyword.
         var schema = new SchemaDefinition(name, documentType, [new FieldDefinition("DocumentNumber", FieldDataType.String, false, null, 1, "Document Number")]);
-        var classifier = new ClassifierDefinition([new KeywordDefinition(name)], [], [], 0.5, [], LlmEscalationDefinition.Disabled);
+        var classifier = new ClassifierDefinition(
+            [new KeywordDefinition(name)], [], [], 0.5, [], LlmEscalationDefinition.Disabled,
+            classificationFields: [new ClassificationFieldDefinition("DocumentNumber", true, ClassificationWeight.Medium)]);
         var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], []);
 
         package = package.WithSchema(BoldIdp.Application.SchemaPackages.SchemaFieldIds.Ensure(package.Schema));

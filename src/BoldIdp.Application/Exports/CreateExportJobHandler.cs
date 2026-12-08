@@ -18,6 +18,8 @@ public static class ExportFailureReasons
     public const string ConfigurationInvalid = "ConfigurationInvalid";
     public const string MappingValidationFailure = "MappingValidationFailure";
     public const string PayloadGenerationFailure = "PayloadGenerationFailure";
+    /// <summary>The package blocks export on validation failure and an error rule still fails without an approved override.</summary>
+    public const string ValidationFailed = "ValidationFailed";
 }
 
 /// <summary>
@@ -36,11 +38,13 @@ public sealed class CreateExportJobHandler
     private readonly TimeProvider _time;
     private readonly ILogger<CreateExportJobHandler> _logger;
     private readonly IIntegrationDestinationRepository? _destinations;
+    private readonly IReviewAuditRepository? _audit;
     private static readonly Guid DefaultTenantId = new("00000000-0000-0000-0000-000000000001");
 
     public CreateExportJobHandler(IExportJobRepository jobs, IReviewRepository reviews, BoldIdp.Domain.IDocumentRepository documents, IExportMappingResolver resolver, IPayloadBuilder payloads, ILogger<CreateExportJobHandler> logger, TimeProvider? time = null, IIntegrationDestinationRepository? destinations = null,
-        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null, IReviewAuditRepository? audit = null)
     {
+        _audit = audit;
         _versions = versions;
         _destinations = destinations;
         _jobs = jobs;
@@ -79,6 +83,12 @@ public sealed class CreateExportJobHandler
         var schemaName = document?.SchemaName;
 
         var resolution = await _resolver.ResolveAsync(schemaName, cancellationToken);
+        var review = await _reviews.GetAsync(completed.TenantId, completed.ReviewId, cancellationToken);
+        if (resolution.Package is { } checkedPackage && review?.ApprovedData is not null && await ValidationBlocksAsync(review, checkedPackage, cancellationToken))
+        {
+            return await FailAsync(completed.DocumentId, schemaName, resolution.MappingId, resolution.MappingVersion, resolution.DestinationId, correlationId, ExportFailureReasons.ValidationFailed, createdBy, now, cancellationToken);
+        }
+
         if (!resolution.IsValid)
         {
             return await FailAsync(completed.DocumentId, schemaName, resolution.MappingId, resolution.MappingVersion, resolution.DestinationId, correlationId, MapReason(resolution.FailureCode), createdBy, now, cancellationToken);
@@ -88,7 +98,6 @@ public sealed class CreateExportJobHandler
         var mappingVersion = resolution.MappingVersion!;
         var destinationId = resolution.DestinationId!;
 
-        var review = await _reviews.GetAsync(completed.TenantId, completed.ReviewId, cancellationToken);
         // FR-7D.5: the payload is shaped like the schema; tables, lists and groups keep their rows and items.
         // Schema edits apply to every review, so shape and mapping come from the current package.
         var schemaDef = resolution.Package!.Schema;
@@ -137,6 +146,11 @@ public sealed class CreateExportJobHandler
             return await FailAsync(completed.DocumentId, schemaName, null, null, null, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
         }
 
+        if (await ValidationBlocksAsync(review, package, cancellationToken))
+        {
+            return await FailAsync(completed.DocumentId, schemaName, null, null, null, correlationId, ExportFailureReasons.ValidationFailed, createdBy, now, cancellationToken);
+        }
+
         var snapshot = StructuredPayload.Serialize(StructuredPayload.Build(package.Schema, BestOnly(review.ApprovedData.Fields, review.OriginalFields, package.Schema)));
         var hash = StructuredPayload.Hash(snapshot);
         ExportJob? first = existing.FirstOrDefault();
@@ -157,6 +171,15 @@ public sealed class CreateExportJobHandler
         }
 
         return first;
+    }
+
+    // "Block export when validation fails" applies only to failures nobody accepted: an override approval acknowledges them, so export proceeds.
+    private async Task<bool> ValidationBlocksAsync(Review review, BoldIdp.Domain.SchemaPackages.SchemaPackage package, CancellationToken cancellationToken)
+    {
+        if (!package.ReviewSettings.BlockExportOnValidationFailure) return false;
+        var failing = BoldIdp.Application.Reviews.Workspace.ReviewRuleCheck.Issues(package, review.ApprovedData!.Fields, review.OriginalFields)
+            .Any(i => i.Severity == "error");
+        return failing && !await BoldIdp.Application.Reviews.Workspace.ReviewRuleCheck.OverriddenAsync(_audit, review, cancellationToken);
     }
 
     private static string MapReason(string? code) => code switch

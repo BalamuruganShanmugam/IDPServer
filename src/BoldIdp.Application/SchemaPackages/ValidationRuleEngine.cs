@@ -9,10 +9,11 @@ namespace BoldIdp.Application.SchemaPackages;
 public sealed record ValidationFieldInput(string FieldName, string? Value, decimal Confidence);
 
 /// <summary>
-/// A failed rule. <see cref="Code"/> is the rule type (for example "pattern") or "minimumConfidence". With a schema (FR-7D.6),
-/// <see cref="SchemaPath"/> is the failing field's schema path and <see cref="RowIndex"/> its 1-based row in a table, so the review screen marks exactly that cell.
+/// A failed rule. <see cref="Code"/> is the rule type (for example "pattern"), or "expression" for a schema rule. With a schema (FR-7D.6),
+/// <see cref="SchemaPath"/> is the failing field's schema path and <see cref="RowIndex"/> its 1-based row in a table, list or
+/// repeating group, so the review screen marks exactly that cell.
 /// </summary>
-public sealed record ValidationViolation(string FieldName, string RuleId, string Code, ValidationSeverity Severity, string Message, string? SchemaPath = null, int? RowIndex = null);
+public sealed record ValidationViolation(string FieldName, string RuleId, string Code, ValidationSeverity Severity, string Message, string? SchemaPath = null, int? RowIndex = null, IReadOnlyList<string>? RelatedFields = null);
 
 /// <summary>
 /// Runs stored <see cref="ValidationRuleDefinition"/> rules against extracted fields: required, pattern (regex), number
@@ -103,6 +104,7 @@ public static class ValidationRuleEngine
         }
 
         if (unmatched.Count > 0) violations.AddRange(Evaluate(unmatched, fields));
+        violations.AddRange(ExpressionViolations(schema, byPath));
         return violations;
     }
 
@@ -126,6 +128,60 @@ public static class ValidationRuleEngine
         Walk(schema.Fields, null);
         return result;
     }
+
+    // schema.json "rules": expressions over single-value fields (names as in the schema). A failed expression is one issue on its first field.
+    private static IEnumerable<ValidationViolation> ExpressionViolations(SchemaDefinition schema, Dictionary<string, List<(ValidationFieldInput Input, int? Row)>> byPath)
+    {
+        if (schema.Rules.Count == 0) yield break;
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, list) in byPath)
+        {
+            var single = list.FirstOrDefault(e => e.Row is null);
+            if (single.Input is not null) values[key] = single.Input.Value;
+        }
+
+        // byPath keys are normalised; expressions use schema names, so map each schema name to its normalised key.
+        var named = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in schema.Fields) named[f.Name] = values.GetValueOrDefault(Key(f.Name));
+        foreach (var v in SchemaRuleEvaluator.Violations(schema, named))
+        {
+            var primary = v.Fields.Count > 0 ? v.Fields[0] : v.Rule.Id;
+            yield return new ValidationViolation(primary, v.Rule.Id, "expression", v.Rule.Severity == SchemaRuleSeverity.Error ? ValidationSeverity.Error : ValidationSeverity.Warning,
+                v.Rule.Message, primary, null, v.Fields.Skip(1).ToList());
+        }
+    }
+
+    /// <summary>
+    /// Schema rule expressions that could not run because a field they read has no value. They are not failures: they never block approval or export.
+    /// The primary field is the first missing one; <see cref="ValidationViolation.RelatedFields"/> lists every other field the rule reads.
+    /// </summary>
+    public static IReadOnlyList<ValidationViolation> NotEvaluated(IReadOnlyCollection<ValidationFieldInput> fields, SchemaDefinition schema)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(schema);
+        if (schema.Rules.Count == 0) return [];
+
+        var inputs = fields.ToList();
+        var placements = BoldIdp.Application.Reviews.Workspace.ReviewFieldStructure.Place(inputs.Select(f => f.FieldName).ToList(), schema);
+        var losers = BoldIdp.Application.Reviews.Workspace.BestValue.Losers(
+            inputs.Select(f => new BoldIdp.Application.Reviews.Workspace.BestValue.Candidate(f.Value, f.Confidence, null)).ToList(), placements, schema);
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < inputs.Count; i++)
+        {
+            if (losers.Contains(i) || placements[i].SchemaPath is not { } path || placements[i].RowIndex is not null) continue;
+            values.TryAdd(Key(path), inputs[i].Value);
+        }
+
+        var named = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in schema.Fields) named[f.Name] = values.GetValueOrDefault(Key(f.Name));
+
+        return SchemaRuleEvaluator.NotEvaluated(schema, named)
+            .Select(v => new ValidationViolation(v.Fields[0], v.Rule.Id, "expression",
+                v.Rule.Severity == SchemaRuleSeverity.Error ? ValidationSeverity.Error : ValidationSeverity.Warning,
+                $"{v.Rule.Message} (not checked: {v.Fields[0]} was not found; enter a value to validate)", v.Fields[0], null, v.Fields.Skip(1).ToList()))
+            .ToList();
+    }
+
 
     // A row exists when any of its cells was extracted, even with an empty value.
     private static List<int> RowsOf(string tablePath, List<string> columns, Dictionary<string, List<(ValidationFieldInput Input, int? Row)>> byPath) =>
@@ -198,7 +254,7 @@ public static class ValidationRuleEngine
         }
     }
 
-    // Leaf paths of the schema, true when the field repeats (a table column).
+    // Leaf paths of the schema, true when the field repeats (a table column, a multiple-items field, a repeating-group member).
     private static Dictionary<string, bool> RepeatingByPath(SchemaDefinition schema)
     {
         var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -231,8 +287,6 @@ public static class ValidationRuleEngine
         if (string.IsNullOrWhiteSpace(value) || field is null) return;
         var failure = CheckType(rule, value);
         if (failure is not null) into.Add(Violation(rule, name, failure.Value.Code, failure.Value.Message) with { SchemaPath = path, RowIndex = row });
-        if (rule.MinimumConfidence is { } min && field.Confidence * 100m < min)
-            into.Add(Violation(rule, name, "minimumConfidence", $"{label} confidence is below the minimum of {min}.") with { SchemaPath = path, RowIndex = row });
     }
 
     // ABBYY column total: the column's numbers added up must equal the total field, within the tolerance.
@@ -292,9 +346,6 @@ public static class ValidationRuleEngine
 
             var failure = CheckType(rule, value!);
             if (failure is not null) violations.Add(Violation(rule, name, failure.Value.Code, failure.Value.Message));
-
-            if (rule.MinimumConfidence is { } min && field.Confidence * 100m < min)
-                violations.Add(Violation(rule, name, "minimumConfidence", $"{name} confidence is below the minimum of {min}."));
         }
 
         return violations;
@@ -339,10 +390,19 @@ public static class ValidationRuleEngine
 
             case ValidationRuleType.Date:
                 var format = TryString(p, "format", out var f) ? f : null;
+                DateTime date;
                 var ok = format is null
-                    ? DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
-                    : DateTime.TryParseExact(value, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
-                return ok ? null : ("date", format is null ? $"{name} must be a valid date." : $"{name} must be a valid date in the format {format}.");
+                    ? DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
+                    : DateTime.TryParseExact(value, format, CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+                if (!ok) return ("date", format is null ? $"{name} must be a valid date." : $"{name} must be a valid date in the format {format}.");
+                var today = DateTime.UtcNow.Date;
+                if (TryString(p, "mode", out var mode))
+                {
+                    if (mode.Equals("past", StringComparison.OrdinalIgnoreCase) && date.Date > today) return ("datePast", $"{name} must be today or earlier.");
+                    if (mode.Equals("future", StringComparison.OrdinalIgnoreCase) && date.Date < today) return ("dateFuture", $"{name} must be today or later.");
+                }
+
+                return null;
 
             case ValidationRuleType.List:
                 if (!p.TryGetValue("values", out var values) || values.ValueKind != JsonValueKind.Array) return null;

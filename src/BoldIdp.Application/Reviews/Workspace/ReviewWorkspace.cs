@@ -95,7 +95,7 @@ public sealed record ReviewWorkspaceResponse(
     string? PackageVersion = null);
 
 /// <summary>A stored validation rule the field fails. Severity is error, warning or info.</summary>
-public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string RuleId, string Code, string Severity, string Message, string? SchemaPath = null, int? RowIndex = null);
+public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string RuleId, string Code, string Severity, string Message, string? SchemaPath = null, int? RowIndex = null, IReadOnlyList<string>? RelatedFields = null, string? Evaluation = null);
 
 /// <summary>
 /// Validation view of the review. <c>HighlightFailedFields</c> tells the UI to mark the failing fields; <c>ExportBlocked</c> is true
@@ -143,6 +143,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
     private readonly BoldIdp.Application.Reviews.Creation.IExtractionSchemaService? _schemas;
 
     private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewAuditRepository? _audit;
 
     public GetReviewWorkspaceQueryHandler(
         ReviewTenantGuard guard,
@@ -150,8 +151,10 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         BoldIdp.Application.SchemaPackages.ISchemaPackageRepository? packages = null,
         BoldIdp.Domain.IDocumentRepository? contexts = null,
         BoldIdp.Application.Reviews.Creation.IExtractionSchemaService? schemas = null,
-        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null,
+        BoldIdp.Application.Abstractions.Repositories.IReviewAuditRepository? audit = null)
     {
+        _audit = audit;
         _versions = versions;
         _schemas = schemas;
         _contexts = contexts;
@@ -170,7 +173,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var effective = review.GetEffectiveFields();
         var parsed = effective.Select(f => ParseLocation(f.LocationMetadata)).ToList();
         var unit = ViewerCoordinates.UnitFor(document?.ContentType, parsed);
-        // REQ-2: the version the review was pinned to at creation, not the current package.
+        // The current package (a schema edit shows in reviews already created); the copy pinned at creation is only a fallback if it was purged.
         var package = await ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
         // Rows are numbered over every extracted field, then only the schema's fields are sent (FR-7D.3).
         var placements = package is null ? null : ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
@@ -205,7 +208,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
             review is { RejectedBy: { } rb, RejectedAt: { } ra } ? new ReviewWorkspaceRejectionDto(rb, DateTime.SpecifyKind(ra, DateTimeKind.Utc), review.RejectionReason, review.RejectionComments) : null,
             classification is { } cc ? ConfidenceScale.ToPercent(cc) : null);
 
-        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, package is null ? effective : WithoutCandidates(effective, review.OriginalFields, package.Schema)), await BuildApprovalAsync(review, scope, cancellationToken),
+        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, package is null ? effective : WithoutCandidates(effective, review.OriginalFields, package.Schema), await ReviewRuleCheck.OverriddenAsync(_audit, review, cancellationToken)), await BuildApprovalAsync(review, scope, cancellationToken),
             package is null ? null : ReviewFieldStructure.Nodes(package.Schema), package?.PackageVersion.Value);
     }
 
@@ -224,14 +227,14 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
 
     // Re-evaluates the stored rules against the current (possibly edited) values, so fixing a field clears its issue.
     // REQ-1: rules never see the candidates that lost to a single-value field's best value.
-    private static IReadOnlyList<DocumentExtractionField> WithoutCandidates(IReadOnlyList<DocumentExtractionField> effective, IReadOnlyList<DocumentExtractionField> originals,
+    internal static IReadOnlyList<DocumentExtractionField> WithoutCandidates(IReadOnlyList<DocumentExtractionField> effective, IReadOnlyList<DocumentExtractionField> originals,
         BoldIdp.Domain.SchemaPackages.SchemaDefinition schema)
     {
         var candidates = BestValue.LosingIds(originals, schema);
         return effective.Where(f => !candidates.Contains(f.Id)).ToList();
     }
 
-    private static ReviewWorkspaceValidationDto? BuildValidation(BoldIdp.Domain.SchemaPackages.SchemaPackage? package, IReadOnlyList<DocumentExtractionField> effective)
+    internal static ReviewWorkspaceValidationDto? BuildValidation(BoldIdp.Domain.SchemaPackages.SchemaPackage? package, IReadOnlyList<DocumentExtractionField> effective, bool overridden = false)
     {
         if (package is null)
         {
@@ -241,13 +244,18 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var inputs = effective.Select(f => new BoldIdp.Application.SchemaPackages.ValidationFieldInput(f.FieldName, f.FieldValue, f.Confidence)).ToArray();
         // FR-7D.6: rules run against the schema, per row for columns, so each issue names its exact cell.
         var issues = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(package.ValidationRules, inputs, package.Schema)
-            .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message, v.SchemaPath, v.RowIndex))
+            .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message, v.SchemaPath, v.RowIndex, v.RelatedFields))
+            .ToList();
+        // A rule that could not run (a field it reads is missing) is reported apart, never counted as a failure and never blocking.
+        var notEvaluated = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.NotEvaluated(inputs, package.Schema)
+            .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message, v.SchemaPath, v.RowIndex, v.RelatedFields, "notEvaluated"))
             .ToList();
         var settings = package.ReviewSettings;
         var hasError = issues.Any(i => i.Severity == "error");
         return new ReviewWorkspaceValidationDto(
             settings.RequireManualReview, settings.HighlightFailedFields, settings.BlockExportOnValidationFailure,
-            settings.BlockExportOnValidationFailure && hasError, issues.Count, issues);
+            // An override approval accepted the failures, so it does not block export (same rule as the export step).
+            settings.BlockExportOnValidationFailure && hasError && !overridden, issues.Count, issues.Concat(notEvaluated).ToList());
     }
 
     private static ReviewWorkspaceFieldDto ToField(DocumentExtractionField f, LocationMetadata? location, ReviewFieldPlacement? placement) => new(

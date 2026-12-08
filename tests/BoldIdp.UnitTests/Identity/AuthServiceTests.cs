@@ -53,11 +53,11 @@ public sealed class AuthServiceTests
 
     public static TheoryData<UserRole, string[]> RolePermissions => new()
     {
-        { UserRole.TenantAdmin, new[] { "Admin.Audit.Read", "Admin.Users.Manage", "Analytics.Read", "Documents.Classify", "Documents.Upload", "Integrations.Manage", "Integrations.Read", "Review.Assign", "Review.Audit.Read", "Review.ForceUnlock", "Review.Manage", "Review.Read", "Review.Work", "Schema.Manage", "Schema.Read" } },
+        { UserRole.TenantAdmin, new[] { "Admin.Audit.Read", "Admin.Users.Manage", "Analytics.Read", "Documents.Classify", "Documents.Upload", "Integrations.Manage", "Integrations.Read", "Review.Assign", "Review.Audit.Read", "Review.ForceUnlock", "Review.Manage", "Review.Override", "Review.Read", "Review.Work", "Schema.Manage", "Schema.Read" } },
         { UserRole.SchemaDesigner, new[] { "Analytics.Read", "Integrations.Manage", "Integrations.Read", "Schema.Manage", "Schema.Read" } },
         { UserRole.DocumentProcessor, new[] { "Documents.Classify", "Documents.Upload" } },
         { UserRole.ManualReviewOperator, new[] { "Review.Read", "Review.Work" } },
-        { UserRole.ProcessingSupervisor, new[] { "Analytics.Read", "Documents.Classify", "Review.Assign", "Review.Audit.Read", "Review.Read", "Review.Work" } },
+        { UserRole.ProcessingSupervisor, new[] { "Analytics.Read", "Documents.Classify", "Review.Assign", "Review.Audit.Read", "Review.Override", "Review.Read", "Review.Work" } },
     };
 
     [Theory]

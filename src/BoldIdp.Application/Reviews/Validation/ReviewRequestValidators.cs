@@ -101,6 +101,7 @@ public sealed class ApproveReviewRequestValidator : AbstractValidator<ApproveRev
         this.ModifiedFieldRules(x => x.ModifiedFields);
         this.NotesRule(x => x.Notes);
         RuleFor(x => x.RowVersion).MustBeRowVersion().WithName("rowVersion");
+        RuleFor(x => x.OverrideReason).MaximumLength(ReviewLimits.MaxNotes).WithErrorCode("TooLong").WithName("overrideReason");
     }
 }
 

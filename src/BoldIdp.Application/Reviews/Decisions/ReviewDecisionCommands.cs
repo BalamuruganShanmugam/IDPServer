@@ -41,7 +41,9 @@ public sealed record ApproveReviewCommand(
     IReadOnlyList<ModifiedFieldDto>? ModifiedFields,
     string? Notes,
     string? RowVersion,
-    Guid? CorrelationId = null) : IRequest<ApproveReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+    Guid? CorrelationId = null,
+    string? OverrideReason = null,
+    bool CanOverride = false) : IRequest<ApproveReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
@@ -65,7 +67,7 @@ public sealed class ApproveReviewCommandValidator : AbstractValidator<ApproveRev
     public ApproveReviewCommandValidator()
     {
         RuleFor(x => x.ReviewId).NotEmpty().OverridePropertyName("reviewId").WithErrorCode("Required");
-        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.ApproveReviewRequestValidator().Validate(new ApproveReviewRequest(x.ModifiedFields, x.Notes, x.RowVersion, x.CorrelationId)), ctx));
+        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.ApproveReviewRequestValidator().Validate(new ApproveReviewRequest(x.ModifiedFields, x.Notes, x.RowVersion, x.CorrelationId, x.OverrideReason)), ctx));
     }
 }
 
@@ -128,7 +130,20 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
             var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
             var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
 
-            review.Approve(request.UserId, changes, request.Notes, required, now, request.CanManage, scope);
+            var overrideReason = string.IsNullOrWhiteSpace(request.OverrideReason) ? null : request.OverrideReason.Trim();
+            Func<IReadOnlyList<BoldIdp.Domain.DocumentExtractionField>, IReadOnlyList<ApprovalRuleIssue>>? ruleCheck = package is null ? null : approved =>
+            {
+                var issues = BoldIdp.Application.Reviews.Workspace.ReviewRuleCheck.Issues(package, approved, review.OriginalFields);
+                if (overrideReason is not null && !request.CanOverride && issues.Any(i => i.Severity == "error"))
+                {
+                    throw new ReviewDomainException(ReviewFailureKind.Forbidden, "Overriding failed validation rules requires the Review.Override permission.");
+                }
+
+                return issues;
+            };
+
+            review.Approve(request.UserId, changes, request.Notes, required, now, request.CanManage, scope, ruleCheck,
+                overrideReason is not null && request.CanOverride ? new ApprovalOverride(overrideReason) : null);
             await _reviews.UpdateAsync(review, cancellationToken);
             await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
             _logger.LogInformation(

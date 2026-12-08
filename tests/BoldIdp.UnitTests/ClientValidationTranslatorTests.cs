@@ -130,7 +130,8 @@ public sealed class ClientValidationTranslatorTests
 
         Assert.Empty(ValidationRuleEngine.Evaluate(stored, [new("accountNumber", "12345678", 0.95m)]));
         Assert.Equal(["pattern"], ValidationRuleEngine.Evaluate(stored, [new("accountNumber", "12", 0.95m)]).Select(v => v.Code));
-        Assert.Equal(["minimumConfidence"], ValidationRuleEngine.Evaluate(stored, [new("accountNumber", "12345678", 0.5m)]).Select(v => v.Code));
+        // Low confidence is the field threshold's concern (FR-7D.7), not the rule's.
+        Assert.Empty(ValidationRuleEngine.Evaluate(stored, [new("accountNumber", "12345678", 0.5m)]));
         Assert.Equal(["required"], ValidationRuleEngine.Evaluate(stored, [new("accountNumber", "", 0.5m)]).Select(v => v.Code));
     }
 
