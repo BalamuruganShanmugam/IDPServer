@@ -50,6 +50,9 @@ public sealed record CreateIntegrationDestinationRequest
     /// Optional description
     /// </summary>
     public string? Notes { get; init; }
+
+    /// <summary>Database only: structure changes the user confirmed in the wizard, applied before the destination is saved.</summary>
+    public IReadOnlyList<BoldIdp.Application.Abstractions.DatabaseSchemaChange>? DatabaseChanges { get; init; }
 }
 
 /// <summary>
@@ -88,6 +91,9 @@ public sealed record UpdateIntegrationDestinationRequest
     public string? Notes { get; init; }
     public bool? IsEnabled { get; init; }
     public required int Version { get; init; }
+
+    /// <summary>Database only: structure changes the user confirmed in the wizard, applied before the destination is saved.</summary>
+    public IReadOnlyList<BoldIdp.Application.Abstractions.DatabaseSchemaChange>? DatabaseChanges { get; init; }
 }
 
 /// <summary>
@@ -146,6 +152,6 @@ public sealed record AdHocDestinationRequest
     /// <summary>REST and SFTP sample only: the schema-shaped payload the wizard previews, before field mapping. Fixed sample data when empty.</summary>
     public string? SamplePayloadJson { get; init; }
 
-    /// <summary>REST and SFTP sample only: the document schema whose field mapping is applied to the sample.</summary>
+    /// <summary>The document schema whose mapping is used (REST and SFTP sample, database sample and table inspection).</summary>
     public string? SchemaName { get; init; }
 }

@@ -30,19 +30,27 @@ public sealed class DestinationDeliveryTests
 
     private sealed class FakeDb : IDatabaseDestinationDispatcher
     {
-        public IReadOnlyList<ColumnMapping>? Columns;
+        public DatabaseWrite? Write;
         public DatabaseTarget? Target;
-        public DatabaseChildTable? Child => Children?.FirstOrDefault();
-        public IReadOnlyList<DatabaseChildTable>? Children;
-        public bool AddMissing;
+        public IReadOnlyList<ColumnMapping>? Columns => Write?.Main.Columns;
+        public DatabaseTableWrite? Child => Children?.FirstOrDefault();
+        public IReadOnlyList<DatabaseTableWrite>? Children => Write?.Children;
+        public List<DatabaseSchemaChange> Applied { get; } = [];
+        public Dictionary<string, DatabaseTableInfo> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Task<DatabaseOperationResult> TestAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) => Task.FromResult(new DatabaseOperationResult(true, "ok"));
         public Task<IReadOnlyList<DatabaseColumn>> DiscoverColumnsAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<DatabaseColumn>>([]);
-        public Task<DatabaseOperationResult> InsertAsync(Guid tenantId, DatabaseTarget target, IReadOnlyList<ColumnMapping> columns, IReadOnlyDictionary<string, object?> values, CancellationToken cancellationToken = default, bool addMissingColumns = false, IReadOnlyList<DatabaseChildTable>? children = null)
+        public Task<DatabaseTableInfo> InspectTableAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Tables.TryGetValue(target.Table, out var t) ? t : new DatabaseTableInfo(target.Table, false, false, []));
+        public Task<DatabaseOperationResult> WriteAsync(Guid tenantId, DatabaseTarget target, DatabaseWrite write, CancellationToken cancellationToken = default)
         {
-            Columns = columns;
+            Write = write;
             Target = target;
-            Children = children;
-            AddMissing = addMissingColumns;
+            return Task.FromResult(new DatabaseOperationResult(true, "ok"));
+        }
+        public Task<DatabaseOperationResult> ApplyChangesAsync(Guid tenantId, DatabaseTarget target, IReadOnlyList<DatabaseSchemaChange> changes, CancellationToken cancellationToken = default)
+        {
+            Target = target;
+            Applied.AddRange(changes);
             return Task.FromResult(new DatabaseOperationResult(true, "ok"));
         }
     }
@@ -82,8 +90,11 @@ public sealed class DestinationDeliveryTests
             config, "{\"invoiceNumber\":\"A1\",\"vendorName\":\"V\",\"other\":\"x\"}", Guid.NewGuid(), Guid.NewGuid(), default);
 
         Assert.True(result.Success);
-        var column = Assert.Single(db.Columns!);
+        // Only the chosen column is written to a table Bold IDP does not manage; the others are offered only to a managed table.
+        var column = Assert.Single(db.Columns!, c => c.Explicit);
         Assert.Equal(("invoiceNumber", "InvoiceNo"), (column.Source, column.Target));
+        // An older "Use existing tables" setting: a missing table is not created.
+        Assert.False(db.Write!.Main.CreateIfMissing);
     }
 
     [Fact]
@@ -158,8 +169,9 @@ public sealed class DestinationDeliveryTests
         Assert.Equal(["InvoiceNumber", "TotalAmount"], db.Columns!.Select(c => c.Source));
         Assert.Equal(("decimal(18,4)", "number"), (db.Columns!.Single(c => c.Source == "TotalAmount").Type, db.Columns!.Single(c => c.Source == "TotalAmount").Format));
         Assert.Equal(("nvarchar(500)", (string?)null), (db.Columns!.Single(c => c.Source == "InvoiceNumber").Type, db.Columns!.Single(c => c.Source == "InvoiceNumber").Format));
-        // Create Tables mode owns its table: columns for fields added to the schema later are added on delivery.
-        Assert.True(db.AddMissing);
+        // An older "Create tables automatically" setting: its table is treated as managed even without the marker.
+        Assert.True(db.Write!.Main.LegacyManaged);
+        Assert.True(db.Write!.Main.CreateIfMissing);
         Assert.Empty(db.Children!);
     }
 
@@ -194,8 +206,11 @@ public sealed class DestinationDeliveryTests
     {
         var skipped = """{"LineItems":{"table":"","columnMap":{"Amount":"Amount"}},"Payment":{"table":"POs","columnMap":{}}}""";
         Assert.Empty((await Deliver(Cfg(skipped), Structured)).Children!);
+        // A blank column is offered under the field's own name, which only a managed table receives.
         var existingBlank = """{"Payment":{"table":"POs","columnMap":{"Iban":""}}}""";
-        Assert.Empty((await Deliver(Cfg(existingBlank).Replace("\"mode\":\"create\"", "\"mode\":\"existing\""), Structured)).Children!);
+        var blank = Assert.Single((await Deliver(Cfg(existingBlank).Replace("\"mode\":\"create\"", "\"mode\":\"existing\""), Structured)).Children!);
+        Assert.DoesNotContain(blank.Columns, c => c.Explicit);
+        Assert.False(blank.CreateIfMissing);
         var keyless = """{"LineItems":{"table":"Lines","columnMap":{"Amount":"Amount"}}}""";
         Assert.Equal("DocumentKey", (await Deliver(Cfg(keyless), Structured)).Children!.Single().LinkColumn);
     }
@@ -278,7 +293,118 @@ public sealed class DestinationDeliveryTests
         await ops.DeliverAsync(Guid.NewGuid(), type, config, "{\"Total\":\"1\"}", Guid.NewGuid(), Guid.NewGuid(), default, "Purchase Order");
         Assert.Equal("Purchase_Order", db.Target!.Table);
     }
+    // ---- one table section -------------------------------------------------------------------------------------
+
+    private static string NewCfg(System.Text.Json.Nodes.JsonObject entry) =>
+        new System.Text.Json.Nodes.JsonObject
+        {
+            ["dbType"] = "SQL Server", ["server"] = "s", ["database"] = "d", ["schema"] = "dbo", ["linkField"] = "InvoiceNumber",
+            ["schemaMappings"] = new System.Text.Json.Nodes.JsonObject { ["Invoice"] = entry }.ToJsonString(),
+        }.ToJsonString();
+
+    [Fact]
+    public async Task One_section_writes_chosen_columns_and_offers_the_rest_by_field_name_and_passes_the_document_id()
+    {
+        var config = NewCfg(new() { ["table"] = "Invoices", ["columnMap"] = """{"InvoiceNumber":"INV_NO"}""", ["excludedFields"] = """["Vendor"]""" });
+        var documentId = Guid.NewGuid();
+        var db = new FakeDb();
+        var result = await new DestinationOperationsService(new FakeRest(), db, new FakeSftp(), new FakeSchemas())
+            .DeliverAsync(Guid.NewGuid(), IntegrationDestinationType.SqlDatabase, config, """{"InvoiceNumber":"A-1","Vendor":"V","TotalAmount":"5"}""", Guid.NewGuid(), documentId, default, "Invoice");
+
+        Assert.True(result.Success);
+        Assert.Equal([("InvoiceNumber", "INV_NO", true), ("TotalAmount", "TotalAmount", false)], db.Columns!.Select(c => (c.Source, c.Target, c.Explicit)));
+        Assert.True(db.Write!.Main.CreateIfMissing);
+        Assert.False(db.Write.Main.LegacyManaged);
+        Assert.Equal(documentId.ToString(), db.Write.DocumentId);
+        Assert.False(db.Write.DryRun);
+    }
+
+    [Fact]
+    public async Task A_table_mapped_as_existing_is_not_created_and_child_tables_follow_their_own_setting()
+    {
+        var children = """{"LineItems":{"table":"Lines","keyColumn":"InvoiceNo","columnMap":{"Amount":"AMT"},"expectExisting":true},"Payment":{"table":"Pay","columnMap":{"Iban":""}}}""";
+        var config = NewCfg(new() { ["table"] = "Invoices", ["expectExisting"] = "true", ["childTables"] = children });
+        var db = await Deliver(config, Structured, "Invoice");
+        Assert.False(db.Write!.Main.CreateIfMissing);
+        Assert.False(db.Children!.Single(c => c.Table == "Lines").CreateIfMissing);
+        Assert.True(db.Children!.Single(c => c.Table == "Pay").CreateIfMissing);
+    }
+
+    [Fact]
+    public async Task The_key_value_of_child_rows_may_be_a_number()
+    {
+        var children = """{"LineItems":{"table":"Lines","keyColumn":"InvoiceNo","columnMap":{"Amount":""}}}""";
+        var db = await Deliver(NewCfg(new() { ["table"] = "Invoices", ["childTables"] = children }), """{"InvoiceNumber":1001,"LineItems":[{"Amount":"3"}]}""", "Invoice");
+        Assert.Equal("1001", db.Child!.LinkValue);
+    }
+
+    [Fact]
+    public async Task Older_settings_read_only_the_column_store_of_their_mode()
+    {
+        // "Create tables automatically" kept names in columnNames; a stale columnMap from the other mode is ignored.
+        var create = "{\"mode\":\"create\",\"table\":\"T\",\"columnNames\":\"{\\\"Total\\\":\\\"TOT\\\"}\",\"columnMap\":\"{\\\"Total\\\":\\\"STALE\\\"}\"}";
+        Assert.Equal("TOT", (await Deliver(create, """{"Total":"1"}""")).Columns!.Single().Target);
+        // "Use existing tables" kept them in columnMap and had no excluded fields; stale columnNames and excludedFields are ignored.
+        var existing = "{\"mode\":\"existing\",\"table\":\"T\",\"columnMap\":\"{\\\"Total\\\":\\\"TOT\\\"}\",\"columnNames\":\"{\\\"Total\\\":\\\"STALE\\\"}\",\"excludedFields\":\"[\\\"Total\\\"]\"}";
+        var column = (await Deliver(existing, """{"Total":"1"}""")).Columns!.Single();
+        Assert.Equal(("TOT", true), (column.Target, column.Explicit));
+    }
+
+    [Fact]
+    public async Task A_schema_without_a_mapping_gets_a_new_table_that_is_not_treated_as_managed_without_the_marker()
+    {
+        var config = "{\"server\":\"s\",\"database\":\"d\",\"mode\":\"create\",\"table\":\"Base\",\"schemaMappings\":\"{}\"}";
+        var db = await Deliver(config, """{"Total":"1"}""", "Purchase Order");
+        Assert.Equal("Purchase_Order", db.Target!.Table);
+        Assert.True(db.Write!.Main.CreateIfMissing);
+        Assert.False(db.Write.Main.LegacyManaged);
+    }
+
+    [Fact]
+    public async Task The_database_sample_is_a_dry_run_of_the_previewed_document()
+    {
+        var db = new FakeDb();
+        var ops = new DestinationOperationsService(new FakeRest(), db, new FakeSftp(), new FakeSchemas());
+        var config = NewCfg(new() { ["table"] = "Invoices", ["childTables"] = """{"LineItems":{"table":"Lines","keyColumn":"InvoiceNo","columnMap":{"Amount":""}}}""" });
+        Assert.True((await ops.SampleAsync(Guid.NewGuid(), IntegrationDestinationType.SqlDatabase, config, default, Structured, "Invoice")).Success);
+        Assert.True(db.Write!.DryRun);
+        Assert.Null(db.Write.DocumentId);
+        Assert.Equal("Invoices", db.Target!.Table);
+        Assert.Equal(2, db.Child!.Rows.Count);
+        Assert.Equal("decimal(18,4)", db.Columns!.Single(c => c.Source == "TotalAmount").Type);
+
+        // Without a previewed document the fixed sample is checked.
+        await ops.SampleAsync(Guid.NewGuid(), IntegrationDestinationType.SqlDatabase, "{\"table\":\"T\"}", default);
+        Assert.True(db.Write!.DryRun);
+        Assert.Contains(db.Columns!, c => c.Source == "invoiceNumber");
+    }
+
+    [Fact]
+    public async Task Inspection_reads_the_main_table_and_every_named_child_table_of_the_schema()
+    {
+        var db = new FakeDb();
+        db.Tables["Invoices"] = new DatabaseTableInfo("Invoices", true, true, [new DatabaseColumnInfo("INV_NO", "nvarchar", false, true, false, false)]);
+        var config = NewCfg(new() { ["table"] = "Invoices", ["childTables"] = """{"LineItems":{"table":"Lines","columnMap":{}},"Payment":{"table":"","columnMap":{}}}""" });
+        var inspection = await new DestinationOperationsService(new FakeRest(), db, new FakeSftp()).InspectAsync(Guid.NewGuid(), config, "Invoice", default);
+        Assert.True(inspection.Main.Managed);
+        Assert.Equal("INV_NO", inspection.Main.Columns.Single().Name);
+        var lines = Assert.Single(inspection.Children);
+        Assert.Equal(("LineItems", false), (lines.Key, lines.Value.Exists));
+    }
+
+    [Fact]
+    public async Task Confirmed_structure_changes_go_to_the_connection_of_the_destination()
+    {
+        var db = new FakeDb();
+        var ops = new DestinationOperationsService(new FakeRest(), db, new FakeSftp());
+        var changes = new[] { new DatabaseSchemaChange("renameColumn", "Invoices", "Vendor", "Supplier"), new DatabaseSchemaChange("manage", "Legacy") };
+        Assert.True((await ops.ApplyDatabaseChangesAsync(Guid.NewGuid(), "{\"server\":\"s\",\"database\":\"d\",\"schema\":\"fin\"}", changes, default)).Success);
+        Assert.Equal(changes, db.Applied);
+        Assert.Equal("fin", db.Target!.Schema);
+        Assert.True((await ops.ApplyDatabaseChangesAsync(Guid.NewGuid(), "{}", [], default)).Success);
+    }
 }
+
 
 public class DatabaseTargetConfigTests
 {

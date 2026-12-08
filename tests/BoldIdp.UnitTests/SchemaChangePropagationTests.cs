@@ -218,9 +218,32 @@ public sealed class SchemaChangePropagationTests
     {
         var result = DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.SqlDatabase, """{"server":"s","schemaMappings":"{}"}""", "Invoice", [Renamed("Total", "GrandTotal")]);
         var entry = MappingOf(result.ConfigJson);
-        Assert.Equal("create", entry["mode"]!.GetValue<string>());
+        Assert.Null(entry["mode"]);
         Assert.Equal("Invoice", entry["table"]!.GetValue<string>());
-        Assert.Equal("Total", Map(entry, "columnNames")["GrandTotal"]);
+        Assert.Equal("Total", Map(entry, "columnMap")["GrandTotal"]);
+    }
+
+    private static string DbConfig(JsonObject entry) =>
+        new JsonObject { ["server"] = "s", ["schemaMappings"] = new JsonObject { ["Invoice"] = entry }.ToJsonString() }.ToJsonString();
+
+    [Fact]
+    public void One_table_section_pins_a_renamed_field_in_the_column_map_unless_the_table_was_mapped_as_existing()
+    {
+        // A table Bold IDP creates: a renamed field keeps writing to its old column, chosen or derived.
+        var created = DbConfig(new JsonObject { ["table"] = "Invoices", ["columnMap"] = """{"Vendor":"VendorName"}""" });
+        var entry = MappingOf(DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.SqlDatabase, created, "Invoice",
+            [Renamed("Vendor", "Supplier"), Renamed("Total", "GrandTotal")]).ConfigJson);
+        Assert.Equal("VendorName", Map(entry, "columnMap")["Supplier"]);
+        Assert.Equal("Total", Map(entry, "columnMap")["GrandTotal"]);
+        Assert.Null(entry["columnNames"]);
+
+        // A table mapped as existing: a chosen column moves with the field; an unmapped field stays unmapped (no column is invented).
+        var existing = DbConfig(new JsonObject { ["table"] = "Invoices", ["expectExisting"] = "true", ["columnMap"] = """{"Vendor":"VendorName"}""" });
+        var result = DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.SqlDatabase, existing, "Invoice", [Renamed("Vendor", "Supplier"), Renamed("Total", "GrandTotal")]);
+        var map = Map(MappingOf(result.ConfigJson), "columnMap");
+        Assert.Equal("VendorName", map["Supplier"]);
+        Assert.False(map.ContainsKey("GrandTotal"));
+        Assert.Contains("Total renamed to GrandTotal.", result.Notes);
     }
 
     // ---- export files ------------------------------------------------------------------------------------------

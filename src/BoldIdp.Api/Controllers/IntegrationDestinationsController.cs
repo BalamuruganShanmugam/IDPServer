@@ -140,6 +140,12 @@ public sealed class IntegrationDestinationsController : ControllerBase
             return BadRequest(new { error = "Inline credentials are not allowed. Use EnvironmentVariable or SecretStore." });
         }
 
+        if (destType == IntegrationDestinationType.SqlDatabase && request.DatabaseChanges is { Count: > 0 } createChanges)
+        {
+            var applied = await _operations.ApplyDatabaseChangesAsync(ResolveTenantId(), request.ConfigurationJson, createChanges, ct);
+            if (!applied.Success) return BadRequest(new { error = applied.Message });
+        }
+
         var destination = new IntegrationDestination
         {
             TenantId = tenantId,
@@ -219,6 +225,14 @@ public sealed class IntegrationDestinationsController : ControllerBase
         if (request.IsEnabled.HasValue)
         {
             destination.IsEnabled = request.IsEnabled.Value;
+        }
+
+        // Renames and "let Bold IDP manage this table" run against the connection being saved, before the new mapping is stored, so the
+        // mapping never names a column the table does not have yet. They are safe to repeat if the save below fails.
+        if (destination.DestinationType == IntegrationDestinationType.SqlDatabase && request.DatabaseChanges is { Count: > 0 } changes)
+        {
+            var applied = await _operations.ApplyDatabaseChangesAsync(ResolveTenantId(), destination.ConfigurationJson, changes, ct);
+            if (!applied.Success) return BadRequest(new { error = applied.Message });
         }
 
         destination.UpdatedBy = User?.Identity?.Name ?? "system";
@@ -363,6 +377,24 @@ public sealed class IntegrationDestinationsController : ControllerBase
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Column discovery failed");
+            return BadRequest(new { error = ex is ArgumentException or InvalidOperationException ? ex.Message : "Could not read the table. Check the connection and table name." });
+        }
+    }
+
+    /// <summary>
+    /// The state of one schema's tables (main and child tables): whether each exists, whether Bold IDP manages it, and its columns with
+    /// what a delivery needs to know (nullable, default, filled by the database).
+    /// </summary>
+    [HttpPost("database/inspect")]
+    public async Task<IActionResult> InspectTables([FromBody] AdHocDestinationRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _operations.InspectAsync(ResolveTenantId(), request.ConfigurationJson, request.SchemaName, ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Table inspection failed");
             return BadRequest(new { error = ex is ArgumentException or InvalidOperationException ? ex.Message : "Could not read the table. Check the connection and table name." });
         }
     }

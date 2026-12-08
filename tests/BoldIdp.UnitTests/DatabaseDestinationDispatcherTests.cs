@@ -33,9 +33,41 @@ public class DatabaseDestinationDispatcherTests
     public async Task Insert_rejects_unsafe_column_name()
     {
         var sut = new DatabaseDestinationDispatcher(new MissingSecret());
-        var result = await sut.InsertAsync(Guid.NewGuid(), Target, new[] { new ColumnMapping("a", "x]; DROP", "int", false) }, new Dictionary<string, object?>());
+        var write = new DatabaseWrite(new DatabaseTableWrite("T", [new ColumnMapping("a", "x]; DROP", "int", false)], [new Dictionary<string, object?>()]), []);
+        var result = await sut.WriteAsync(Guid.NewGuid(), Target, write);
         Assert.False(result.Success);
         Assert.Contains("not a valid column name", result.Message);
+    }
+
+    [Theory]
+    [InlineData("IdpDocumentId")]
+    [InlineData("idprownumber")]
+    public async Task Write_rejects_the_columns_Bold_IDP_keeps_for_itself(string column)
+    {
+        var write = new DatabaseWrite(new DatabaseTableWrite("T", [new ColumnMapping("a", column, "int", false)], [new Dictionary<string, object?>()]), []);
+        var result = await new DatabaseDestinationDispatcher(new MissingSecret()).WriteAsync(Guid.NewGuid(), Target, write);
+        Assert.False(result.Success);
+        Assert.Contains("keeps for itself", result.Message);
+    }
+
+    [Fact]
+    public async Task Write_rejects_two_fields_chosen_for_one_column()
+    {
+        var write = new DatabaseWrite(new DatabaseTableWrite("T", [new ColumnMapping("a", "X", "int", false), new ColumnMapping("b", "x", "int", false)], [new Dictionary<string, object?>()]), []);
+        var result = await new DatabaseDestinationDispatcher(new MissingSecret()).WriteAsync(Guid.NewGuid(), Target, write);
+        Assert.Contains("More than one field is written to column", result.Message);
+    }
+
+    [Theory]
+    [InlineData("drop", "T", null, null, "Unknown change")]
+    [InlineData("renameColumn", "T", "a", null, "needs valid old and new names")]
+    [InlineData("renameColumn", "T", "a", "IdpDocumentId", "reserved column name")]
+    [InlineData("manage", "T;--", null, null, "not a valid table name")]
+    public async Task Changes_are_validated_before_connecting(string kind, string table, string? from, string? to, string message)
+    {
+        var result = await new DatabaseDestinationDispatcher(new MissingSecret()).ApplyChangesAsync(Guid.NewGuid(), Target, [new DatabaseSchemaChange(kind, table, from, to)]);
+        Assert.False(result.Success);
+        Assert.Contains(message, result.Message);
     }
 
     [Fact]

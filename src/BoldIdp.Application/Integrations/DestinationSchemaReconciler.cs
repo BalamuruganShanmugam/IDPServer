@@ -14,9 +14,9 @@ public sealed record DestinationReconcileResult(string ConfigJson, IReadOnlyList
 /// <list type="bullet">
 /// <item>REST and SFTP: rules move with a renamed field, and the renamed field keeps its old outbound name (pinned) so the receiving
 /// system sees no change; a removed field's rules are dropped.</item>
-/// <item>Database: column names, the Existing Tables column map, excluded fields, child-table settings and the key field move with a
-/// renamed field; in Create Tables mode a renamed field keeps writing to its old column (pinned). A removed field's settings are dropped
-/// and its column stays in the table.</item>
+/// <item>Database: the column map, excluded fields, child-table settings and the key field move with a renamed field; for a table
+/// Bold IDP creates, a renamed field keeps writing to its old column (pinned). A removed field's settings are dropped and its column
+/// stays in the table with its data.</item>
 /// </list>
 /// Pure: the caller saves the result.
 /// </summary>
@@ -102,12 +102,15 @@ public static partial class DestinationSchemaReconciler
         else if (key is not null && all![key] is JsonObject found) entry = found;
         else
         {
-            entry = new JsonObject { ["mode"] = "create", ["table"] = DestinationOperationsService.UniqueColumnName(schemaName, new HashSet<string>()) };
+            entry = new JsonObject { ["table"] = DestinationOperationsService.UniqueColumnName(schemaName, new HashSet<string>()) };
             created = true;
         }
 
-        var create = Str(entry, "mode") ?? Str(config, "mode") ?? "create";
-        var isCreate = create != "existing";
+        // A table Bold IDP creates (not one mapped as an existing table). Older settings had a mode: "create" kept chosen names in
+        // "columnNames", "existing" in "columnMap"; new settings have no mode and keep them in "columnMap".
+        var mode = Str(entry, "mode") ?? Str(config, "mode");
+        var isCreate = mode != "existing" && (Str(entry, "expectExisting") ?? Str(config, "expectExisting")) != "true";
+        var legacyCreate = mode == "create";
         var table = Str(entry, "table") ?? Str(config, "table") ?? schemaName;
         var columnNames = ReadMap(entry, "columnNames");
         var columnFormats = ReadMap(entry, "columnFormats");
@@ -129,7 +132,8 @@ public static partial class DestinationSchemaReconciler
                     var oldKey = MatchKey(map, c.Column);
                     var current = oldKey is not null && map[oldKey] is JsonValue cv && cv.TryGetValue<string>(out var cs) ? cs : null;
                     if (oldKey is not null) map.Remove(oldKey);
-                    var column = string.IsNullOrWhiteSpace(current) && isCreate ? DestinationOperationsService.UniqueColumnName(c.Column, new HashSet<string>()) : current ?? string.Empty;
+                    var childCreated = isCreate && !(setting["expectExisting"] is JsonValue xv && xv.TryGetValue<bool>(out var xe) && xe);
+                    var column = string.IsNullOrWhiteSpace(current) && childCreated ? DestinationOperationsService.UniqueColumnName(c.Column, new HashSet<string>()) : current ?? string.Empty;
                     map[newLeaf] = column;
                     setting["columnMap"] = map;
                     RenameInArray(setting["excluded"] as JsonArray, c.Column, newLeaf);
@@ -152,22 +156,22 @@ public static partial class DestinationSchemaReconciler
                     }
 
                     if (change.Path.Contains('.')) break; // a member of a group: carried by the group
-                    var typed = TakeKey(columnNames, change.Path);
+                    var fromNames = TakeKey(columnNames, change.Path);
+                    var fromMap = TakeKey(columnMap, change.Path);
                     TakeKey(columnFormats, change.Path);
-                    if (isCreate)
+                    var store = legacyCreate ? columnNames : columnMap;
+                    var typed = legacyCreate ? fromNames : fromMap;
+                    // The column the field was written to before the rename; for a created table a blank name meant the field's own name.
+                    var column = !string.IsNullOrWhiteSpace(typed) ? typed!
+                        : isCreate ? DestinationOperationsService.UniqueColumnName(change.Path, new HashSet<string>()) : null;
+                    if (column is not null)
                     {
-                        var column = string.IsNullOrWhiteSpace(typed) ? DestinationOperationsService.UniqueColumnName(change.Path, new HashSet<string>()) : typed!;
-                        columnNames[change.NewPath!] = column;
+                        store[change.NewPath!] = column;
                         notes.Add($"{change.Path} renamed to {change.NewPath}; still written to column {column} of {table}.");
                     }
                     else
                     {
-                        var column = TakeKey(columnMap, change.Path);
-                        if (!string.IsNullOrWhiteSpace(column))
-                        {
-                            columnMap[change.NewPath!] = column;
-                            notes.Add($"{change.Path} renamed to {change.NewPath}; still mapped to column {column} of {table}.");
-                        }
+                        notes.Add($"{change.Path} renamed to {change.NewPath}.");
                     }
 
                     if (excluded.RemoveAll(e => Same(e, change.Path)) > 0) excluded.Add(change.NewPath!);
@@ -221,7 +225,8 @@ public static partial class DestinationSchemaReconciler
 
                 case SchemaFieldChangeKind.Added when child is not null:
                     notes.Add(isCreate ? $"{change.Path} is new; a column for it is added on the next delivery." : $"{change.Path} is new and not mapped yet.");
-                    if (isCreate && children[child.Value.Source] is JsonObject s && s["columnMap"] is JsonObject m && MatchKey(m, child.Value.Column) is null)
+                    // Listed with a blank column: a table Bold IDP manages gets a column of the field's name; another table writes it once a column is chosen.
+                    if (children[child.Value.Source] is JsonObject s && s["columnMap"] is JsonObject m && MatchKey(m, child.Value.Column) is null)
                     {
                         m[child.Value.Column] = string.Empty;
                         changed = true;
