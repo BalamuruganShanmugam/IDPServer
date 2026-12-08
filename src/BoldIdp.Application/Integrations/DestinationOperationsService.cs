@@ -351,8 +351,10 @@ public sealed class DestinationOperationsService
         {
             var table = setting.Table?.Trim() ?? string.Empty;
             if (table.Length == 0) continue;
-            var keyColumn = string.IsNullOrWhiteSpace(setting.KeyColumn) ? "DocumentKey" : setting.KeyColumn.Trim();
-            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { keyColumn };
+            // No key column: a table Bold IDP manages links its rows to the document by IdpDocumentId; someone else's table needs one.
+            var keyColumn = string.IsNullOrWhiteSpace(setting.KeyColumn) ? null : setting.KeyColumn.Trim();
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (keyColumn is not null) used.Add(keyColumn);
             foreach (var chosen in (setting.ColumnMap ?? new()).Values.Where(v => !string.IsNullOrWhiteSpace(v))) used.Add(chosen.Trim());
             var excluded = legacyExisting ? new HashSet<string>() : new HashSet<string>(setting.Excluded ?? new(), StringComparer.OrdinalIgnoreCase);
             var columns = new List<ColumnMapping>();

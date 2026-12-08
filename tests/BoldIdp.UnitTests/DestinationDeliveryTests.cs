@@ -202,7 +202,7 @@ public sealed class DestinationDeliveryTests
     }
 
     [Fact]
-    public async Task A_child_table_without_a_table_name_or_columns_is_skipped_and_a_missing_key_column_is_DocumentKey()
+    public async Task A_child_table_without_a_table_name_or_columns_is_skipped_and_a_missing_key_column_writes_no_key()
     {
         var skipped = """{"LineItems":{"table":"","columnMap":{"Amount":"Amount"}},"Payment":{"table":"POs","columnMap":{}}}""";
         Assert.Empty((await Deliver(Cfg(skipped), Structured)).Children!);
@@ -212,7 +212,8 @@ public sealed class DestinationDeliveryTests
         Assert.DoesNotContain(blank.Columns, c => c.Explicit);
         Assert.False(blank.CreateIfMissing);
         var keyless = """{"LineItems":{"table":"Lines","columnMap":{"Amount":"Amount"}}}""";
-        Assert.Equal("DocumentKey", (await Deliver(Cfg(keyless), Structured)).Children!.Single().LinkColumn);
+        // A table Bold IDP manages links its rows by IdpDocumentId; someone else's table is refused by the dispatcher without a key.
+        Assert.Null((await Deliver(Cfg(keyless), Structured)).Children!.Single().LinkColumn);
     }
 
     [Fact]

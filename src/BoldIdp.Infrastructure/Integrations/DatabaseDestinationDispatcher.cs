@@ -80,12 +80,40 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
 
     public async Task<DatabaseOperationResult> WriteAsync(Guid tenantId, DatabaseTarget target, DatabaseWrite write, CancellationToken ct = default)
     {
-        try
-        {
-            if (!IsValidIdentifier(target.Schema)) return Fail("The database schema name is not valid.");
-            var invalid = Validate(write.Main) ?? write.Children.Select(Validate).FirstOrDefault(m => m is not null);
-            if (invalid is not null) return Fail(invalid);
+        if (!IsValidIdentifier(target.Schema)) return Fail("The database schema name is not valid.");
+        var invalid = Validate(write.Main) ?? write.Children.Select(Validate).FirstOrDefault(m => m is not null);
+        if (invalid is not null) return Fail(invalid);
 
+        // Exports run in parallel: two first exports may both create the same table, or add the same column. The one that loses
+        // rolls back and tries again, and then finds the table (or column) the other one made.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await WriteOnceAsync(tenantId, target, write, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && attempt < 3 && IsConcurrentSchemaChange(ex))
+            {
+                await Task.Delay(100 * attempt, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return Fail(Describe(ex));
+            }
+        }
+    }
+
+    /// <summary>Another session created the table or column first (or is registering the same marker).</summary>
+    internal static bool IsConcurrentSchemaChange(Exception ex) => ex switch
+    {
+        SqlException sql => sql.Number is 2714 or 2705 or 15233 or 1913,
+        NpgsqlException pg when pg.SqlState is "42P07" or "42701" or "23505" or "42710" => true,
+        _ => ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase),
+    };
+
+    private async Task<DatabaseOperationResult> WriteOnceAsync(Guid tenantId, DatabaseTarget target, DatabaseWrite write, CancellationToken ct)
+    {
+        {
             await using var connection = await OpenAsync(tenantId, target, ct);
             await using var tx = await connection.BeginTransactionAsync(ct);
             var report = new List<string>();
@@ -108,15 +136,18 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
                 if (removed > 0) report.Add($"replaced {removed} earlier row(s) of this document in {target.Schema}.{p.Write.Table}");
             }
 
-            await InsertRowsAsync(connection, tx, target, main, write.DocumentId, ct);
+            var unreadable = new List<string>();
+            await InsertRowsAsync(connection, tx, target, main, write.DocumentId, unreadable, ct);
             report.Insert(0, $"{main.Write.Rows.Count} row(s) into {target.Schema}.{main.Write.Table}");
             foreach (var p in children)
             {
-                await InsertRowsAsync(connection, tx, target, p, write.DocumentId, ct);
+                await InsertRowsAsync(connection, tx, target, p, write.DocumentId, unreadable, ct);
                 report.Add($"{p.Write.Rows.Count} row(s) into {target.Schema}.{p.Write.Table}");
             }
 
             report.AddRange(children.Prepend(main).SelectMany(p => p.Notes));
+            if (unreadable.Count > 0)
+                report.Add($"{unreadable.Count} value(s) could not be read for their column and were left empty: {string.Join(", ", unreadable.Take(5))}{(unreadable.Count > 5 ? ", ..." : string.Empty)}");
             if (write.DryRun)
             {
                 await tx.RollbackAsync(ct);
@@ -125,10 +156,6 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
 
             await tx.CommitAsync(ct);
             return new DatabaseOperationResult(true, $"Wrote {string.Join("; ", report)}.");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return Fail(Describe(ex));
         }
     }
 
@@ -189,9 +216,11 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
                         if (!hasFrom && hasTo) break; // already renamed
                         if (!hasFrom) return Fail($"Column {c.From} is not in {target.Schema}.{c.Table}.");
                         if (hasTo && !c.From!.Equals(c.To, StringComparison.OrdinalIgnoreCase)) return Fail($"Column {c.To} already exists in {target.Schema}.{c.Table}.");
+                        // The column as the table spells it (PostgreSQL names are case-sensitive).
+                        var actual = info.Columns.First(x => x.Name.Equals(c.From, StringComparison.OrdinalIgnoreCase)).Name;
                         await ExecuteAsync(connection, tx, IsPostgres(target.DbType)
-                            ? $"ALTER TABLE {Qualify(target, c.Table)} RENAME COLUMN {Quote(target.DbType, c.From!)} TO {Quote(target.DbType, c.To!)}"
-                            : $"EXEC sp_rename N'{target.Schema}.{c.Table}.{c.From}', N'{c.To}', N'COLUMN'", null, ct);
+                            ? $"ALTER TABLE {Qualify(target, c.Table)} RENAME COLUMN {Quote(target.DbType, actual)} TO {Quote(target.DbType, c.To!)}"
+                            : $"EXEC sp_rename N'{target.Schema}.{c.Table}.{actual}', N'{c.To}', N'COLUMN'", null, ct);
                         done.Add($"renamed column {c.Table}.{c.From} to {c.To}");
                         break;
                     }
@@ -210,7 +239,14 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
     // ---- delivery ------------------------------------------------------------------------------------------------
 
     /// <summary>A table ready to receive rows: created or extended when managed, checked when not.</summary>
-    private sealed record Prepared(DatabaseTableWrite Write, string Qualified, bool Managed, bool IsChild, IReadOnlyList<ColumnMapping> Columns, IReadOnlySet<string> TextColumns, IReadOnlyList<string> Notes, string? Error = null);
+    private sealed record Prepared(DatabaseTableWrite Write, string Qualified, bool Managed, bool IsChild, IReadOnlyList<ColumnMapping> Columns, IReadOnlySet<string> TextColumns, IReadOnlyList<string> Notes, string? Error = null)
+    {
+        /// <summary>The conversion each typed column needs (number, integer, date, boolean), by the column's type in the table.</summary>
+        public IReadOnlyDictionary<string, string> Kinds { get; init; } = new Dictionary<string, string>();
+
+        /// <summary>The key column as the table spells it.</summary>
+        public string? Link { get; init; }
+    }
 
     private static DatabaseOperationResult Fail(string message) => new(false, message);
 
@@ -223,6 +259,8 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
             if (!IsValidIdentifier(c.Target)) return $"'{c.Target}' is not a valid column name.";
             if (!IsValidSqlType(c.Type)) return $"'{c.Type}' is not a valid column type.";
             if (IsReserved(c.Target)) return $"{c.Target} in {t.Table} is a column Bold IDP keeps for itself; choose another column.";
+            if (c.Explicit && t.LinkColumn is not null && c.Target.Equals(t.LinkColumn, StringComparison.OrdinalIgnoreCase))
+                return $"{c.Target} is the key column of {t.Table}; choose another column for {c.Source}.";
         }
 
         var duplicate = t.Columns.Where(c => c.Explicit).GroupBy(c => c.Target, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
@@ -289,6 +327,9 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
                     $"No fields are mapped to columns of {name}. The table was not created by Bold IDP, so open the destination and choose its columns, or let Bold IDP manage it.");
         }
 
+        if (isChild && link is null)
+            return new Prepared(t, qualified, false, isChild, [], new HashSet<string>(), notes,
+                $"{name} needs a key column that links its rows to the document. Choose one in the destination, or let Bold IDP manage the table.");
         var byName = info.Columns.ToDictionary(c => c.Name, StringComparer.OrdinalIgnoreCase);
         var written = chosen.Select(c => c.Target).Concat(link is null ? [] : [link.Target]).ToList();
         var missing = written.Where(c => !byName.ContainsKey(c)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -309,8 +350,25 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
 
     private static Prepared Ready(DatabaseTableWrite t, string qualified, bool managed, bool isChild, IReadOnlyList<ColumnMapping> columns, DatabaseTableInfo info, List<string> notes)
     {
+        // Columns are written as the table spells them: PostgreSQL names are case-sensitive, so "vendor" must become "Vendor".
+        var actual = info.Columns.ToDictionary(c => c.Name, c => c, StringComparer.OrdinalIgnoreCase);
+        var spelled = columns.Select(c => actual.TryGetValue(c.Target, out var a) ? c with { Target = a.Name } : c).ToList();
         var text = new HashSet<string>(info.Columns.Where(c => c.Type.Contains("char", StringComparison.OrdinalIgnoreCase) || c.Type.Contains("text", StringComparison.OrdinalIgnoreCase)).Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
-        return new Prepared(t, qualified, managed, isChild, columns, text, notes);
+        var kinds = info.Columns.Select(c => (c.Name, Kind: KindOf(c.Type))).Where(x => x.Kind is not null).ToDictionary(x => x.Name, x => x.Kind!, StringComparer.OrdinalIgnoreCase);
+        var link = t.LinkColumn is null ? null : actual.TryGetValue(t.LinkColumn, out var l) ? l.Name : t.LinkColumn;
+        return new Prepared(t, qualified, managed, isChild, spelled, text, notes) { Kinds = kinds, Link = link };
+    }
+
+    /// <summary>The value conversion a column type needs; null for text and other types (written as they are).</summary>
+    internal static string? KindOf(string dbType)
+    {
+        var t = dbType.Trim().ToLowerInvariant();
+        if (t is "bit" or "boolean" or "bool") return FieldFormatter.BooleanType;
+        if (t is "int" or "integer" or "bigint" or "smallint" or "tinyint" or "int2" or "int4" or "int8") return FieldFormatter.IntegerType;
+        if (t.StartsWith("numeric", StringComparison.Ordinal) || t.StartsWith("decimal", StringComparison.Ordinal) || t.StartsWith("float", StringComparison.Ordinal)
+            || t is "money" or "smallmoney" or "real" or "double precision") return FieldFormatter.NumberType;
+        if (t is "date" or "smalldatetime" || t.StartsWith("datetime", StringComparison.Ordinal) || t.StartsWith("timestamp", StringComparison.Ordinal)) return FieldFormatter.DateType;
+        return null;
     }
 
     /// <summary>The columns of a managed or new table: a derived name that clashes with a chosen one or the link column is skipped.</summary>
@@ -327,11 +385,16 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
 
     private static string DocIdType(string dbType) => IsPostgres(dbType) ? "varchar(64)" : "nvarchar(64)";
 
-    private static async Task InsertRowsAsync(DbConnection connection, DbTransaction tx, DatabaseTarget target, Prepared p, string? documentId, CancellationToken ct)
+    /// <summary>
+    /// Inserts the rows. Each value is converted for its column's type in the table (not only its field's schema type), so a number
+    /// typed as text in the schema still goes into a numeric column. A value that cannot be read for a typed column ("—", "N/A" in a
+    /// price) is left empty and listed in <paramref name="unreadable"/>, instead of failing the whole export.
+    /// </summary>
+    private static async Task InsertRowsAsync(DbConnection connection, DbTransaction tx, DatabaseTarget target, Prepared p, string? documentId, List<string> unreadable, CancellationToken ct)
     {
         var db = target.DbType;
         var names = new List<string>();
-        if (p.Write.LinkColumn is not null) names.Add(p.Write.LinkColumn);
+        if (p.Link is not null) names.Add(p.Link);
         names.AddRange(p.Columns.Select(c => c.Target));
         if (p.Managed)
         {
@@ -345,13 +408,11 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
         {
             rowNumber++;
             var values = new List<object?>();
-            if (p.Write.LinkColumn is not null) values.Add(p.Write.LinkValue);
+            if (p.Link is not null) values.Add(Convert(p.Write.LinkValue, p.Link));
             foreach (var c in p.Columns)
             {
                 row.TryGetValue(c.Source, out var value);
-                value = FieldFormatter.Apply(value, c.Format);
-                if (p.TextColumns.Contains(c.Target)) value = FieldFormatter.AsText(value);
-                values.Add(value);
+                values.Add(Convert(FieldFormatter.Apply(value, c.Format), c.Target));
             }
 
             if (p.Managed)
@@ -364,6 +425,18 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
             {
                 for (var i = 0; i < values.Count; i++) AddParameter(cmd, $"p{i}", values[i] ?? DBNull.Value);
             }, ct);
+
+            object? Convert(object? value, string column)
+            {
+                if (p.TextColumns.Contains(column)) return FieldFormatter.AsText(value);
+                if (value is null || !p.Kinds.TryGetValue(column, out var kind)) return value;
+                var converted = FieldFormatter.Apply(value, kind);
+                if (converted is not string) return converted;
+                var where = p.IsChild ? $"{p.Write.Table} row {rowNumber} {column}" : column;
+                var shown = (string)converted;
+                unreadable.Add($"{where} '{(shown.Length > 30 ? shown[..30] + "…" : shown)}'");
+                return null;
+            }
         }
     }
 
