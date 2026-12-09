@@ -1,3 +1,4 @@
+using BoldIdp.Application.Abstractions;
 using BoldIdp.Application.EmailIntake;
 using BoldIdp.Application.FolderIntake;
 using BoldIdp.Infrastructure.FolderIntake;
@@ -70,7 +71,7 @@ public static class EmailIntakeInfrastructureRegistration
         if (options.IsLive)
         {
             services.AddSingleton<LiveMailboxAccess>();
-            services.AddSingleton<IMailboxAccess>(sp => new ImapAwareMailboxAccess(sp.GetRequiredService<LiveMailboxAccess>(), sp.GetRequiredService<IMailboxConnectionStore>()));
+            services.AddSingleton<IMailboxAccess>(sp => new ImapAwareMailboxAccess(sp.GetRequiredService<LiveMailboxAccess>(), sp.GetRequiredService<IMailboxConnectionStore>(), sp.GetRequiredService<ISecretResolver>()));
             services.AddSingleton<IMailboxConnector, GraphMailboxConnector>();
             services.AddSingleton<IMailboxConnector, GmailMailboxConnector>();
             services.AddSingleton<IMailboxConnector, ImapMailboxConnector>();
@@ -79,7 +80,7 @@ public static class EmailIntakeInfrastructureRegistration
         {
             services.AddSingleton<FakeMailboxStore>();
             services.AddSingleton<FakeMailboxAccess>();
-            services.AddSingleton<IMailboxAccess>(sp => new ImapAwareMailboxAccess(sp.GetRequiredService<FakeMailboxAccess>(), sp.GetRequiredService<IMailboxConnectionStore>()));
+            services.AddSingleton<IMailboxAccess>(sp => new ImapAwareMailboxAccess(sp.GetRequiredService<FakeMailboxAccess>(), sp.GetRequiredService<IMailboxConnectionStore>(), sp.GetRequiredService<ISecretResolver>()));
             services.AddSingleton<IMailboxConnector, FakeMicrosoft365Connector>();
             services.AddSingleton<IMailboxConnector, FakeGmailConnector>();
             services.AddSingleton<IMailboxConnector, FakeImapConnector>();
