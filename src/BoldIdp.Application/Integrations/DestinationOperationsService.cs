@@ -109,8 +109,7 @@ public sealed class DestinationOperationsService
 
     /// <summary>
     /// Two database destinations must not write one table: every approved document goes to every destination, so they would add the
-    /// same document twice (someone else's table) or replace each other's rows (a Bold IDP table). Returns a message naming the other
-    /// destination and the table, or null. Tables are compared by database type, server, database, schema and name, ignoring case.
+    /// same document twice (someone else's table) or replace each other's rows (a Bold IDP table). Returns the message shown, or null. Tables are compared by database type, server, database, schema and name, ignoring case.
     /// </summary>
     public static string? TableClash(string configJson, IEnumerable<(string Name, string ConfigJson)> others)
     {
@@ -120,8 +119,7 @@ public sealed class DestinationOperationsService
         {
             var shared = WrittenTables(ParseConfig(json)).Intersect(mine, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
             if (shared is null) continue;
-            var table = shared[(shared.LastIndexOf('|') + 1)..];
-            return $"{name} already writes to table {table} in the same database. Two destinations writing one table would duplicate or replace each other's rows: choose another table, or change the mapping in {name}.";
+            return "Same database already added in the destination. Two destinations writing one table would duplicate or replace each other's rows: Choose another database.";
         }
 
         return null;

@@ -442,9 +442,9 @@ public sealed class DestinationDeliveryTests
         }.ToJsonString();
 
         var other = new[] { ("BoldIDP database", Db("localhost:5432", "Invoice_Processing", "Invoice_Processing_LineItems")) };
-        Assert.Equal("BoldIDP database already writes to table Invoice_Processing in the same database. Two destinations writing one table would duplicate or replace each other's rows: choose another table, or change the mapping in BoldIDP database.",
-            DestinationOperationsService.TableClash(Db("LOCALHOST:5432", "invoice_processing"), other));
-        Assert.Contains("table Invoice_Processing_LineItems", DestinationOperationsService.TableClash(Db("localhost:5432", "Other", "Invoice_Processing_LineItems"), other));
+        const string message = "Same database already added in the destination. Two destinations writing one table would duplicate or replace each other's rows: Choose another database.";
+        Assert.Equal(message, DestinationOperationsService.TableClash(Db("LOCALHOST:5432", "invoice_processing"), other));
+        Assert.Equal(message, DestinationOperationsService.TableClash(Db("localhost:5432", "Other", "Invoice_Processing_LineItems"), other));
         Assert.Null(DestinationOperationsService.TableClash(Db("localhost:5432", "Other"), other));
         Assert.Null(DestinationOperationsService.TableClash(Db("otherhost", "Invoice_Processing"), other));
     }
