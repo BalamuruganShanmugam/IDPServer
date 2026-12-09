@@ -20,10 +20,8 @@
     <PackageReference Include="Google.Apis.Gmail.v1" Version="1.78.0.4327" />
     <!-- IMAP email sources (Outlook / Gmail over IMAP with OAuth 2.0). MailKit is MIT licensed. Pinned to 4.x: 5.0 changed the folder API. -->
     <PackageReference Include="MailKit" Version="4.18.1" />
-    <!-- S-009F SFTP sources. SSH.NET is MIT licensed; reads OpenSSH, PEM, PKCS#8 and PuTTY keys; 2025.1.0 has the Terrapin mitigation. -->
-    <PackageReference Include="SSH.NET" Version="2025.1.0" />
-    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.*" />
-    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.*" />
+    <!-- S-009F SFTP sources. SSH.NET is MIT licensed; reads OpenSSH, PEM, PKCS#8 and PuTTY keys. One version only: 2025.1.0 has known
+         vulnerabilities (GHSA-mggc-4xg6-vcxf, GHSA-q939-rpr3-3284). Microsoft.Extensions.Configuration/Options come from Microsoft.AspNetCore.App. -->
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
     <PackageReference Include="Syncfusion.Pdf.Imaging.Net.Core" Version="35.1.43" />
     <PackageReference Include="Syncfusion.Pdf.Net.Core" Version="35.1.43" />

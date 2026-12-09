@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using BoldIdp.Application.Abstractions;
+using BoldIdp.Application.SftpIntake;
 using BoldIdp.Domain.EmailIntake;
 using Microsoft.Extensions.Options;
 
@@ -64,11 +66,13 @@ public sealed class ImapAwareMailboxAccess : IMailboxAccess
 {
     private readonly IMailboxAccess _inner;
     private readonly IMailboxConnectionStore _connections;
+    private readonly ISecretResolver _secretResolver;
 
-    public ImapAwareMailboxAccess(IMailboxAccess inner, IMailboxConnectionStore connections)
+    public ImapAwareMailboxAccess(IMailboxAccess inner, IMailboxConnectionStore connections, ISecretResolver secretResolver)
     {
         _inner = inner;
         _connections = connections;
+        _secretResolver = secretResolver;
     }
 
     public string Mode => _inner.Mode;
@@ -104,6 +108,7 @@ public sealed class ImapAwareMailboxAccess : IMailboxAccess
             throw new MailboxAuthenticationException("The saved password was not found. Enter the password again.");
         }
 
-        return new MailboxCredential(connection.Account, connection.RefreshToken, host, port);
+        var password = await SftpSourceService.ResolvePasswordAsync(_secretResolver, tenantId, connection.RefreshToken, cancellationToken);
+        return new MailboxCredential(connection.Account, password ?? string.Empty, host, port);
     }
 }

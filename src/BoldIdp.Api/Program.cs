@@ -19,8 +19,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseSerilog((context, services, loggerConfiguration) => loggerConfiguration
     .ReadFrom.Configuration(context.Configuration)
     .ReadFrom.Services(services)
-    .Enrich.FromLogContext()
-    .WriteTo.Console());
+    .Enrich.FromLogContext());
+// The console sink comes from configuration (Serilog:WriteTo in appsettings.json). Adding .WriteTo.Console() here as well
+// printed every log line twice.
 
 builder.Services.AddControllers()
     .ConfigureApiBehaviorOptions(options =>

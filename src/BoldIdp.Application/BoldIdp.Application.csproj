@@ -21,7 +21,10 @@
     <PackageReference Include="MediatR.Extensions.Microsoft.DependencyInjection" Version="11.1.0" />
     <PackageReference Include="FluentValidation" Version="11.11.0" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
-    <PackageReference Include="Microsoft.Graph" Version="5.37.0" />
+    <!-- Latest 5.x: 5.37.0 pulled in vulnerable Microsoft.Kiota.Abstractions 1.7.2, Microsoft.IdentityModel 7.0.3 and System.Text.Json 6.0.0. -->
+    <PackageReference Include="Microsoft.Graph" Version="5.105.0" />
+    <!-- Microsoft.Graph 5.105.0 still resolves Microsoft.Kiota.Abstractions 1.21.1 (GHSA-7j59-v9qr-6fq9, fixed in 1.22.0). Remove this pin once Graph brings 1.22+. -->
+    <PackageReference Include="Microsoft.Kiota.Abstractions" Version="1.22.2" />
     <PackageReference Include="Azure.Identity" Version="1.*" />
   </ItemGroup>
 

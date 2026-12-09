@@ -1,6 +1,6 @@
 namespace BoldIdp.Application.Abstractions;
 
-public sealed record SftpTarget(string Host, int Port, string AuthType, string Username, string SecretReference, string Directory);
+public sealed record SftpTarget(string Host, int Port, string AuthType, string Username, string SecretReference, string Directory, string? Passphrase = null);
 
 public sealed record SftpDeliveryRequest(
     SftpTarget Target,

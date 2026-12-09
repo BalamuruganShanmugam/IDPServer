@@ -1,3 +1,5 @@
+using BoldIdp.Application.Abstractions;
+using BoldIdp.Application.SftpIntake;
 using BoldIdp.Domain.EmailIntake;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -18,6 +20,7 @@ public sealed class EmailSourceService
     private readonly ILogger<EmailSourceService> _logger;
     private readonly IEmailImportLedger _ledger;
     private readonly IMailboxConnectionStore _connections;
+    private readonly ISecretResolver _secretResolver;
     private readonly bool _microsoftReadOnly;
 
     public EmailSourceService(
@@ -30,9 +33,11 @@ public sealed class EmailSourceService
         ILogger<EmailSourceService> logger,
         IOptions<EmailIntakeOptions> options,
         IEmailImportLedger ledger,
-        IMailboxConnectionStore connections)
+        IMailboxConnectionStore connections,
+        ISecretResolver secretResolver)
     {
         _connections = connections;
+        _secretResolver = secretResolver;
         _microsoftReadOnly = options.Value.OAuth.Microsoft.ReadOnly;
         _ledger = ledger;
         _sources = sources;
@@ -261,8 +266,9 @@ public sealed class EmailSourceService
             return Done();
         }
 
+        var resolvedPassword = await SftpSourceService.ResolvePasswordAsync(_secretResolver, TenantId, request.Password, cancellationToken);
         var connector = _connectors.Get(EmailSourceType.Imap);
-        var credential = new MailboxCredential(username, request.Password, host, request.ImapPort);
+        var credential = new MailboxCredential(username, resolvedPassword!, host, request.ImapPort);
         IReadOnlyList<string> folders;
         try
         {

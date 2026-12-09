@@ -34,13 +34,53 @@ public sealed class DestinationOperationsService
     private readonly ISftpDestinationDispatcher _sftp;
     private readonly BoldIdp.Application.Exports.IExportMappingResolver? _schemas;
 
+    private readonly BoldIdp.Domain.IDocumentRepository? _documents;
+    private readonly BoldIdp.Domain.IDocumentStorageService? _storage;
+    private readonly BoldIdp.Application.Abstractions.Viewer.IViewerPdfConverter? _pdfConverter;
+
     public DestinationOperationsService(IRestDestinationDispatcher rest, IDatabaseDestinationDispatcher db, ISftpDestinationDispatcher sftp,
-        BoldIdp.Application.Exports.IExportMappingResolver? schemas = null)
+        BoldIdp.Application.Exports.IExportMappingResolver? schemas = null,
+        BoldIdp.Domain.IDocumentRepository? documents = null,
+        BoldIdp.Domain.IDocumentStorageService? storage = null,
+        BoldIdp.Application.Abstractions.Viewer.IViewerPdfConverter? pdfConverter = null)
     {
         _rest = rest;
         _db = db;
         _sftp = sftp;
         _schemas = schemas;
+        _documents = documents;
+        _storage = storage;
+        _pdfConverter = pdfConverter;
+    }
+
+    /// <summary>The document's original file as PDF bytes: PDFs as stored, images converted; null when it cannot be read or is another type.</summary>
+    private async Task<byte[]?> OriginalPdfAsync(Guid documentId, CancellationToken ct)
+    {
+        if (_documents is null || _storage is null) return null;
+        var document = await _documents.GetByIdAsync(documentId, ct);
+        if (document is null) return null;
+
+        byte[] bytes;
+        var stream = await _storage.OpenReadAsync(documentId, ct);
+        if (stream is not null)
+        {
+            await using (stream)
+            {
+                using var buffer = new MemoryStream();
+                await stream.CopyToAsync(buffer, ct);
+                bytes = buffer.ToArray();
+            }
+        }
+        else
+        {
+            bytes = document.ContentBytes;
+        }
+
+        if (bytes.Length == 0) return null;
+        if (string.Equals(document.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)) return bytes;
+        return _pdfConverter is not null && BoldIdp.Application.Abstractions.Viewer.ViewerPdfContent.RequiresConversion(document.ContentType)
+            ? _pdfConverter.TryConvert(documentId, bytes, document.ContentType)?.PdfBytes
+            : null;
     }
 
     /// <summary>
@@ -91,7 +131,8 @@ public sealed class DestinationOperationsService
 
     public static SftpTarget SftpTargetFrom(Dictionary<string, string> c) => new(
         Get(c, "host"), int.TryParse(Get(c, "port", "22"), out var p) ? p : 22, Get(c, "authType", "SSH Key"),
-        Get(c, "username"), Get(c, "secret"), Get(c, "destDir"));
+        Get(c, "username"), Get(c, "secret"), Get(c, "destDir"),
+        string.IsNullOrEmpty(Get(c, "passphrase")) ? null : Get(c, "passphrase"));
 
     public async Task<DestinationOperationResult> TestAsync(Guid tenantId, IntegrationDestinationType type, string configJson, CancellationToken ct)
     {
@@ -203,8 +244,10 @@ public sealed class DestinationOperationsService
                 return new DestinationOperationResult(d.Success, d.Message);
             }
             case IntegrationDestinationType.SFTP:
+                var includePdf = string.Equals(Get(c, "includeOriginalPdf", "false"), "true", StringComparison.OrdinalIgnoreCase);
+                var originalPdf = includePdf ? await OriginalPdfAsync(documentId, ct) : null;
                 var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
-                    Get(c, "namingPattern", "{docType}_{id}_{date:yyyyMMdd_HHmmss}.{ext}"), "Document", documentId.ToString("N"), false, payload, null), ct);
+                    Get(c, "namingPattern", "{docType}_{id}_{date:yyyyMMdd_HHmmss}.{ext}"), "Document", documentId.ToString("N"), includePdf, payload, originalPdf), ct);
                 return new DestinationOperationResult(s.Success, s.Message);
             default:
                 return new DestinationOperationResult(false, $"Delivery to {type} is not supported here.");

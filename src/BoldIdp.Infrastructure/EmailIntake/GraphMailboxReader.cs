@@ -9,6 +9,8 @@ using Microsoft.Graph;
 using Microsoft.Graph.Models;
 using Microsoft.Graph.Models.ODataErrors;
 using MovePostRequestBody = Microsoft.Graph.Users.Item.Messages.Item.Move.MovePostRequestBody;
+// Microsoft.Graph 5.105 added its own Models.MailboxFolder; this file means the Bold IDP one (IMailboxReader's folder list).
+using MailboxFolder = BoldIdp.Application.EmailIntake.MailboxFolder;
 
 namespace BoldIdp.Infrastructure.EmailIntake;
 

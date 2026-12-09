@@ -94,7 +94,7 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
 
             using (var data = new MemoryStream(Serialize(request.Format, request.Payload)))
             {
-                client.UploadFile(data, $"{dir}/{dataName}", true);
+                UploadAtomically(client, data, $"{dir}/{dataName}");
                 sent.Add(dataName);
             }
 
@@ -102,7 +102,7 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
             {
                 var pdfName = Path.ChangeExtension(dataName, "pdf");
                 using var pdf = new MemoryStream(request.OriginalPdf);
-                client.UploadFile(pdf, $"{dir}/{pdfName}", true);
+                UploadAtomically(client, pdf, $"{dir}/{pdfName}");
                 sent.Add(pdfName);
             }
 
@@ -111,6 +111,25 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new SftpResult(false, Describe(ex), Array.Empty<string>());
+        }
+    }
+
+    // Upload to <name>.tmp then rename so readers never see a partial file. Servers whose account may write but not
+    // delete/rename (e.g. Azure Blob SFTP local users) deny that, so fall back to writing the final name directly.
+    private static void UploadAtomically(SftpClient client, Stream content, string finalPath)
+    {
+        var tmpPath = $"{finalPath}.tmp";
+        try
+        {
+            client.UploadFile(content, tmpPath, true);
+            if (client.Exists(finalPath)) client.DeleteFile(finalPath);
+            client.RenameFile(tmpPath, finalPath);
+        }
+        catch (Renci.SshNet.Common.SftpPermissionDeniedException)
+        {
+            try { if (client.Exists(tmpPath)) client.DeleteFile(tmpPath); } catch (Renci.SshNet.Common.SftpPermissionDeniedException) { }
+            content.Position = 0;
+            client.UploadFile(content, finalPath, true);
         }
     }
 
@@ -139,7 +158,8 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
         else
         {
             using var key = new MemoryStream(Encoding.UTF8.GetBytes(secret));
-            method = new PrivateKeyAuthenticationMethod(target.Username, new PrivateKeyFile(key));
+            var keyFile = string.IsNullOrEmpty(target.Passphrase) ? new PrivateKeyFile(key) : new PrivateKeyFile(key, target.Passphrase);
+            method = new PrivateKeyAuthenticationMethod(target.Username, keyFile);
         }
 
         var client = new SftpClient(new ConnectionInfo(target.Host, target.Port, target.Username, method) { Timeout = TimeSpan.FromSeconds(10) });
@@ -159,6 +179,6 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
     {
         InvalidOperationException { Message: var m } when m.Contains("environment variable", StringComparison.OrdinalIgnoreCase) => m,
         Renci.SshNet.Common.SshAuthenticationException => "The SFTP server rejected the credentials.",
-        _ => "The SFTP connection or upload failed. Check the host, port, credentials and directory.",
+        _ => $"The SFTP connection or upload failed ({ex.GetType().Name}: {ex.Message}). Check the host, port, credentials and directory.",
     };
 }

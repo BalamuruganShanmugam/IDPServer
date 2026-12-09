@@ -1,3 +1,4 @@
+using BoldIdp.Application.Abstractions;
 using BoldIdp.Application.EmailIntake;
 using BoldIdp.Domain.EmailIntake;
 using BoldIdp.Domain.SftpIntake;
@@ -19,6 +20,7 @@ public sealed class SftpIntakeProcessor
     private readonly IEmailActivityRepository _activity;
     private readonly ISftpConnector _connector;
     private readonly ISftpSecretProtector _protector;
+    private readonly ISecretResolver _secretResolver;
     private readonly ISftpDocumentIngestor _ingestor;
     private readonly SftpIntakeOptions _options;
     private readonly TimeProvider _clock;
@@ -30,6 +32,7 @@ public sealed class SftpIntakeProcessor
         IEmailActivityRepository activity,
         ISftpConnector connector,
         ISftpSecretProtector protector,
+        ISecretResolver secretResolver,
         ISftpDocumentIngestor ingestor,
         IOptions<SftpIntakeOptions> options,
         TimeProvider clock,
@@ -40,6 +43,7 @@ public sealed class SftpIntakeProcessor
         _activity = activity;
         _connector = connector;
         _protector = protector;
+        _secretResolver = secretResolver;
         _ingestor = ingestor;
         _options = options.Value;
         _clock = clock;
@@ -55,6 +59,11 @@ public sealed class SftpIntakeProcessor
     {
         var s = source.Settings;
         var plain = SftpSourceService.Unprotect(_protector, source.Secrets);
+        var resolvedPassword = await SftpSourceService.ResolvePasswordAsync(_secretResolver, source.TenantId, plain.Password, cancellationToken);
+        if (resolvedPassword != plain.Password)
+        {
+            plain = plain with { Password = resolvedPassword };
+        }
         var request = SftpSourceService.ConnectionFor(s, plain,
             TimeSpan.FromSeconds(Math.Max(1, _options.ConnectTimeoutSeconds)), TimeSpan.FromSeconds(Math.Max(1, _options.OperationTimeoutSeconds)));
 

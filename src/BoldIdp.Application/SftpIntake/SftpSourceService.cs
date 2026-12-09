@@ -1,3 +1,4 @@
+using BoldIdp.Application.Abstractions;
 using BoldIdp.Application.EmailIntake;
 using BoldIdp.Domain.EmailIntake;
 using BoldIdp.Domain.SftpIntake;
@@ -17,6 +18,7 @@ public sealed class SftpSourceService
     private readonly IEmailActivityRepository _activity;
     private readonly ISftpConnector _connector;
     private readonly ISftpSecretProtector _protector;
+    private readonly ISecretResolver _secretResolver;
     private readonly ITenantProvider _tenant;
     private readonly SftpIntakeOptions _options;
     private readonly TimeProvider _clock;
@@ -28,6 +30,7 @@ public sealed class SftpSourceService
         IEmailActivityRepository activity,
         ISftpConnector connector,
         ISftpSecretProtector protector,
+        ISecretResolver secretResolver,
         ITenantProvider tenant,
         IOptions<SftpIntakeOptions> options,
         TimeProvider clock,
@@ -38,6 +41,7 @@ public sealed class SftpSourceService
         _activity = activity;
         _connector = connector;
         _protector = protector;
+        _secretResolver = secretResolver;
         _tenant = tenant;
         _options = options.Value;
         _clock = clock;
@@ -126,7 +130,7 @@ public sealed class SftpSourceService
         ISftpSession session;
         try
         {
-            session = await _connector.ConnectAsync(TestConnection(s, resolved.Plain), cancellationToken);
+            session = await _connector.ConnectAsync(await TestConnectionAsync(s, resolved.Plain, cancellationToken), cancellationToken);
         }
         catch (SftpConnectorException ex)
         {
@@ -227,6 +231,30 @@ public sealed class SftpSourceService
         secrets.ProtectedPassword is null ? null : protector.Unprotect(secrets.ProtectedPassword),
         secrets.ProtectedPrivateKey is null ? null : protector.Unprotect(secrets.ProtectedPrivateKey),
         secrets.ProtectedPassphrase is null ? null : protector.Unprotect(secrets.ProtectedPassphrase));
+
+    internal static readonly Guid DefaultIntegrationsTenantId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+
+    internal static async Task<string?> ResolvePasswordAsync(ISecretResolver resolver, Guid tenantId, string? password, CancellationToken cancellationToken)
+    {
+        if (password is null || !password.StartsWith("env:", StringComparison.OrdinalIgnoreCase))
+        {
+            return password;
+        }
+
+        try
+        {
+            return await resolver.ResolveSecretAsync(tenantId, password, cancellationToken);
+        }
+        catch (InvalidOperationException) when (tenantId != DefaultIntegrationsTenantId)
+        {
+            return await resolver.ResolveSecretAsync(DefaultIntegrationsTenantId, password, cancellationToken);
+        }
+    }
+
+    internal async Task<PlainSecrets> ResolveSecretsAsync(Guid tenantId, PlainSecrets plain, CancellationToken cancellationToken) => new(
+        await ResolvePasswordAsync(_secretResolver, tenantId, plain.Password, cancellationToken),
+        plain.PrivateKey,
+        plain.Passphrase);
 
     internal static SftpConnectionRequest ConnectionFor(SftpSourceSettings s, PlainSecrets plain, TimeSpan connectTimeout, TimeSpan operationTimeout) => new(
         s.Host, s.Port, s.Username, s.AuthMethod,
@@ -341,9 +369,10 @@ public sealed class SftpSourceService
         return new Resolved(settings, secrets, new PlainSecrets(password, key, passphrase));
     }
 
-    private SftpConnectionRequest TestConnection(SftpSourceSettings s, PlainSecrets plain)
+    private async Task<SftpConnectionRequest> TestConnectionAsync(SftpSourceSettings s, PlainSecrets plain, CancellationToken cancellationToken)
     {
-        return ConnectionFor(s, plain, TimeSpan.FromSeconds(Math.Max(1, _options.TestTimeoutSeconds)), TimeSpan.FromSeconds(Math.Max(1, _options.OperationTimeoutSeconds)));
+        var resolvedPlain = await ResolveSecretsAsync(TenantId, plain, cancellationToken);
+        return ConnectionFor(s, resolvedPlain, TimeSpan.FromSeconds(Math.Max(1, _options.TestTimeoutSeconds)), TimeSpan.FromSeconds(Math.Max(1, _options.OperationTimeoutSeconds)));
     }
 
     private static SftpCheckDto HostKeyCheck(SftpSourceSettings s) =>
