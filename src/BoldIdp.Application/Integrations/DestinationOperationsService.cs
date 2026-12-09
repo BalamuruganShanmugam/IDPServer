@@ -107,6 +107,88 @@ public sealed class DestinationOperationsService
         return types;
     }
 
+    /// <summary>
+    /// Two database destinations must not write one table: every approved document goes to every destination, so they would add the
+    /// same document twice (someone else's table) or replace each other's rows (a Bold IDP table). Returns a message naming the other
+    /// destination and the table, or null. Tables are compared by database type, server, database, schema and name, ignoring case.
+    /// </summary>
+    public static string? TableClash(string configJson, IEnumerable<(string Name, string ConfigJson)> others)
+    {
+        var mine = WrittenTables(ParseConfig(configJson));
+        if (mine.Count == 0) return null;
+        foreach (var (name, json) in others)
+        {
+            var shared = WrittenTables(ParseConfig(json)).Intersect(mine, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            if (shared is null) continue;
+            var table = shared[(shared.LastIndexOf('|') + 1)..];
+            return $"{name} already writes to table {table} in the same database. Two destinations writing one table would duplicate or replace each other's rows: choose another table, or change the mapping in {name}.";
+        }
+
+        return null;
+    }
+
+    /// <summary>The tables a database destination writes: "type|server|database|schema|table" for each schema's main and child tables.</summary>
+    private static HashSet<string> WrittenTables(Dictionary<string, string> c)
+    {
+        var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var where = $"{Get(c, "dbType", "SQL Server")}|{Get(c, "server").Trim()}|{Get(c, "database").Trim()}|{Get(c, "schema", "dbo").Trim()}|";
+        void Add(Dictionary<string, string> m)
+        {
+            var main = Get(m, "table").Trim();
+            if (main.Length > 0) tables.Add(where + main);
+            Dictionary<string, ChildTableSetting> children;
+            try { children = JsonSerializer.Deserialize<Dictionary<string, ChildTableSetting>>(Get(m, "childTables", "{}"), JsonSerializerOptions.Web) ?? new(); }
+            catch (JsonException) { children = new(); }
+            foreach (var child in children.Values)
+                if (!string.IsNullOrWhiteSpace(child.Table)) tables.Add(where + child.Table.Trim());
+        }
+
+        Dictionary<string, Dictionary<string, JsonElement>> mappings;
+        try { mappings = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, JsonElement>>>(Get(c, "schemaMappings", "{}")) ?? new(); }
+        catch (JsonException) { mappings = new(); }
+        if (mappings.Count == 0)
+        {
+            Add(c);
+            return tables;
+        }
+
+        foreach (var entry in mappings.Values)
+            Add(entry.ToDictionary(p => p.Key, p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? string.Empty : p.Value.ToString()));
+        return tables;
+    }
+
+    /// <summary>A table of the schema (inside groups too) and its own columns: it is exported to a child table.</summary>
+    public sealed record SchemaTableSource(string Path, IReadOnlyList<string> Columns);
+
+    /// <summary>The schema's tables, found the way the destination wizard finds them (tables at any depth, through groups).</summary>
+    public async Task<IReadOnlyList<SchemaTableSource>> SchemaTablesAsync(string? schemaName, CancellationToken ct)
+    {
+        var tables = new List<SchemaTableSource>();
+        if (_schemas is null || string.IsNullOrWhiteSpace(schemaName)) return tables;
+        var package = (await _schemas.ResolveAsync(schemaName, ct)).Package;
+        if (package is null) return tables;
+        void Walk(IEnumerable<BoldIdp.Domain.SchemaPackages.FieldDefinition> fields, string prefix)
+        {
+            foreach (var f in fields)
+            {
+                var path = prefix.Length == 0 ? f.Name : $"{prefix}.{f.Name}";
+                if (f.DataType == BoldIdp.Domain.SchemaPackages.FieldDataType.Table)
+                {
+                    tables.Add(new SchemaTableSource(path, f.Children
+                        .Where(c => c.DataType is not (BoldIdp.Domain.SchemaPackages.FieldDataType.Table or BoldIdp.Domain.SchemaPackages.FieldDataType.Object))
+                        .Select(c => c.Name).ToList()));
+                }
+                else if (f.DataType == BoldIdp.Domain.SchemaPackages.FieldDataType.Object)
+                {
+                    Walk(f.Children.Where(c => c.DataType is BoldIdp.Domain.SchemaPackages.FieldDataType.Table or BoldIdp.Domain.SchemaPackages.FieldDataType.Object), path);
+                }
+            }
+        }
+
+        Walk(package.Schema.Fields, string.Empty);
+        return tables;
+    }
+
     public static Dictionary<string, string> ParseConfig(string json)
     {
         try
@@ -190,7 +272,8 @@ public sealed class DestinationOperationsService
                 using var sampleDoc = JsonDocument.Parse(json);
                 var resolved = ResolveSchemaMapping(c, schemaName);
                 var types = string.IsNullOrWhiteSpace(samplePayloadJson) ? SampleTypes : await SchemaTypesAsync(schemaName, ct);
-                var d = await _db.WriteAsync(tenantId, DbTarget(resolved), BuildWrite(resolved, sampleDoc.RootElement.Clone(), types, null, dryRun: true), ct);
+                var sampleTables = string.IsNullOrWhiteSpace(samplePayloadJson) ? [] : await SchemaTablesAsync(schemaName, ct);
+                var d = await _db.WriteAsync(tenantId, DbTarget(resolved), BuildWrite(resolved, sampleDoc.RootElement.Clone(), types, null, dryRun: true, sampleTables), ct);
                 return new DestinationOperationResult(d.Success, d.Message);
             }
             case IntegrationDestinationType.SFTP:
@@ -240,7 +323,9 @@ public sealed class DestinationOperationsService
                 // Values are written typed by the schema type of their field (numbers, dates, yes/no), text as reviewed. The document id
                 // lets a re-export replace the document's earlier rows in tables Bold IDP manages.
                 var types = await SchemaTypesAsync(schemaName, ct);
-                var d = await _db.WriteAsync(tenantId, DbTarget(c), BuildWrite(c, root, types, documentId.ToString(), dryRun: false), ct);
+                // Line items of a schema table nobody set up go to a table of their own rather than nowhere.
+                var tables = await SchemaTablesAsync(schemaName, ct);
+                var d = await _db.WriteAsync(tenantId, DbTarget(c), BuildWrite(c, root, types, documentId.ToString(), dryRun: false, tables), ct);
                 return new DestinationOperationResult(d.Success, d.Message);
             }
             case IntegrationDestinationType.SFTP:
@@ -298,7 +383,7 @@ public sealed class DestinationOperationsService
     /// Everything one delivery writes. The main table holds the document's single values (ABBYY); each configured schema table and group
     /// goes to its own child table.
     /// </summary>
-    internal static DatabaseWrite BuildWrite(Dictionary<string, string> c, JsonElement root, IReadOnlyDictionary<string, string?>? types, string? documentId, bool dryRun)
+    internal static DatabaseWrite BuildWrite(Dictionary<string, string> c, JsonElement root, IReadOnlyDictionary<string, string?>? types, string? documentId, bool dryRun, IReadOnlyList<SchemaTableSource>? tables = null)
     {
         var text = Get(c, "dbType") == "PostgreSQL" ? "varchar(500)" : "nvarchar(500)";
         var main = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -307,7 +392,7 @@ public sealed class DestinationOperationsService
         var columns = MapColumns(c, main.Keys, text, types);
         var expectExisting = ExpectsExisting(c);
         var table = new DatabaseTableWrite(Get(c, "table"), columns, [main], CreateIfMissing: !expectExisting, LegacyManaged: LegacyCreate(c) && !expectExisting);
-        return new DatabaseWrite(table, BuildChildren(c, root, text, types), documentId, dryRun);
+        return new DatabaseWrite(table, BuildChildren(c, root, text, types, tables), documentId, dryRun);
     }
 
     /// <summary>A column whose value conversion and created type follow the schema type of its field.</summary>
@@ -366,6 +451,20 @@ public sealed class DestinationOperationsService
         return candidate;
     }
 
+    /// <summary>The wizard's default name for a schema table's child table: "Invoice_Processing" + "LineItems" = "Invoice_Processing_LineItems".</summary>
+    public static string DefaultChildTableName(string mainTable, string sourcePath)
+    {
+        static string Safe(string v)
+        {
+            var n = System.Text.RegularExpressions.Regex.Replace(v.Trim(), "[^A-Za-z0-9_]+", "_").Trim('_');
+            if (n.Length == 0) n = "Documents";
+            return char.IsDigit(n[0]) ? "F_" + n : n;
+        }
+
+        var name = $"{(string.IsNullOrWhiteSpace(mainTable) ? "Documents" : mainTable.Trim())}_{Safe(sourcePath)}";
+        return name.Length > 64 ? name[..64] : name;
+    }
+
     /// <summary>One child-table setting of "childTables", keyed by the schema path of the table or group it exports.</summary>
     private sealed record ChildTableSetting(string? Table, string? KeyColumn, Dictionary<string, string>? ColumnMap, List<string>? Excluded = null, bool? ExpectExisting = null);
 
@@ -376,11 +475,22 @@ public sealed class DestinationOperationsService
     /// Each listed column that is not excluded is written: to the column the user chose (Explicit), or else to the field's own name made
     /// safe, which only a table Bold IDP manages receives. Column types follow the schema types in <paramref name="types"/>.
     /// </summary>
-    internal static IReadOnlyList<DatabaseTableWrite> BuildChildren(Dictionary<string, string> config, JsonElement root, string textType, IReadOnlyDictionary<string, string?>? types = null)
+    internal static IReadOnlyList<DatabaseTableWrite> BuildChildren(Dictionary<string, string> config, JsonElement root, string textType, IReadOnlyDictionary<string, string?>? types = null,
+        IReadOnlyList<SchemaTableSource>? tables = null)
     {
         Dictionary<string, ChildTableSetting> settings;
         try { settings = JsonSerializer.Deserialize<Dictionary<string, ChildTableSetting>>(Get(config, "childTables", "{}"), JsonSerializerOptions.Web) ?? new(); }
         catch (JsonException) { settings = new(); }
+        settings = new Dictionary<string, ChildTableSetting>(settings, StringComparer.OrdinalIgnoreCase);
+
+        // A schema table with no setting (a schema never opened in the destination, or a table added later) goes to its own table,
+        // named like the wizard names it ("<main table>_<table>"), managed by Bold IDP. A setting with a blank table name still skips it.
+        foreach (var source in tables ?? [])
+        {
+            if (settings.ContainsKey(source.Path)) continue;
+            var name = DefaultChildTableName(Get(config, "table"), source.Path);
+            settings[source.Path] = new ChildTableSetting(name, null, source.Columns.ToDictionary(c => c, _ => string.Empty, StringComparer.OrdinalIgnoreCase));
+        }
 
         var pg = Get(config, "dbType") == "PostgreSQL";
         var legacyExisting = Get(config, "mode") == "existing";

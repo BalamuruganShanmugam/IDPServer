@@ -105,7 +105,7 @@ public sealed class ExportFoundationTests
     }
 
     [Fact]
-    public async Task Enabled_saved_destinations_each_get_a_structured_job_without_a_schema_mapping_and_replay_adds_none()
+    public async Task Saved_destinations_each_get_a_structured_job_without_a_schema_mapping_paused_ones_too_and_replay_adds_none()
     {
         var f = new Fixture();
         var repo = new BoldIdp.Infrastructure.Repositories.InMemoryIntegrationDestinationRepository();
@@ -119,10 +119,11 @@ public sealed class ExportFoundationTests
         var job = await handler.HandleAsync(completed);
         await handler.HandleAsync(completed);
 
+        // The paused destination gets its export too; it stays Pending until the destination is resumed (the scheduler holds it).
         var all = await f.Jobs.GetAllAsync();
-        var only = Assert.Single(all);
-        Assert.Equal(ExportStatus.Pending, only.Status);
-        Assert.Equal(db.Id.ToString(), only.DestinationId);
+        Assert.Equal(2, all.Count);
+        Assert.All(all, j => Assert.Equal(ExportStatus.Pending, j.Status));
+        var only = all.Single(j => j.DestinationId == db.Id.ToString());
         Assert.Same(job, only);
         Assert.Contains("\"VendorName\":\"ACME\"", only.PayloadSnapshot);
         Assert.Contains("\"Memo\":null", only.PayloadSnapshot); // every schema field is present

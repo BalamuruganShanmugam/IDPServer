@@ -27,6 +27,11 @@ public class FieldFormatterTests
     [InlineData("(30.00)", "-30.00")]
     [InlineData("30.00-", "-30.00")]
     [InlineData("1 250", "1250")]
+    // Stray text after the number (from the document's extraction) does not make it unreadable.
+    [InlineData("INR 1,200.00 library.", "1200.00")]
+    [InlineData("INR 2,500.00 PDF", "2500.00")]
+    [InlineData("Total: INR -45.50", "-45.50")]
+    [InlineData("INV-2026", "2026")]
     public void Number_fields_are_written_as_numbers(string text, string expected) =>
         Assert.Equal(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), FieldFormatter.Apply(text, FieldFormatter.NumberType));
 

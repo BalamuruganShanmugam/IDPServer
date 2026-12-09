@@ -61,9 +61,11 @@ public sealed class CreateExportJobHandler
         ArgumentNullException.ThrowIfNull(completed);
         var correlationId = completed.CorrelationId is { Length: > 0 } fromEvent ? fromEvent : CorrelationContext.Current is { Length: > 0 } c ? c : Guid.NewGuid().ToString("N");
 
+        // Every saved destination gets an export, paused ones too: theirs waits (Pending) and goes out when the destination is resumed.
+        // Only when no destination is saved at all does the schema package's own API mapping apply.
         var saved = _destinations is null
             ? []
-            : (await _destinations.GetAllByTenantAsync(DefaultTenantId, cancellationToken)).Where(d => d.IsEnabled).OrderBy(d => d.CreatedAtUtc).ToList();
+            : (await _destinations.GetAllByTenantAsync(DefaultTenantId, cancellationToken)).OrderBy(d => d.CreatedAtUtc).ToList();
         if (saved.Count > 0)
         {
             return await CreateForSavedDestinationsAsync(completed, saved, correlationId, cancellationToken);
@@ -171,6 +173,26 @@ public sealed class CreateExportJobHandler
         }
 
         return first;
+    }
+
+    /// <summary>
+    /// Manual retry of an export that has no payload (it failed before one was built, e.g. no destination was available): the export
+    /// is built again from the document's approved review, for the destinations saved now. Returns the new export, or null when there
+    /// is still nothing to export to.
+    /// </summary>
+    public async Task<ExportJob?> RebuildAsync(ExportJob failed, string? requestedBy, CancellationToken cancellationToken = default)
+    {
+        var document = await _documents.GetByIdAsync(failed.DocumentId, cancellationToken)
+            ?? throw new ExportStateException("The document of this export no longer exists.");
+        // Reviews are kept under the default tenant even when the document came in under another one: look in both.
+        var reviews = new List<Review>();
+        foreach (var tenant in new HashSet<Guid> { BoldIdp.Application.TenantGuard.EnsureTenant(document.TenantId), BoldIdp.Application.DefaultTenant.Id })
+            reviews.AddRange(await _reviews.GetByDocumentIdAsync(tenant, failed.DocumentId, cancellationToken));
+        var approved = reviews.Where(r => r.ApprovedData is not null).OrderByDescending(r => r.ApprovedAt ?? r.UpdatedAt).FirstOrDefault()
+            ?? throw new ExportStateException("The document has no approved review to export.");
+        var actor = Guid.TryParse(requestedBy, out var by) ? by : Guid.Empty;
+        var created = await HandleAsync(new ReviewCompleted(approved.Id, approved.TenantId, actor, failed.DocumentId, DateTime.UtcNow) { CorrelationId = failed.CorrelationId }, cancellationToken);
+        return created is null || created.Id == failed.Id ? null : created;
     }
 
     // "Block export when validation fails" applies only to failures nobody accepted: an override approval acknowledges them, so export proceeds.

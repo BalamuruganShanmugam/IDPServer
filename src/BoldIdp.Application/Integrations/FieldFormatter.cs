@@ -80,14 +80,24 @@ public static partial class FieldFormatter
     }
 
     /// <summary>"$1,250.00", "1 250", "(30.00)" and "30.00-" read as numbers; anything else is null.</summary>
+    /// <summary>
+    /// The number in a value as written on a document: "INR 1,200.00", "$ 1,250.50", "(300.00)", "45.00-". The first number is read
+    /// and the words around it are ignored, so stray text after it ("1,200.00 library.") does not make the value unreadable.
+    /// </summary>
     public static decimal? ParseNumber(string text)
     {
         var t = text.Trim();
-        var negative = (t.StartsWith('(') && t.EndsWith(')')) || t.EndsWith('-');
-        t = NonNumeric().Replace(t, string.Empty).Replace(",", string.Empty).TrimEnd('-');
-        if (t.Length == 0 || !decimal.TryParse(t, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)) return null;
+        var match = FirstNumber().Match(t);
+        if (!match.Success) return null;
+        var digits = match.Groups["n"].Value.Replace(",", string.Empty).Replace(" ", string.Empty).Replace("\u00A0", string.Empty);
+        if (!decimal.TryParse(digits, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n)) return null;
+        var after = t[(match.Index + match.Length)..].TrimStart();
+        var negative = match.Groups["sign"].Value is "-" or "(" || after.StartsWith('-') || (t.StartsWith('(') && t.EndsWith(')'));
         return negative && n > 0 ? -n : n;
     }
+
+    [GeneratedRegex(@"(?:(?<![A-Za-z0-9])(?<sign>[-(]))?\s*(?<n>\d+(?:[,\u00A0 ]\d{3})*(?:,\d+)*(?:\.\d+)?|\.\d+)")]
+    private static partial Regex FirstNumber();
 
     /// <summary>ISO dates first, then day-first, then month-first forms; null when none fits.</summary>
     public static DateTime? ParseDate(string text)
@@ -131,7 +141,4 @@ public static partial class FieldFormatter
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value,
     };
-
-    [GeneratedRegex("[^0-9.,-]")]
-    private static partial Regex NonNumeric();
 }

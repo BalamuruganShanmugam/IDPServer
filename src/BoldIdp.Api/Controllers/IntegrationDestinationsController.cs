@@ -140,6 +140,11 @@ public sealed class IntegrationDestinationsController : ControllerBase
             return BadRequest(new { error = "Inline credentials are not allowed. Use EnvironmentVariable or SecretStore." });
         }
 
+        if (destType == IntegrationDestinationType.SqlDatabase && await TableClashAsync(tenantId, null, request.ConfigurationJson, ct) is { } createClash)
+        {
+            return Conflict(new { error = createClash });
+        }
+
         if (destType == IntegrationDestinationType.SqlDatabase && request.DatabaseChanges is { Count: > 0 } createChanges)
         {
             var applied = await _operations.ApplyDatabaseChangesAsync(ResolveTenantId(), request.ConfigurationJson, createChanges, ct);
@@ -225,6 +230,12 @@ public sealed class IntegrationDestinationsController : ControllerBase
         if (request.IsEnabled.HasValue)
         {
             destination.IsEnabled = request.IsEnabled.Value;
+        }
+
+        if (destination.DestinationType == IntegrationDestinationType.SqlDatabase && !string.IsNullOrWhiteSpace(request.ConfigurationJson)
+            && await TableClashAsync(tenantId, destination.Id, destination.ConfigurationJson, ct) is { } clash)
+        {
+            return Conflict(new { error = clash });
         }
 
         // Renames and "let Bold IDP manage this table" run against the connection being saved, before the new mapping is stored, so the
@@ -379,6 +390,15 @@ public sealed class IntegrationDestinationsController : ControllerBase
             _logger.LogWarning(ex, "Column discovery failed");
             return BadRequest(new { error = ex is ArgumentException or InvalidOperationException ? ex.Message : "Could not read the table. Check the connection and table name." });
         }
+    }
+
+    /// <summary>Another database destination that already writes one of the tables of this configuration, as a message; or null.</summary>
+    private async Task<string?> TableClashAsync(Guid tenantId, Guid? self, string configurationJson, CancellationToken ct)
+    {
+        var others = (await _repository.GetAllByTenantAsync(tenantId, ct))
+            .Where(d => d.DestinationType == IntegrationDestinationType.SqlDatabase && d.Id != self)
+            .Select(d => (d.Name, d.ConfigurationJson));
+        return BoldIdp.Application.Integrations.DestinationOperationsService.TableClash(configurationJson, others);
     }
 
     /// <summary>The tables of the connection's database schema, with whether Bold IDP manages each, for the table-name dropdown.</summary>

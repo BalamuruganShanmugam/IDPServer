@@ -77,6 +77,12 @@ public sealed class ExportExecutor
             return ExportExecutionOutcome.Skipped;
         }
 
+        // A paused destination receives nothing: the export waits, without using an attempt, until the destination is resumed.
+        if (await DestinationPausedAsync(_destinations, job, cancellationToken))
+        {
+            return ExportExecutionOutcome.Skipped;
+        }
+
         var manual = job.ManualRetryPending;
         var started = _time.GetUtcNow();
         var attemptNumber = job.StartExecution(started);
@@ -122,6 +128,14 @@ public sealed class ExportExecutor
         await _jobs.SaveAsync(job, cancellationToken);
         await RecordAsync(job, ExportEventTypes.Queued, completed, "Automatic retry", cancellationToken);
         return ExportExecutionOutcome.Retrying;
+    }
+
+    /// <summary>The export's saved destination exists and is paused.</summary>
+    internal static async Task<bool> DestinationPausedAsync(BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? destinations, ExportJob job, CancellationToken cancellationToken)
+    {
+        if (destinations is null || !Guid.TryParse(job.DestinationId, out var id)) return false;
+        var saved = await destinations.GetByIdAsync(id, DefaultTenantId, cancellationToken);
+        return saved is { IsEnabled: false };
     }
 
     private async Task<(ConnectorResult? Result, string RequestPayload, (string Code, string Message)? Failure)> DeliverAsync(ExportJob job, CancellationToken cancellationToken)
@@ -191,8 +205,12 @@ public sealed class ExportScheduler
     private readonly TimeProvider _time;
     private readonly ILogger<ExportScheduler> _logger;
 
-    public ExportScheduler(IExportJobRepository jobs, IExportEventRepository events, ExportExecutor executor, Microsoft.Extensions.Options.IOptions<ExportSchedulerOptions> options, ILogger<ExportScheduler> logger, TimeProvider? time = null)
+    private readonly BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? _destinations;
+
+    public ExportScheduler(IExportJobRepository jobs, IExportEventRepository events, ExportExecutor executor, Microsoft.Extensions.Options.IOptions<ExportSchedulerOptions> options, ILogger<ExportScheduler> logger, TimeProvider? time = null,
+        BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? destinations = null)
     {
+        _destinations = destinations;
         _jobs = jobs;
         _events = events;
         _executor = executor;
@@ -208,6 +226,8 @@ public sealed class ExportScheduler
         var now = _time.GetUtcNow();
         foreach (var job in await _jobs.GetByStatusAsync(ExportStatus.Pending, cancellationToken))
         {
+            // An export for a paused destination stays Pending until the destination is resumed.
+            if (await ExportExecutor.DestinationPausedAsync(_destinations, job, cancellationToken)) continue;
             job.Queue(now);
             await _jobs.SaveAsync(job, cancellationToken);
             await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.Queued, job.CorrelationId, now), cancellationToken);
@@ -256,8 +276,11 @@ public sealed class ManualRetryService
     private readonly IExportEventRepository _events;
     private readonly TimeProvider _time;
 
-    public ManualRetryService(IExportJobRepository jobs, IExportEventRepository events, TimeProvider? time = null)
+    private readonly CreateExportJobHandler? _rebuild;
+
+    public ManualRetryService(IExportJobRepository jobs, IExportEventRepository events, TimeProvider? time = null, CreateExportJobHandler? rebuild = null)
     {
+        _rebuild = rebuild;
         _jobs = jobs;
         _events = events;
         _time = time ?? TimeProvider.System;
@@ -269,6 +292,17 @@ public sealed class ManualRetryService
     {
         var job = await _jobs.GetAsync(exportJobId, cancellationToken) ?? throw new ExportNotFoundException(exportJobId);
         var now = _time.GetUtcNow();
+
+        // An export that failed before its payload was built (no destination was available) cannot be sent again as it is: it is
+        // built again from the approved review for the destinations saved now. The document's export status follows the new export.
+        if (job.Status == ExportStatus.FailedPermanent && string.IsNullOrEmpty(job.PayloadSnapshot) && _rebuild is not null)
+        {
+            var rebuilt = await _rebuild.RebuildAsync(job, requestedBy, cancellationToken)
+                ?? throw new ExportStateException("There is no destination to export to. Add or resume a destination, then retry.");
+            await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.ManualRetryRequested, job.CorrelationId, now, $"Rebuilt as export {rebuilt.Id}"), cancellationToken);
+            return new ManualRetryResult(rebuilt.Status, 1);
+        }
+
         job.ManualRetry(now);
         await _jobs.SaveAsync(job, cancellationToken);
         await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.ManualRetryRequested, job.CorrelationId, now, requestedBy), cancellationToken);

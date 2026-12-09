@@ -174,7 +174,8 @@ public sealed class DestinationDeliveryTests
         // An older "Create tables automatically" setting: its table is treated as managed even without the marker.
         Assert.True(db.Write!.Main.LegacyManaged);
         Assert.True(db.Write!.Main.CreateIfMissing);
-        Assert.Empty(db.Children!);
+        // The schema's LineItems table has no setting: it goes to a default table of its own (not into the main table).
+        Assert.Equal(["Invoices_LineItems"], db.Children!.Select(c => c.Table));
     }
 
     [Fact]
@@ -406,7 +407,49 @@ public sealed class DestinationDeliveryTests
         Assert.Equal("fin", db.Target!.Schema);
         Assert.True((await ops.ApplyDatabaseChangesAsync(Guid.NewGuid(), "{}", [], default)).Success);
     }
+
+    [Fact]
+    public async Task A_schema_table_nobody_set_up_goes_to_a_table_of_its_own_and_a_blank_table_name_still_skips_it()
+    {
+        // The schema has a LineItems table; the mapping never had child-table settings (the schema was never opened in the destination).
+        var db = await Deliver(NewCfg(new() { ["table"] = "Receipt_Processing" }), Structured, "Invoice");
+        var lines = Assert.Single(db.Children!);
+        Assert.Equal("Receipt_Processing_LineItems", lines.Table);
+        Assert.Null(lines.LinkColumn);
+        Assert.True(lines.CreateIfMissing);
+        Assert.Equal(["Description", "Amount"], lines.Columns.Select(c => c.Source));
+        Assert.Equal(2, lines.Rows.Count);
+
+        var skipped = await Deliver(NewCfg(new() { ["table"] = "Receipt_Processing", ["childTables"] = """{"LineItems":{"table":"","columnMap":{}}}""" }), Structured, "Invoice");
+        Assert.Empty(skipped.Children!);
+        Assert.Equal("Invoices_Accounts_Transactions", DestinationOperationsService.DefaultChildTableName("Invoices", "Accounts.Transactions"));
+    }
+
+    [Fact]
+    public void Two_database_destinations_may_not_write_one_table()
+    {
+        static string Db(string server, string table, string? child = null) => new System.Text.Json.Nodes.JsonObject
+        {
+            ["dbType"] = "PostgreSQL", ["server"] = server, ["database"] = "Destination", ["schema"] = "public",
+            ["schemaMappings"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["Invoice Processing"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["table"] = table,
+                    ["childTables"] = child is null ? "{}" : $"{{\"LineItems\":{{\"table\":\"{child}\",\"columnMap\":{{}}}}}}",
+                },
+            }.ToJsonString(),
+        }.ToJsonString();
+
+        var other = new[] { ("BoldIDP database", Db("localhost:5432", "Invoice_Processing", "Invoice_Processing_LineItems")) };
+        Assert.Equal("BoldIDP database already writes to table Invoice_Processing in the same database. Two destinations writing one table would duplicate or replace each other's rows: choose another table, or change the mapping in BoldIDP database.",
+            DestinationOperationsService.TableClash(Db("LOCALHOST:5432", "invoice_processing"), other));
+        Assert.Contains("table Invoice_Processing_LineItems", DestinationOperationsService.TableClash(Db("localhost:5432", "Other", "Invoice_Processing_LineItems"), other));
+        Assert.Null(DestinationOperationsService.TableClash(Db("localhost:5432", "Other"), other));
+        Assert.Null(DestinationOperationsService.TableClash(Db("otherhost", "Invoice_Processing"), other));
+    }
 }
+
 
 
 public class DatabaseTargetConfigTests
