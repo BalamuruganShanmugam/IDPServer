@@ -48,10 +48,14 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             var pageFields = new List<ExtractedField>();
             var textObservations = new List<(string Name, string Value, decimal[] Bounds)>();
             var colonLess = new List<(string Text, decimal[] Bounds, decimal Confidence)>();
+            // Body text blocks in page order, for item tables that came back as plain lines (scanned images); used only when the page has no Table object.
+            var bodyBlocks = new List<(decimal Top, decimal Left, int Order, string[] Lines, decimal Confidence, string? Location)>();
+            var pageHasTable = false;
             foreach (var pageObject in pageObjects.EnumerateArray())
             {
                 if (IsTable(pageObject))
                 {
+                    pageHasTable = true;
                     ReadTable(pageObject, pageNumber, pageWidth, pageHeight, source, pageFields);
                     continue;
                 }
@@ -76,14 +80,15 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                     locationMetadata.PageHeight = pageHeight;
                 }
 
-                var producedField = false;
-                foreach (var line in SplitText(text))
+                var serializedLocation = locationMetadata is null ? null : JsonSerializer.Serialize(locationMetadata);
+                if (!IsMargin(pageObject))
                 {
-                    if (!TryExtractField(line, out var fieldName, out var fieldValue))
-                    {
-                        continue;
-                    }
+                    bodyBlocks.Add((bounds?[1] ?? decimal.MaxValue, bounds?[0] ?? decimal.MaxValue, bodyBlocks.Count, SplitText(text).ToArray(), confidence, serializedLocation));
+                }
 
+                var producedField = false;
+                foreach (var (fieldName, fieldValue) in ReadPairs(SplitText(text).ToList()))
+                {
                     producedField = true;
                     // The extractor reports a line again inside any larger block that covers it. The same name and value at an overlapping position is one
                     // observation; the same name and value somewhere else on the page, or a different value, is a separate field and is kept.
@@ -116,18 +121,120 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             }
 
             pageFields.AddRange(PairSplitLabels(colonLess, pageNumber, pageWidth, pageHeight, source));
+            if (!pageHasTable)
+            {
+                pageFields.AddRange(ReadTextTables(bodyBlocks, pageNumber, source));
+            }
+
             fields.AddRange(pageFields);
         }
 
         return fields;
     }
 
+    /// <summary>
+    /// The label/value pairs of one text object, in line order: a column of labels with its column of values (see <see cref="LabelColumnReader"/>,
+    /// e.g. a passport), then every remaining "Label: value" line.
+    /// </summary>
+    private static List<(string Name, string Value)> ReadPairs(List<string> lines)
+    {
+        var pairs = new List<(int Line, string Name, string Value)>();
+        var columns = LabelColumnReader.Read(lines);
+        var firstColumnLine = columns.ConsumedLines.Count > 0 ? columns.ConsumedLines.Min() : -1;
+        foreach (var (label, value) in columns.Pairs)
+        {
+            if (TryPair(label, value) is { } pair)
+            {
+                pairs.Add((firstColumnLine, pair.Name, pair.Value));
+            }
+        }
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (!columns.ConsumedLines.Contains(i) && TryExtractField(lines[i], out var name, out var value))
+            {
+                pairs.Add((i, name, value));
+            }
+        }
+
+        return pairs.OrderBy(p => p.Line).Select(p => (p.Name, p.Value)).ToList();
+    }
+
+    private static bool IsMargin(JsonElement pageObject) =>
+        TryGetStringProperty(pageObject, out var type, "Type", "type") && MarginTypes.Any(m => string.Equals(type, m, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Item tables written as plain lines (see <see cref="TextTableReader"/>): each table gets its own id, and each row adds one field per column
+    /// in row order, the same shape as a grid read from a <c>Table</c> object, so schema matching and the review rows treat them alike.
+    /// </summary>
+    private static List<ExtractedField> ReadTextTables(List<(decimal Top, decimal Left, int Order, string[] Lines, decimal Confidence, string? Location)> blocks, int pageNumber, string source)
+    {
+        var ordered = blocks.OrderBy(b => b.Top).ThenBy(b => b.Left).ThenBy(b => b.Order).ToList();
+        var lines = new List<string>();
+        var origin = new List<int>();
+        for (var b = 0; b < ordered.Count; b++)
+        {
+            foreach (var line in ordered[b].Lines)
+            {
+                lines.Add(line);
+                origin.Add(b);
+            }
+        }
+
+        var result = new List<ExtractedField>();
+        // The extractor can report the same lines again inside a larger block; the same table read twice is kept once.
+        var seenTables = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var table in TextTableReader.Read(lines))
+        {
+            var signature = string.Join("\u0001", table.Columns) + "\u0002" + string.Join("\u0001", table.Rows.SelectMany(r => r.Cells));
+            if (!seenTables.Add(signature))
+            {
+                continue;
+            }
+
+            var tableId = Guid.NewGuid().ToString("N")[..12];
+            var labels = table.Columns.Select(NormalizeLabel).ToList();
+            foreach (var (line, cells) in table.Rows)
+            {
+                var block = ordered[origin[line]];
+                for (var c = 0; c < labels.Count && c < cells.Count; c++)
+                {
+                    if (string.IsNullOrWhiteSpace(labels[c]) || string.IsNullOrWhiteSpace(cells[c]))
+                    {
+                        continue;
+                    }
+
+                    result.Add(new ExtractedField
+                    {
+                        Name = labels[c],
+                        Value = NormalizeValue(cells[c]),
+                        Confidence = block.Confidence,
+                        PageNumber = pageNumber,
+                        Source = source,
+                        LocationMetadata = block.Location,
+                        TableId = tableId
+                    });
+                }
+            }
+        }
+
+        return result;
+    }
+
     private static bool IsTable(JsonElement pageObject) =>
         TryGetStringProperty(pageObject, out var type, "Type", "type") && string.Equals(type, "Table", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Real output uses <c>Text</c> for body lines, <c>Paragraph title</c> for headings, and <c>Header</c>/<c>Footer</c> for margin text;
-    /// only these carry a "Label: value" line. Images, charts, barcodes and form controls do not.
+    /// Object types that never carry a "Label: value" line: pictures, barcodes, form controls and page numbers (<c>Number</c>, e.g. "page 1 of 2").
+    /// Tables are read separately.
+    /// </summary>
+    private static readonly string[] NonTextTypes = ["Image", "Barcode", "Table", "Number", "Checkbox", "RadioButton", "Signature", "TextArea"];
+
+    /// <summary>
+    /// Any object with text can carry a "Label: value" line. Real output uses <c>Text</c> for body lines, <c>Paragraph title</c> for headings and
+    /// <c>Header</c>/<c>Footer</c> for margin text, but other types also carry body text: a bordered box on a scanned invoice
+    /// ("Invoice #: ...", "Date: ...", "PO Number: ...") came back as a type outside that list and all of its fields were lost.
+    /// This matches the normalized text used for classification, which already reads every text-bearing object except images.
     /// </summary>
     private static bool IsTextBearingObject(JsonElement pageObject)
     {
@@ -136,10 +243,11 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             return false;
         }
 
-        return string.Equals(type, "Text", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(type, "Paragraph title", StringComparison.OrdinalIgnoreCase)
-            || MarginTypes.Any(m => string.Equals(type, m, StringComparison.OrdinalIgnoreCase));
+        return !NonTextTypes.Any(t => string.Equals(type, t, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>Page furniture that is never half of a label/value pair split over two objects: margin text and headings.</summary>
+    private static readonly string[] NotPairableTypes = [.. MarginTypes, "Paragraph title"];
 
     private void ReadTable(JsonElement table, int pageNumber, decimal? pageWidth, decimal? pageHeight, string source, List<ExtractedField> into)
     {
@@ -176,8 +284,11 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         return IsNoise(cleanName, cleanValue) ? null : (cleanName, cleanValue);
     }
 
+    /// <summary>Body text that can be half of a label/value pair split over two objects: any text-bearing object except margins, headings and page numbers.</summary>
     private static bool IsPlainText(JsonElement pageObject) =>
-        TryGetStringProperty(pageObject, out var type, "Type", "type") && string.Equals(type, "Text", StringComparison.OrdinalIgnoreCase);
+        IsTextBearingObject(pageObject)
+        && TryGetStringProperty(pageObject, out var type, "Type", "type")
+        && !NotPairableTypes.Any(t => string.Equals(type, t, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Some documents give a label and its value as two separate text objects on one line ("Merchant" ... "Fresh Mart"), and the extractor may list the
@@ -240,13 +351,18 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("Pages", out _);
     }
 
+    /// <summary>
+    /// Text of a page object in every shape the extractor uses: <c>Content.Text</c>, <c>Content.Value</c>, <c>Content</c> as a string, a
+    /// <c>Content</c> list of parts (one line each), or <c>Text</c> on the object. The same shapes the normalized text and the table reader accept.
+    /// </summary>
     private static string? ReadTextContent(JsonElement pageObject)
     {
-        if (TryGetProperty(pageObject, out var content, "Content", "content") && content.ValueKind == JsonValueKind.Object)
+        if (TryGetProperty(pageObject, out var content, "Content", "content"))
         {
-            if (TryGetStringProperty(content, out var text, "Text", "text"))
+            var fromContent = ContentText(content);
+            if (!string.IsNullOrWhiteSpace(fromContent))
             {
-                return text;
+                return fromContent;
             }
         }
 
@@ -256,6 +372,62 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         }
 
         return null;
+    }
+
+    private static string? ContentText(JsonElement content)
+    {
+        switch (content.ValueKind)
+        {
+            case JsonValueKind.String:
+                return content.GetString();
+            case JsonValueKind.Object:
+                if (TryGetStringProperty(content, out var text, "Text", "text") && !string.IsNullOrWhiteSpace(text)) return text;
+                if (TryGetStringProperty(content, out var value, "Value", "value") && !string.IsNullOrWhiteSpace(value)) return value;
+                return TryGetProperty(content, out var nested, "Content", "content") ? ContentText(nested) : null;
+            case JsonValueKind.Array:
+                var parts = content.EnumerateArray().Select(ContentText).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+                return parts.Count == 0 ? null : string.Join('\n', parts);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// One line per page object for diagnosis: its type, text length and whether it produced a field, so an extraction that finds no fields
+    /// shows which objects the engine returned. Text itself is not included.
+    /// </summary>
+    public static IReadOnlyList<string> DescribeObjects(JsonElement root)
+    {
+        var lines = new List<string>();
+        if (!root.TryGetProperty("Pages", out var pages) || pages.ValueKind != JsonValueKind.Array)
+        {
+            return lines;
+        }
+
+        var pageIndex = 0;
+        foreach (var page in pages.EnumerateArray())
+        {
+            pageIndex++;
+            if (page.ValueKind != JsonValueKind.Object || !TryGetArrayProperty(page, out var pageObjects, "PageObjects", "pageObjects"))
+            {
+                continue;
+            }
+
+            foreach (var pageObject in pageObjects.EnumerateArray())
+            {
+                if (pageObject.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var type = TryGetStringProperty(pageObject, out var t, "Type", "type") ? t : "(none)";
+                var text = IsTable(pageObject) ? null : ReadTextContent(pageObject);
+                var read = IsTable(pageObject) ? "table" : IsTextBearingObject(pageObject) ? "read" : "skipped";
+                lines.Add($"p{pageIndex}:{type}[{(text ?? string.Empty).Length} chars, {read}]");
+            }
+        }
+
+        return lines;
     }
 
     private static decimal ResolveConfidence(JsonElement pageObject)
@@ -387,7 +559,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         }
 
         var name = NormalizeLabel(text[..separatorIndex]);
-        var value = NormalizeValue(text[(separatorIndex + 1)..]);
+        var value = StripTrailingLabel(NormalizeValue(text[(separatorIndex + 1)..]));
 
         if (IsNoise(name, value))
         {
@@ -397,6 +569,19 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         fieldName = name;
         fieldValue = value;
         return true;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex TrailingLabel = new(
+        @"\s+\p{L}[\p{L} .&/#-]{0,30}:$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>
+    /// Removes a label with no value of its own that a side-by-side box glued onto the end of a value: on a scan, "PO Number: PO-2024-56789"
+    /// and the "BILL TO:" heading of the next box read as one line, "PO-2024-56789 BILL TO:". The value is kept as is if nothing would remain.
+    /// </summary>
+    private static string StripTrailingLabel(string value)
+    {
+        var stripped = TrailingLabel.Replace(value, string.Empty).TrimEnd();
+        return stripped.Length > 0 ? stripped : value;
     }
 
     private static bool IsNoise(string fieldName, string fieldValue)

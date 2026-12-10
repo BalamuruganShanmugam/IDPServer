@@ -125,7 +125,8 @@ internal static class LayoutTableReader
         return result;
     }
 
-    private static readonly System.Text.RegularExpressions.Regex FooterLabel = new(
+    /// <summary>Footer lines of an item table (subtotal, tax, total, ...). Also used by <see cref="TextTableReader"/>.</summary>
+    internal static readonly System.Text.RegularExpressions.Regex FooterLabel = new(
         @"^\s*(sub\s*-?\s*total|grand\s+total|total(\s+(due|amount|tax))?|(sales\s+)?tax|vat|gst|balance(\s+due)?|amount\s+due|discount|shipping|freight)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 

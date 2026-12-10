@@ -122,6 +122,94 @@ public sealed class CreateExportJobHandler
     }
 
     /// <summary>
+    /// Creates export jobs for an auto-approved document that has no review record.
+    /// Uses the document's extracted fields directly, shaped by its schema package.
+    /// </summary>
+    public async Task<ExportJob?> HandleAutoApprovedAsync(Guid documentId, CancellationToken cancellationToken = default)
+    {
+        var correlationId = CorrelationContext.Current is { Length: > 0 } c ? c : Guid.NewGuid().ToString("N");
+        var now = _time.GetUtcNow();
+        const string createdBy = "system:auto-approval";
+
+        var saved = _destinations is null
+            ? []
+            : (await _destinations.GetAllByTenantAsync(DefaultTenantId, cancellationToken)).Where(d => d.IsEnabled).OrderBy(d => d.CreatedAtUtc).ToList();
+
+        var existing = await _jobs.GetByDocumentAsync(documentId, cancellationToken);
+        var document = await _documents.GetByIdAsync(documentId, cancellationToken);
+        var schemaName = string.IsNullOrWhiteSpace(document?.SchemaName) ? "Unspecified" : document!.SchemaName!;
+        var extractedFields = (document?.ExtractionResult?.DetailedFields ?? [])
+            .Select(f => new BoldIdp.Domain.DocumentExtractionField
+            {
+                Id = f.Id,
+                FieldName = f.Name,
+                FieldValue = f.Value,
+                Confidence = f.Confidence,
+                PageNumber = f.PageNumber,
+                Source = f.Source,
+                LocationMetadata = f.LocationMetadata,
+                ConfidenceSource = f.ConfidenceSource,
+                SourceLabel = f.SourceLabel
+            })
+            .ToList();
+
+        if (saved.Count > 0)
+        {
+            var resolution = await _resolver.ResolveAsync(document?.SchemaName, cancellationToken);
+            if (resolution.Package is not { } package)
+            {
+                return await FailAsync(documentId, schemaName, null, null, null, correlationId, ExportFailureReasons.PayloadGenerationFailure, createdBy, now, cancellationToken);
+            }
+
+            var snapshot = StructuredPayload.Serialize(StructuredPayload.Build(package.Schema, BestOnly(extractedFields, extractedFields, package.Schema)));
+            var hash = StructuredPayload.Hash(snapshot);
+            ExportJob? first = existing.FirstOrDefault();
+            foreach (var destination in saved)
+            {
+                var id = destination.Id.ToString();
+                var already = existing.FirstOrDefault(j => j.DestinationId == id);
+                if (already is not null)
+                {
+                    first ??= already;
+                    continue;
+                }
+
+                var job = ExportJob.CreatePending(documentId, schemaName, $"destination:{id}", "1", id, correlationId, snapshot, hash, createdBy, now);
+                await _jobs.SaveAsync(job, cancellationToken);
+                _logger.LogInformation("ExportJob created for auto-approved DocumentId={DocumentId} JobId={JobId} DestinationId={DestinationId} CorrelationId={CorrelationId}", documentId, job.Id, id, correlationId);
+                first ??= job;
+            }
+
+            return first;
+        }
+
+        if (existing.Count > 0)
+        {
+            _logger.LogInformation("ExportJob already exists for DocumentId={DocumentId}; auto-approval export skipped.", documentId);
+            return existing.First();
+        }
+
+        var legacyResolution = await _resolver.ResolveAsync(document?.SchemaName, cancellationToken);
+        if (!legacyResolution.IsValid)
+        {
+            return await FailAsync(documentId, schemaName, legacyResolution.MappingId, legacyResolution.MappingVersion, legacyResolution.DestinationId, correlationId, MapReason(legacyResolution.FailureCode), createdBy, now, cancellationToken);
+        }
+
+        var schemaDef = legacyResolution.Package!.Schema;
+        var values = StructuredPayload.Build(schemaDef, BestOnly(extractedFields, extractedFields, schemaDef));
+        var built = _payloads.Build(legacyResolution.Mapping!, values);
+        if (!built.Success)
+        {
+            return await FailAsync(documentId, schemaName, legacyResolution.MappingId!, legacyResolution.MappingVersion!, legacyResolution.DestinationId!, correlationId, ExportFailureReasons.MappingValidationFailure, createdBy, now, cancellationToken);
+        }
+
+        var exportJob = ExportJob.CreatePending(documentId, legacyResolution.Package.SchemaName, legacyResolution.MappingId!, legacyResolution.MappingVersion!, legacyResolution.DestinationId!, correlationId, built.Snapshot, built.Hash, createdBy, now);
+        await _jobs.SaveAsync(exportJob, cancellationToken);
+        _logger.LogInformation("ExportJob created for auto-approved DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId}", documentId, exportJob.Id, correlationId);
+        return exportJob;
+    }
+
+    /// <summary>
     /// One job per enabled saved destination, each with the approved fields shaped like the document's schema (FR-7D.5).
     /// A destination that already has a job for this document is skipped, so a replayed event never duplicates a delivery.
     /// </summary>

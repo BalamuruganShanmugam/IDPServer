@@ -620,7 +620,10 @@ public sealed class ImportPackageCommandHandler : IRequestHandler<ImportPackageC
         var schemaName = PackageRules.NameTaken(active, package.SchemaName) ? PackageRules.NextCopyName(active, package.SchemaName) : package.SchemaName;
         var typeTaken = active.Any(r => r.Package.Enabled && string.Equals(r.Package.DocumentType, package.DocumentType, StringComparison.OrdinalIgnoreCase));
         package = new SchemaPackage(package.Metadata with { Enabled = !typeTaken }, package.DocumentType, schemaName, new SchemaDefinition(schemaName, package.Schema.DocumentType, package.Schema.Fields, package.Schema.Rules),
-            package.Classifier, package.Documentation, package.Mappings, package.Tests, package.ValidationRules, package.TestAssetFiles, package.ReviewSettings);
+            package.Classifier, package.Documentation, package.Mappings,
+            // Tests name the schema they expect, so they follow the new name when the import is renamed.
+            package.Tests.Select(t => new TestDefinition(t.SampleFile, t.ExpectedClassification, schemaName, t.ExpectedFields, t.ExpectedJson, t.Id, t.Name, t.Description, t.ExpectedConfidence, t.Tags, t.Enabled)).ToList(),
+            package.ValidationRules, package.TestAssetFiles, package.ReviewSettings);
 
         await _packages.AddAsync(package, ct);
         PackageRules.AuditClassifier(_logger, _context, package.PackageId.Value, "Imported", package.UpdatedDate);

@@ -173,8 +173,13 @@ public sealed class RepositoryMonitoringReadStore : IMonitoringReadStore
 
     public async Task<int> CountPendingExportsAsync(Guid tenantId, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default)
     {
-        var documents = (await TenantDocumentsAsync(tenantId, cancellationToken)).Where(d => MonitoringFacts.InSchemas(d.SchemaName, schemaNames)).Select(d => d.Id).ToHashSet();
-        return (await _exports.GetAllAsync(cancellationToken)).Count(e => documents.Contains(e.DocumentId) && MonitoringFacts.PendingExportStatuses.Contains(e.Status));
+        var scoped = (await TenantDocumentsAsync(tenantId, cancellationToken)).Where(d => MonitoringFacts.InSchemas(d.SchemaName, schemaNames)).ToArray();
+        var documents = scoped.Select(d => d.Id).ToHashSet();
+        var jobs = (await _exports.GetAllAsync(cancellationToken)).Where(e => documents.Contains(e.DocumentId)).ToArray();
+        var withJob = jobs.Select(e => e.DocumentId).ToHashSet();
+        // Approved and auto-approved documents have left Review and are in Export even before an export job exists.
+        var approvedWithoutJob = scoped.Count(d => (d.Status == DocumentStatus.Completed || d.Status == DocumentStatus.Ready) && !withJob.Contains(d.Id));
+        return jobs.Count(e => MonitoringFacts.PendingExportStatuses.Contains(e.Status)) + approvedWithoutJob;
     }
 
     public async Task<IReadOnlyList<DocumentEventRow>> GetDocumentEventsAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<string> actions, CancellationToken cancellationToken = default) =>

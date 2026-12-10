@@ -6,6 +6,7 @@ using BoldIdp.Domain;
 using BoldIdp.Domain.Documents;
 using BoldIdp.Domain.Processing;
 using BoldIdp.Application.Reviews.Creation;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ApplicationBackgroundJobQueue = Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue;
@@ -53,6 +54,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private readonly ProcessingWorkerState _workerState;
     private readonly IExtractionReplay? _replay;
     private readonly IRematchQueue? _rematchQueue;
+    private readonly IServiceScopeFactory? _scopeFactory;
     private readonly int _workers;
 
     // Jobs running in this process. With several workers the same job id can be dequeued twice at once (startup recovery re-queues
@@ -99,12 +101,14 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         IExtractionReplay? replay = null,
         IRematchQueue? rematchQueue = null,
         Microsoft.Extensions.Options.IOptions<ProcessingOptions>? options = null,
-        SmartTypeFallbackClassifier? smartFallback = null)
+        SmartTypeFallbackClassifier? smartFallback = null,
+        IServiceScopeFactory? scopeFactory = null)
     {
         _workers = ProcessingOptions.Resolve(options?.Value.Workers ?? 1, Environment.ProcessorCount);
         _replay = replay;
         _rematchQueue = rematchQueue;
         _smartFallback = smartFallback;
+        _scopeFactory = scopeFactory;
         _activePackages = activePackages;
         _packages = packages;
         _workerState = workerState ?? new ProcessingWorkerState();
@@ -590,6 +594,15 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             legacyDocument.AddAudit(HistoryEventTypes.AutoApproved, "system:auto-approval");
             await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
             await UpdateStateAsync(document, job, legacyDocument, DocumentStatusCompleted, StageCompleted, 100, DocumentStatusCompleted, StageCompleted, 100, DocumentStatus.Completed, ProcessingStage.ExtractionCompleted, 100, cancellationToken);
+            if (_scopeFactory is not null)
+            {
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var exportHandler = scope.ServiceProvider.GetService<BoldIdp.Application.Exports.CreateExportJobHandler>();
+                if (exportHandler is not null)
+                {
+                    await exportHandler.HandleAutoApprovedAsync(document.Id, cancellationToken);
+                }
+            }
             return;
         }
 

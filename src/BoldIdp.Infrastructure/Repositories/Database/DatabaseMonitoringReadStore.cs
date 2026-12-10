@@ -111,12 +111,18 @@ public sealed class DatabaseMonitoringReadStore : IMonitoringReadStore
     {
         await using var db = await OpenAsync(cancellationToken);
         var pending = MonitoringFacts.PendingExportStatuses;
-        return await (
+        var pendingJobs = await (
                 from exportJob in db.ExportJobs.AsNoTracking()
                 join document in InSchemas(db.Documents.AsNoTracking(), schemaNames) on exportJob.DocumentId equals document.Id
                 where document.TenantId == tenantId && pending.Contains(exportJob.Status)
                 select exportJob.Id)
             .CountAsync(cancellationToken);
+        // Approved and auto-approved documents have left Review and are in Export even before an export job exists.
+        var approvedWithoutJob = await InSchemas(db.Documents.AsNoTracking(), schemaNames)
+            .Where(d => d.TenantId == tenantId && (d.Status == DocumentStatus.Completed || d.Status == DocumentStatus.Ready)
+                && !db.ExportJobs.Any(j => j.DocumentId == d.Id))
+            .CountAsync(cancellationToken);
+        return pendingJobs + approvedWithoutJob;
     }
 
     // Same rule as MonitoringFacts.InSchemas, in SQL: null is all; documents not yet classified are always kept.

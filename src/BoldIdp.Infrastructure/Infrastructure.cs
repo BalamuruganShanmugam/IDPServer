@@ -457,6 +457,10 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
             if (_layoutFieldExtractor.CanExtract(doc.RootElement))
             {
                 fields.AddRange(_layoutFieldExtractor.Extract(doc.RootElement, providerName));
+                // Diagnosis: which objects the engine returned and which were read, so a document with few or no fields can be explained from the log.
+                _logger.LogInformation(
+                    "Extractor layout for DocumentId={DocumentId} FileName={FileName}: {FieldCount} label/value pair(s) from objects {Objects}",
+                    document.Id, document.FileName, fields.Count, string.Join(", ", SyncfusionLayoutFieldExtractor.DescribeObjects(doc.RootElement)));
             }
             else
             {
