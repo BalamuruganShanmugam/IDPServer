@@ -37,6 +37,17 @@ public sealed class ReceiptAndSideBySideExtractionTests
     [InlineData("Note: ship to: dock 4", new[] { "Note: ship to: dock 4" })]
     [InlineData("Remarks: Attention: urgent", new[] { "Remarks: Attention: urgent" })]
     [InlineData("PO Number: PO-2024-56789 BILL TO:", new[] { "PO Number: PO-2024-56789 BILL TO:" })]
+    [InlineData("Opening Balance: $1,250.00 Closing Balance: $980.50", new[] { "Opening Balance: $1,250.00", "Closing Balance: $980.50" })]
+    [InlineData("Name: Robert John Mitchell Address: 12 Main St", new[] { "Name: Robert John Mitchell", "Address: 12 Main St" })]
+    [InlineData("Bank: Chase Bank Account Number: 1234", new[] { "Bank: Chase Bank", "Account Number: 1234" })]
+    [InlineData("Name: Robert Mitchell Date of Birth: 01/02/1980", new[] { "Name: Robert Mitchell", "Date of Birth: 01/02/1980" })]
+    [InlineData("Ship To: Warehouse 4 Billing Address: 1 Main St", new[] { "Ship To: Warehouse 4", "Billing Address: 1 Main St" })]
+    [InlineData("Ship To: Warehouse Seattle Date: 01/02/2025", new[] { "Ship To: Warehouse Seattle", "Date: 01/02/2025" })]
+    [InlineData("Invoice #: INV-1 Invoice Date: 12/18/2024 Due Date: 01/17/2025", new[] { "Invoice #: INV-1", "Invoice Date: 12/18/2024", "Due Date: 01/17/2025" })]
+    [InlineData("Payment Method: Card Transaction ID: TXN-1", new[] { "Payment Method: Card", "Transaction ID: TXN-1" })]
+    [InlineData("Subject: Re: Invoice 1234", new[] { "Subject: Re: Invoice 1234" })]
+    [InlineData("Time: 10:30:15 AM", new[] { "Time: 10:30:15 AM" })]
+    [InlineData("Notes: Customer said: deliver after 5pm", new[] { "Notes: Customer said: deliver after 5pm" })]
     public void Inline_pairs_split_only_at_a_capitalised_label_after_a_value(string line, string[] expected)
     {
         Assert.Equal(expected, InlinePairSplitter.Split(line));

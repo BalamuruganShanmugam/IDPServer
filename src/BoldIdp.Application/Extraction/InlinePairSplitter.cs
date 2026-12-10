@@ -13,11 +13,28 @@ namespace BoldIdp.Application.Extraction;
 /// </summary>
 internal static class InlinePairSplitter
 {
-    /// <summary>Last words of two-word labels; the word before them is part of the label.</summary>
+    /// <summary>
+    /// Last words that are never a label on their own ("Transaction ID", "Payment Method"): the word before them is part of the label.
+    /// Words that also stand alone as a label (Date, Total, Address, Name, ...) are not here, so the end of a value such as "Robert John Mitchell"
+    /// is never pulled into the next label; their two-word forms are found through <see cref="Modifiers"/>.
+    /// </summary>
     private static readonly HashSet<string> HeadNouns = new(StringComparer.OrdinalIgnoreCase)
     {
-        "id", "no", "no.", "number", "#", "date", "code", "method", "type", "name", "amount", "total",
+        "id", "no", "no.", "number", "#", "method", "type", "code",
     };
+
+    /// <summary>First words of two-word labels; they belong to the label whatever its last word ("Closing Balance", "Billing Address").</summary>
+    private static readonly HashSet<string> Modifiers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "opening", "closing", "beginning", "ending", "starting", "previous", "current", "available", "billing", "shipping", "mailing", "email",
+        "home", "work", "mobile", "account", "routing", "payment", "transaction", "invoice", "order", "purchase", "due", "tax", "sub", "net",
+        "gross", "unit", "employer", "employee", "customer", "policy", "claim", "member", "patient", "tracking", "postal", "zip", "first", "last",
+        "middle", "given", "credit", "debit", "total", "statement", "issue", "expiry", "expiration", "effective", "reference", "card", "birth",
+        "delivery", "ship", "bill", "service", "start", "end", "amount", "grand",
+    };
+
+    /// <summary>Small words inside a label ("Date of Birth", "Place of Issue").</summary>
+    private static readonly HashSet<string> Connectors = new(StringComparer.Ordinal) { "of", "to", "for", "on" };
 
     public static IReadOnlyList<string> Split(string line)
     {
@@ -84,7 +101,11 @@ internal static class InlinePairSplitter
         return -1;
     }
 
-    /// <summary>Where the label ending at <paramref name="colon"/> starts, or -1 when the word before the colon is not a label word.</summary>
+    /// <summary>
+    /// Where the label ending at <paramref name="colon"/> starts, or -1 when the word before the colon is not a label word. The label is that word,
+    /// with the word before it when either of them says so (see <see cref="HeadNouns"/> and <see cref="Modifiers"/>), and with
+    /// "Date of" before "Birth". A name such as "Robert John Mitchell" before "Address:" is not taken into the label.
+    /// </summary>
     private static int LabelStart(string text, int colon)
     {
         var (start, word) = WordBefore(text, colon);
@@ -93,13 +114,16 @@ internal static class InlinePairSplitter
             return -1;
         }
 
-        if (HeadNouns.Contains(word))
+        var (previousStart, previous) = WordBefore(text, start);
+        if (previousStart > 0 && previous.Length > 0 && Connectors.Contains(previous))
         {
-            var (previousStart, previous) = WordBefore(text, start);
-            if (previousStart > 0 && previous.Length > 0 && char.IsUpper(previous[0]) && previous.All(char.IsLetter))
-            {
-                return previousStart;
-            }
+            var (firstStart, first) = WordBefore(text, previousStart);
+            return firstStart > 0 && IsLabelWord(first) && first.All(char.IsLetter) ? firstStart : start;
+        }
+
+        if (previousStart > 0 && IsLabelWord(previous) && previous.All(char.IsLetter) && (HeadNouns.Contains(word) || Modifiers.Contains(previous)))
+        {
+            return previousStart;
         }
 
         return start;
