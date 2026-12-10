@@ -1,0 +1,127 @@
+namespace BoldIdp.Application.Extraction;
+
+/// <summary>
+/// Splits a line that holds two or more "Label: value" pairs side by side. On a scanned W-2 (04_w2_form.png) the boxes "SSN: 456-78-9123" and
+/// "Employer: TechCore Solutions" are on one line, the extractor returned them as one line of text, and the SSN field got
+/// "456-78-9123 Employer: TechCore Solutions".
+/// <para>
+/// A later label is a word that starts with a capital letter, ends right before a colon that is followed by a space, and comes after some value
+/// text of the pair before it. A second word is taken into the label only when the last one is a word that needs one ("Transaction ID",
+/// "Payment Method", "Employer Name"). Colons inside a value ("2:45 PM", "https://...") are not labels, and a lower-case word ("Ship to:") is
+/// never split off. A line with one pair comes back as it was. Pure.
+/// </para>
+/// </summary>
+internal static class InlinePairSplitter
+{
+    /// <summary>Last words of two-word labels; the word before them is part of the label.</summary>
+    private static readonly HashSet<string> HeadNouns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "id", "no", "no.", "number", "#", "date", "code", "method", "type", "name", "amount", "total",
+    };
+
+    public static IReadOnlyList<string> Split(string line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        var text = line.Trim();
+        var first = LabelColon(text, 0);
+        if (first < 0)
+        {
+            return [text];
+        }
+
+        var segments = new List<string>();
+        var segmentStart = 0;
+        var valueStart = first + 1;
+        var search = first + 1;
+        while (true)
+        {
+            var colon = LabelColon(text, search);
+            if (colon < 0)
+            {
+                break;
+            }
+
+            search = colon + 1;
+            // A label with nothing after it ("PO-2024-56789 BILL TO:") is a heading glued on from the box beside; the field reader strips it.
+            if (string.IsNullOrWhiteSpace(text[(colon + 1)..]))
+            {
+                break;
+            }
+
+            var labelStart = LabelStart(text, colon);
+            if (labelStart < 0 || string.IsNullOrWhiteSpace(text[valueStart..labelStart]))
+            {
+                continue;
+            }
+
+            segments.Add(text[segmentStart..labelStart].Trim());
+            segmentStart = labelStart;
+            valueStart = colon + 1;
+        }
+
+        segments.Add(text[segmentStart..].Trim());
+        return segments;
+    }
+
+    /// <summary>The next colon at or after <paramref name="from"/> that ends a label: a letter (or '#', '.') before it, a space or the line end after it.</summary>
+    private static int LabelColon(string text, int from)
+    {
+        for (var i = from; i < text.Length; i++)
+        {
+            if (text[i] != ':' || i == 0)
+            {
+                continue;
+            }
+
+            var before = text[i - 1];
+            var after = i + 1 < text.Length ? text[i + 1] : ' ';
+            if ((char.IsLetter(before) || before is '#' or '.') && char.IsWhiteSpace(after))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Where the label ending at <paramref name="colon"/> starts, or -1 when the word before the colon is not a label word.</summary>
+    private static int LabelStart(string text, int colon)
+    {
+        var (start, word) = WordBefore(text, colon);
+        if (start <= 0 || !IsLabelWord(word))
+        {
+            return -1;
+        }
+
+        if (HeadNouns.Contains(word))
+        {
+            var (previousStart, previous) = WordBefore(text, start);
+            if (previousStart > 0 && previous.Length > 0 && char.IsUpper(previous[0]) && previous.All(char.IsLetter))
+            {
+                return previousStart;
+            }
+        }
+
+        return start;
+    }
+
+    private static bool IsLabelWord(string word) =>
+        word.Length > 0 && char.IsUpper(word[0]) && word.All(c => char.IsLetter(c) || c is '#' or '.' or '-' or '/' or '&');
+
+    private static (int Start, string Word) WordBefore(string text, int end)
+    {
+        var e = end;
+        while (e > 0 && char.IsWhiteSpace(text[e - 1]))
+        {
+            e--;
+        }
+
+        var s = e;
+        while (s > 0 && !char.IsWhiteSpace(text[s - 1]))
+        {
+            s--;
+        }
+
+        return (s, text[s..e]);
+    }
+}

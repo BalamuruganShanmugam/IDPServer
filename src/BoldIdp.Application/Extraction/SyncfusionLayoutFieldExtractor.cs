@@ -121,10 +121,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             }
 
             pageFields.AddRange(PairSplitLabels(colonLess, pageNumber, pageWidth, pageHeight, source));
-            if (!pageHasTable)
-            {
-                pageFields.AddRange(ReadTextTables(bodyBlocks, pageNumber, source));
-            }
+            pageFields.AddRange(ReadTextLines(bodyBlocks, !pageHasTable, pageNumber, source, pageFields));
 
             fields.AddRange(pageFields);
         }
@@ -151,9 +148,18 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
 
         for (var i = 0; i < lines.Count; i++)
         {
-            if (!columns.ConsumedLines.Contains(i) && TryExtractField(lines[i], out var name, out var value))
+            if (columns.ConsumedLines.Contains(i))
             {
-                pairs.Add((i, name, value));
+                continue;
+            }
+
+            // Boxes side by side on one line ("SSN: 456-78-9123 Employer: TechCore Solutions") are separate pairs.
+            foreach (var segment in InlinePairSplitter.Split(lines[i]))
+            {
+                if (TryExtractField(segment, out var name, out var value))
+                {
+                    pairs.Add((i, name, value));
+                }
             }
         }
 
@@ -165,9 +171,10 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
 
     /// <summary>
     /// Item tables written as plain lines (see <see cref="TextTableReader"/>): each table gets its own id, and each row adds one field per column
-    /// in row order, the same shape as a grid read from a <c>Table</c> object, so schema matching and the review rows treat them alike.
+    /// in row order, the same shape as a grid read from a <c>Table</c> object, so schema matching and the review rows treat them alike. Read only
+    /// when the page has no <c>Table</c> object. Then colon-less "label  amount" lines outside those tables (see <see cref="AmountLineReader"/>).
     /// </summary>
-    private static List<ExtractedField> ReadTextTables(List<(decimal Top, decimal Left, int Order, string[] Lines, decimal Confidence, string? Location)> blocks, int pageNumber, string source)
+    private static List<ExtractedField> ReadTextLines(List<(decimal Top, decimal Left, int Order, string[] Lines, decimal Confidence, string? Location)> blocks, bool readTables, int pageNumber, string source, List<ExtractedField> already)
     {
         var ordered = blocks.OrderBy(b => b.Top).ThenBy(b => b.Left).ThenBy(b => b.Order).ToList();
         var lines = new List<string>();
@@ -184,8 +191,10 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         var result = new List<ExtractedField>();
         // The extractor can report the same lines again inside a larger block; the same table read twice is kept once.
         var seenTables = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var table in TextTableReader.Read(lines))
+        var tableLines = new HashSet<int>();
+        foreach (var table in readTables ? TextTableReader.Read(lines) : Array.Empty<TextTableReader.TextTable>())
         {
+            tableLines.UnionWith(table.Rows.Select(r => r.Line));
             var signature = string.Join("\u0001", table.Columns) + "\u0002" + string.Join("\u0001", table.Rows.SelectMany(r => r.Cells));
             if (!seenTables.Add(signature))
             {
@@ -216,6 +225,30 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                     });
                 }
             }
+        }
+
+        // "Blueberry Muffin   $3.50": label and amount with no colon (see AmountLineReader). A pair another reader already gave, or the
+        // same lines reported again inside a larger block, is kept once.
+        var seen = new HashSet<string>(already.Select(f => f.Name.ToLowerInvariant() + "\u0001" + f.Value), StringComparer.Ordinal);
+        foreach (var pair in AmountLineReader.Read(lines, origin, tableLines))
+        {
+            var name = NormalizeLabel(pair.Label);
+            var value = NormalizeValue(pair.Amount);
+            if (IsNoise(name, value) || !seen.Add(name.ToLowerInvariant() + "\u0001" + value))
+            {
+                continue;
+            }
+
+            var block = ordered[origin[pair.Line]];
+            result.Add(new ExtractedField
+            {
+                Name = name,
+                Value = value,
+                Confidence = block.Confidence,
+                PageNumber = pageNumber,
+                Source = source,
+                LocationMetadata = block.Location
+            });
         }
 
         return result;
