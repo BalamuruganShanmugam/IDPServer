@@ -60,6 +60,31 @@ public sealed class AutoApprovalEvaluatorTests
         Assert.True(AutoApprovalEvaluator.Evaluate(schema, [F("Total", "1", 0.95m), F("Notes", "", 0.1m)]).AutoApprove);
     }
 
+    // A schema with no mandatory fields is judged on the fields it found (an all-optional schema used to approve everything).
+
+    [Fact]
+    public void No_mandatory_fields_and_low_confidence_values_go_to_review()
+    {
+        var schema = Schema(Field("Invoice", false), Field("Date", false), Field("BillTo", false));
+        var result = AutoApprovalEvaluator.Evaluate(schema, [F("Invoice", "INV-1", 0.18m), F("Date", "12/18/2024", 0.18m)]);
+        Assert.False(result.AutoApprove);
+    }
+
+    [Fact]
+    public void No_mandatory_fields_and_no_values_go_to_review()
+    {
+        var schema = Schema(Field("Invoice", false), Field("Date", false));
+        Assert.False(AutoApprovalEvaluator.Evaluate(schema, [F("Phone", "123", 0.99m)]).AutoApprove);
+    }
+
+    [Fact]
+    public void No_mandatory_fields_and_every_found_value_confident_approves()
+    {
+        var schema = Schema(Field("Invoice", false), Field("Date", false, 80), Field("BillTo", false));
+        var result = AutoApprovalEvaluator.Evaluate(schema, [F("Invoice", "INV-1", 0.95m), F("Date", "12/18/2024", 0.85m)]);
+        Assert.True(result.AutoApprove);
+    }
+
     [Fact]
     public void No_schema_goes_to_review()
     {

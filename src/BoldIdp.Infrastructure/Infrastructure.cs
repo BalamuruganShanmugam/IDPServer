@@ -457,6 +457,13 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
             if (_layoutFieldExtractor.CanExtract(doc.RootElement))
             {
                 fields.AddRange(_layoutFieldExtractor.Extract(doc.RootElement, providerName));
+                // Scans: a field found inside a large block gets the box of the OCR line(s) holding its value instead of the whole block.
+                var narrowed = OcrLineLocator.Refine(fields, document.OcrResult?.Lines);
+                if (narrowed > 0)
+                {
+                    _logger.LogInformation("Narrowed the highlight of {Count} field(s) to their OCR lines for DocumentId={DocumentId}", narrowed, document.Id);
+                }
+
                 // Diagnosis: which objects the engine returned and which were read, so a document with few or no fields can be explained from the log.
                 _logger.LogInformation(
                     "Extractor layout for DocumentId={DocumentId} FileName={FileName}: {FieldCount} label/value pair(s) from objects {Objects}",

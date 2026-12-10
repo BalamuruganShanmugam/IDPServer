@@ -799,15 +799,31 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
 
     // The document view mirrors review: nothing until a review exists, then only the fields the schema places (same scope as review),
     // laid out like review (schema path and table row), so a table has the same rows in both.
+    // A finished document with no active review (approved automatically, so no review was created, or reprocessed and approved after its
+    // earlier reviews were replaced) is shown with its own schema by the same rules, instead of nothing or a replaced review's schema.
     private sealed record ViewScope(IReadOnlySet<Guid>? Visible, BoldIdp.Domain.SchemaPackages.SchemaDefinition? Schema);
 
-    private async Task<ViewScope> ScopeAsync(DocumentContext document, CancellationToken ct)
+    private static bool IsFinished(DocumentStatus status) =>
+        status is DocumentStatus.Completed or DocumentStatus.Ready or DocumentStatus.Archived;
+
+    private async Task<ViewScope> ScopeAsync(DocumentContext document, DocumentExtraction? extraction, CancellationToken ct)
     {
         if (_reviews is null) return new ViewScope(null, null);
         // The current review: after a reprocess the replaced (superseded) reviews are older, so the newest one is the one to mirror.
         var reviews = await _reviews.GetByDocumentIdAsync(document.TenantId, document.Id, ct);
-        var review = reviews.Where(r => r.ReviewStatus != BoldIdp.Domain.Reviews.ReviewStatus.Superseded).OrderByDescending(r => r.CreatedAt).FirstOrDefault()
-            ?? reviews.OrderByDescending(r => r.CreatedAt).FirstOrDefault();
+        var active = reviews.Where(r => r.ReviewStatus != BoldIdp.Domain.Reviews.ReviewStatus.Superseded).OrderByDescending(r => r.CreatedAt).FirstOrDefault();
+        if (active is null && extraction is not null && IsFinished(document.Status) && !string.IsNullOrWhiteSpace(document.SchemaName))
+        {
+            var own = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, document.SchemaName, ct);
+            if (own is not null)
+            {
+                var fields = extraction.Fields.ToList();
+                var ownScope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(own, fields, fields);
+                return new ViewScope(ownScope?.Visible, own.Schema);
+            }
+        }
+
+        var review = active ?? reviews.OrderByDescending(r => r.CreatedAt).FirstOrDefault();
         if (review is null) return new ViewScope(new HashSet<Guid>(), null);
         var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, ct);
         var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
@@ -838,11 +854,11 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
         if (extraction is null)
         {
             if (document.ExtractionResult is null) return null;
-            var pending = await ScopeAsync(document, cancellationToken);
+            var pending = await ScopeAsync(document, null, cancellationToken);
             return WithPlacement(DocumentMappingProfile.ToExtractionDto(document, null, pending.Visible), pending.Schema);
         }
 
-        var scope = await ScopeAsync(document, cancellationToken);
+        var scope = await ScopeAsync(document, extraction, cancellationToken);
         document.ExtractionResult ??= ExtractionPersistenceMapper.ToExtractionResult(extraction);
         document.AddAudit(HistoryEventTypes.ExtractionViewed, request.ViewerId);
 

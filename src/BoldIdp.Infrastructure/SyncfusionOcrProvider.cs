@@ -86,10 +86,12 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
             var text = processor.PerformOCR(input, tessData, out OCRLayoutResult layout) ?? string.Empty;
             var words = layout?.Pages.Cast<Page>().Sum(page => page.Lines.Cast<Line>().Sum(line => line.Words.Count)) ?? 0;
 
+            var lines = ReadLines(layout, ImageSize(document.ContentBytes));
+
             _logger.LogInformation(
-                "OCR completed for DocumentId={DocumentId} FileName={FileName} Characters={Characters} Words={Words}",
-                document.Id, document.FileName, text.Length, words);
-            return Task.FromResult(new OcrResult(document.Id, ProviderName, text.Trim(), 0m));
+                "OCR completed for DocumentId={DocumentId} FileName={FileName} Characters={Characters} Words={Words} Lines={Lines}",
+                document.Id, document.FileName, text.Length, words, lines.Count);
+            return Task.FromResult(new OcrResult(document.Id, ProviderName, text.Trim(), 0m) { Lines = lines });
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -99,6 +101,158 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
                 document.Id, document.FileName, document.ContentType, ex.GetType().Name, ex.Message);
             throw new OcrUnavailableException($"OCR failed for '{document.FileName}': {ex.GetType().Name}: {ex.Message}", ex);
         }
+    }
+
+    /// <summary>
+    /// Each OCR line's text and box (image pixels), for placing field highlights. The box is read from the line, or else from its words. The
+    /// layout types are read by property name so a change in the OCR package's geometry types costs the highlights, never the OCR text.
+    /// The OCR layout fills its rectangles as left, top, right, bottom (an invoice line read 222, 375, 656, 396); that is detected from the
+    /// boxes themselves (bottom below top on every line) and converted to left, top, width, height.
+    /// </summary>
+    private IReadOnlyList<OcrTextLine> ReadLines(OCRLayoutResult? layout, (decimal Width, decimal Height)? imageSize)
+    {
+        var raw = new List<(int Page, string Text, (decimal A, decimal B, decimal C, decimal D) Box)>();
+        if (layout?.Pages is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            var pageNumber = 0;
+            foreach (var page in layout.Pages.Cast<Page>())
+            {
+                pageNumber++;
+                foreach (var line in page.Lines.Cast<Line>())
+                {
+                    var words = line.Words.Cast<object>().Select(w => (Text: ReadText(w), Box: ReadBox(w))).ToList();
+                    var text = ReadText(line);
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        text = string.Join(' ', words.Select(w => w.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+                    }
+
+                    var box = ReadBox(line) ?? Union(words.Select(w => w.Box));
+                    if (!string.IsNullOrWhiteSpace(text) && box is { } b)
+                    {
+                        raw.Add((pageNumber, text.Trim(), (b.X, b.Y, b.Width, b.Height)));
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "OCR line positions could not be read; field highlights keep the extractor's boxes.");
+            return [];
+        }
+
+        if (raw.Count == 0)
+        {
+            return [];
+        }
+
+        // Left, top, right, bottom: every line's fourth number is below its second. As left, top, width, height that would mean every line is
+        // taller than its distance from the top of the page, which only lines at the very top can be.
+        var rightBottom = raw.Count(r => r.Box.D > r.Box.B && r.Box.C > r.Box.A) >= raw.Count * 0.9;
+        var result = new List<OcrTextLine>(raw.Count);
+        foreach (var (page, text, (a, b, c, d)) in raw)
+        {
+            var (width, height) = rightBottom ? (c - a, d - b) : (c, d);
+            if (width > 0 && height > 0)
+            {
+                result.Add(new OcrTextLine(page, text, a, b, width, height, imageSize?.Width, imageSize?.Height));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Pixel size of a PNG, GIF, BMP or JPEG from its header; null for other formats or an unreadable header.</summary>
+    internal static (decimal Width, decimal Height)? ImageSize(byte[] bytes)
+    {
+        try
+        {
+            if (bytes.Length >= 24 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+            {
+                return (BigEndian(bytes, 16), BigEndian(bytes, 20));
+            }
+
+            if (bytes.Length >= 10 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46)
+            {
+                return (bytes[6] | (bytes[7] << 8), bytes[8] | (bytes[9] << 8));
+            }
+
+            if (bytes.Length >= 26 && bytes[0] == 0x42 && bytes[1] == 0x4D)
+            {
+                return (Math.Abs(BitConverter.ToInt32(bytes, 18)), Math.Abs(BitConverter.ToInt32(bytes, 22)));
+            }
+
+            if (bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8)
+            {
+                var i = 2;
+                while (i + 9 < bytes.Length && bytes[i] == 0xFF)
+                {
+                    var marker = bytes[i + 1];
+                    var length = (bytes[i + 2] << 8) | bytes[i + 3];
+                    // Start-of-frame markers carry the size; C4 (huffman), C8 and CC (arithmetic) are not frames.
+                    if (marker is >= 0xC0 and <= 0xCF && marker is not 0xC4 and not 0xC8 and not 0xCC)
+                    {
+                        return ((bytes[i + 7] << 8) | bytes[i + 8], (bytes[i + 5] << 8) | bytes[i + 6]);
+                    }
+
+                    i += 2 + length;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException)
+        {
+        }
+
+        return null;
+
+        static decimal BigEndian(byte[] b, int at) => ((uint)b[at] << 24) | ((uint)b[at + 1] << 16) | ((uint)b[at + 2] << 8) | b[at + 3];
+    }
+
+    private static string? ReadText(object item) => item.GetType().GetProperty("Text")?.GetValue(item) as string;
+
+    private static (decimal X, decimal Y, decimal Width, decimal Height)? ReadBox(object item)
+    {
+        var rectangle = (item.GetType().GetProperty("Rectangle") ?? item.GetType().GetProperty("Bounds"))?.GetValue(item);
+        if (rectangle is null)
+        {
+            return null;
+        }
+
+        decimal? Number(string name)
+        {
+            var value = rectangle.GetType().GetProperty(name)?.GetValue(rectangle);
+            return value is null ? null : Convert.ToDecimal(value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (Number("X") is { } x && Number("Y") is { } y && Number("Width") is { } width && Number("Height") is { } height)
+        {
+            return (x, y, width, height);
+        }
+
+        if (Number("Left") is { } left && Number("Top") is { } top && Number("Right") is { } right && Number("Bottom") is { } bottom)
+        {
+            return (left, top, right - left, bottom - top);
+        }
+
+        return null;
+    }
+
+    private static (decimal X, decimal Y, decimal Width, decimal Height)? Union(IEnumerable<(decimal X, decimal Y, decimal Width, decimal Height)?> boxes)
+    {
+        var known = boxes.Where(b => b is not null).Select(b => b!.Value).ToList();
+        if (known.Count == 0)
+        {
+            return null;
+        }
+
+        var left = known.Min(b => b.X);
+        var top = known.Min(b => b.Y);
+        return (left, top, known.Max(b => b.X + b.Width) - left, known.Max(b => b.Y + b.Height) - top);
     }
 
     private OcrUnavailableException Fail(DocumentContext document, string reason)

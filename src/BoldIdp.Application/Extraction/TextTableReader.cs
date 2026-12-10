@@ -108,6 +108,10 @@ internal static class TextTableReader
         return new TextTable(columns, cells);
     }
 
+    /// <summary>True when line <paramref name="index"/> is a table header followed by a row: the start of an item table.</summary>
+    public static bool StartsTable(IReadOnlyList<string> lines, int index) =>
+        index >= 0 && index + 1 < lines.Count && IsHeader(lines[index]) && ParseRow(lines[index + 1]) is not null;
+
     private static bool IsHeader(string line)
     {
         if (line.Contains(':') || LayoutTableReader.FooterLabel.IsMatch(line))

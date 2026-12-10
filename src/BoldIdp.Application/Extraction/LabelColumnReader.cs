@@ -8,7 +8,12 @@ namespace BoldIdp.Application.Extraction;
 /// <para>
 /// A label column is two or more consecutive lines that are only a label ending in a colon. The last label may already carry the first value on
 /// its line ("Height: MITCHELL"). The value lines that follow (lines without a colon; stray marks such as "F [" are skipped) are paired with the labels in order, but only when there is exactly one value per label: anything else is left to the normal
-/// line reading rather than guessed. Pure.
+/// line reading rather than guessed.
+/// </para>
+/// <para>
+/// A single label on its own line takes the lines below it as its value ("BILL TO:" over "Acme Corporation", "456 Business Blvd",
+/// "New York, NY 10001"): up to <see cref="MaxBlockLines"/> lines, joined with ", ", stopping at a line with a colon, another label, a total
+/// line or the start of an item table. Pure.
 /// </para>
 /// </summary>
 internal static class LabelColumnReader
@@ -17,6 +22,9 @@ internal static class LabelColumnReader
     public sealed record Result(IReadOnlyList<(string Label, string Value)> Pairs, IReadOnlySet<int> ConsumedLines);
 
     private const int MaxLabelLength = 40;
+
+    /// <summary>Most lines a single label's value can span (a name and a three-line address).</summary>
+    private const int MaxBlockLines = 4;
 
     public static Result Read(IReadOnlyList<string> lines)
     {
@@ -45,6 +53,36 @@ internal static class LabelColumnReader
             // Where the bare labels end: if this column cannot be paired, reading resumes here, so a shorter tail of the same column is never
             // paired with the wrong values.
             var labelRunEnd = j;
+            if (labels.Count == 1 && (j >= lines.Count || SplitInlinePair(lines[j]) is null))
+            {
+                var block = new List<string>();
+                var blockUsed = new List<int> { i };
+                var k = j;
+                while (k < lines.Count && block.Count < MaxBlockLines && EndsBlock(lines, k) is false)
+                {
+                    if (!IsStrayMark(lines[k]))
+                    {
+                        block.Add(lines[k].Trim());
+                    }
+
+                    blockUsed.Add(k);
+                    k++;
+                }
+
+                if (block.Count > 0)
+                {
+                    pairs.Add((labels[0], string.Join(", ", block)));
+                    consumed.UnionWith(blockUsed);
+                    i = k;
+                }
+                else
+                {
+                    i = labelRunEnd;
+                }
+
+                continue;
+            }
+
             var values = new List<string>();
             if (j < lines.Count && SplitInlinePair(lines[j]) is { } inline)
             {
@@ -78,6 +116,13 @@ internal static class LabelColumnReader
         }
 
         return new Result(pairs, consumed);
+    }
+
+    /// <summary>The block below a single label ends at a line with a colon, another label, a total line or an item table.</summary>
+    private static bool EndsBlock(IReadOnlyList<string> lines, int index)
+    {
+        var text = lines[index].Trim();
+        return text.Length == 0 || text.Contains(':') || LayoutTableReader.FooterLabel.IsMatch(text) || TextTableReader.StartsTable(lines, index);
     }
 
     /// <summary>

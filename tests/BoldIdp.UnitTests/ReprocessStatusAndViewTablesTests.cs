@@ -111,4 +111,67 @@ public sealed class ReprocessStatusAndViewTablesTests
         Assert.Equal("InvoiceNo", invoiceNo.SchemaPath);
         Assert.Null(invoiceNo.RowIndex);
     }
+
+    // A document approved automatically has no review; one reprocessed and then approved has only replaced reviews (possibly of another
+    // schema). Its document view shows the fields of its own schema, by the same rules as review, instead of nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_finished_document_without_an_active_review_shows_the_fields_of_its_own_schema(bool hasReplacedReview)
+    {
+        var packages = new InMemorySchemaPackageRepository(new NoSystemPackages());
+        var meta = new PackageMetadata(new PackageId("contract"), new PackageVersion("1.0.0"), new SchemaVersion("1.1"), DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow, SchemaSource.TenantDefined, true);
+        var schema = new SchemaDefinition("Contract", "Other",
+        [
+            new FieldDefinition("EffectiveDate", FieldDataType.Date, false, null, 1),
+            new FieldDefinition("Customer", FieldDataType.String, false, null, 2),
+            new FieldDefinition("CustomerEntityType", FieldDataType.String, false, null, 3),
+        ]);
+        await packages.AddAsync(new SchemaPackage(meta, "Other", "Contract", schema, new ClassifierDefinition(null, null, null, 0.5, null, null), new SchemaDocumentation(), [], []));
+
+        var tenant = BoldIdp.Application.TenantGuard.EnsureTenant((Guid?)null);
+        var document = new DocumentContext { Id = Guid.NewGuid(), TenantId = tenant, SchemaName = "Contract", DisplayFileName = "Contract.pdf" };
+        document.TransitionTo(DocumentStatus.Processing);
+        document.TransitionTo(DocumentStatus.Ready);
+        document.TransitionTo(DocumentStatus.Completed);
+        var documents = new Documents();
+        await documents.UpsertAsync(document);
+        DocumentExtractionField F(string name, string value) => new() { FieldName = name, FieldValue = value, Confidence = 98m, Source = "x", ValidationStatus = "Validated" };
+        var fields = new List<DocumentExtractionField>
+        {
+            F("EffectiveDate", "September 01, 2026"), F("Customer", "Acme Corporation"), F("CustomerEntityType", "Delaware Corporation"),
+            F("Vendor", "Global Tech Services, Inc."),
+        };
+        var extractions = new Extractions { Item = new DocumentExtraction(document.Id, "Other", "x", "1", 98m, DateTimeOffset.UtcNow, fields) };
+
+        var reviews = new InMemoryReviewRepository();
+        if (hasReplacedReview)
+        {
+            var old = Review.Create(tenant, document.Id, Guid.NewGuid(), "Contract.pdf", "Unknown", "Document Classifier", "1.0", [ReviewReason.ManualReviewRequired], [F("DetectedType", "")], DateTime.UtcNow.AddHours(-1));
+            old.CloseForReprocess(false, "reprocessed", DateTime.UtcNow.AddMinutes(-30));
+            await reviews.SaveAsync(old);
+        }
+
+        var dto = (await new GetDocumentExtractionQueryHandler(documents, extractions, reviews, packages).Handle(new GetDocumentExtractionQuery(document.Id, "viewer", tenant), default))!;
+
+        Assert.Equal(["Customer", "CustomerEntityType", "EffectiveDate"], dto.Fields.Select(f => f.FieldName).OrderBy(n => n, StringComparer.Ordinal));
+        Assert.All(dto.Fields, f => Assert.Equal(f.FieldName, f.SchemaPath));
+    }
+
+    [Fact]
+    public async Task A_document_still_processing_with_no_review_shows_nothing_as_before()
+    {
+        var packages = new InMemorySchemaPackageRepository(new NoSystemPackages());
+        var tenant = BoldIdp.Application.TenantGuard.EnsureTenant((Guid?)null);
+        var document = new DocumentContext { Id = Guid.NewGuid(), TenantId = tenant, SchemaName = "Contract", DisplayFileName = "Contract.pdf" };
+        document.TransitionTo(DocumentStatus.Processing);
+        var documents = new Documents();
+        await documents.UpsertAsync(document);
+        var extractions = new Extractions { Item = new DocumentExtraction(document.Id, "Other", "x", "1", 98m, DateTimeOffset.UtcNow,
+            [new DocumentExtractionField { FieldName = "Customer", FieldValue = "Acme Corporation", Confidence = 98m, Source = "x" }]) };
+
+        var dto = (await new GetDocumentExtractionQueryHandler(documents, extractions, new InMemoryReviewRepository(), packages).Handle(new GetDocumentExtractionQuery(document.Id, "viewer", tenant), default))!;
+
+        Assert.Empty(dto.Fields);
+    }
 }

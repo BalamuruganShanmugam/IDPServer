@@ -204,4 +204,31 @@ public sealed class ScannedBoxExtractionTests
 
         Assert.Equal(["Surname=MITCHELL", "Sex=F"], Pairs(json));
     }
+
+    // ---------- A single label with its value on the lines below ----------
+
+    [Fact]
+    public void Bill_To_Takes_The_Name_And_Address_Below_It_Even_When_Glued_To_The_Line_Before()
+    {
+        var billTo = Assert.Single(ExtractScannedInvoice(), f => f.Name == "Bill to");
+
+        Assert.Equal("Acme Corporation, 456 Business Blvd, New York, NY 10001", billTo.Value);
+    }
+
+    [Fact]
+    public void The_Block_Below_A_Label_Stops_Before_The_Item_Table()
+    {
+        var fields = ExtractScannedInvoice();
+
+        Assert.DoesNotContain(fields, f => f.TableId is null && (f.Value ?? string.Empty).Contains("Description"));
+        Assert.Equal(12, fields.Count(f => f.TableId is not null));
+    }
+
+    [Fact]
+    public void A_Label_With_Nothing_Below_It_Gives_No_Field()
+    {
+        var json = Page("{\"Type\":\"Text\",\"Bounds\":[10,10,400,40],\"Content\":{\"Text\":\"Name: Ann\\nSignature of Bearer:\"},\"Confidence\":0.9}");
+
+        Assert.Equal(["Name=Ann"], Pairs(json));
+    }
 }

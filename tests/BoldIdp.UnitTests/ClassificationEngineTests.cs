@@ -162,6 +162,43 @@ public sealed class ClassificationEngineTests
         Assert.Equal(["Invoice", "Receipt"], r.CandidateClasses);
     }
 
+    // ---- ticked fields rank ahead of keyword-only matches ----
+
+    private static readonly string[] ScannedInvoice =
+        ["INVOICE", "Invoice #: INV-2024-001847", "Date: 12/18/2024", "Due Date: 01/17/2025", "PO Number: PO-2024-56789", "TOTAL DUE: 10260.00", "Tax (8%): 760.00"];
+
+    [Fact]
+    public void A_Custom_Schema_Whose_Fields_Were_Found_Beats_A_Package_That_Matched_Two_Common_Words()
+    {
+        var receipt = Pkg("Receipt", "Receipt Processing", Ratio(0.7, ["receipt", "merchant", "payment method", "total", "tax"]));
+        var custom = Pkg("Other", "ICustom", Ratio(0.5, ["ICustom"], ["Invoice", "Date", "DueDate", "PONumber", "BillTo"]));
+
+        var r = Engine(new StubSource(receipt, custom)).Classify(Doc(ScannedInvoice));
+
+        Assert.Equal("Other", r.DocumentType);
+        Assert.Equal("ICustom", r.MatchedSchema);
+        Assert.Equal(0.8m, r.ClassificationConfidence);
+        Assert.Equal(["Other", "Receipt"], r.CandidateClasses);
+    }
+
+    [Fact]
+    public void A_Few_Found_Fields_Do_Not_Jump_Ahead()
+    {
+        var receipt = Pkg("Receipt", "Receipt Processing", Ratio(0.7, ["receipt", "merchant", "payment method", "total", "tax"]));
+        var custom = Pkg("Other", "ICustom", Ratio(0.2, ["ICustom"], ["Date", "VendorName", "InvoiceNumber", "TotalAmount", "Currency"]));
+
+        Assert.Equal("Receipt", Engine(new StubSource(receipt, custom)).Classify(Doc(ScannedInvoice)).DocumentType);
+    }
+
+    [Fact]
+    public void Between_Packages_That_Both_Found_Their_Fields_The_Score_Still_Decides()
+    {
+        var weaker = Pkg("Receipt", "Receipt Custom", Ratio(0.5, ["nothing here"], ["Date", "DueDate"]));
+        var stronger = Pkg("Other", "ICustom", Ratio(0.5, ["invoice"], ["Invoice", "Date", "DueDate", "PONumber"]));
+
+        Assert.Equal("ICustom", Engine(new StubSource(weaker, stronger)).Classify(Doc(ScannedInvoice)).MatchedSchema);
+    }
+
     // ---- file independence ----
 
     [Theory]

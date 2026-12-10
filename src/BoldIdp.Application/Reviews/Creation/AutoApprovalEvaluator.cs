@@ -9,6 +9,11 @@ public sealed record AutoApprovalResult(bool AutoApprove, IReadOnlyList<string> 
 /// Phase 1 auto approval (S-012). A document is approved when every mandatory field has a value and its confidence is at or above
 /// the field's configured threshold (default 0.90). Nothing else is considered: no business rules, table rules or severity.
 /// Table columns are not evaluated, because a table has many rows and no single value.
+/// <para>
+/// A schema with no mandatory fields is judged on the fields it did find instead: at least one schema field must have a value, and every
+/// field that has one must meet its threshold. Without this, a schema whose fields are all optional approved every document, even with no
+/// values or very low confidence, and no review was ever created for it.
+/// </para>
 /// </summary>
 public static class AutoApprovalEvaluator
 {
@@ -30,8 +35,39 @@ public static class AutoApprovalEvaluator
         }
 
         var reasons = new List<string>();
+        if (!HasRequiredField(schema.Fields))
+        {
+            JudgeFoundFields(schema.Fields, null);
+            return new AutoApprovalResult(reasons.Count == 0, reasons);
+        }
+
         Walk(schema.Fields, null);
         return new AutoApprovalResult(reasons.Count == 0, reasons);
+
+        void JudgeFoundFields(IReadOnlyList<BoldIdp.Domain.SchemaPackages.FieldDefinition> definitions, string? parent)
+        {
+            var found = 0;
+            Judge(definitions, parent);
+            if (found == 0) reasons.Add("No mandatory fields, and no schema field has a value");
+
+            void Judge(IReadOnlyList<BoldIdp.Domain.SchemaPackages.FieldDefinition> defs, string? prefix)
+            {
+                foreach (var def in defs)
+                {
+                    var path = prefix is null ? def.Name : $"{prefix}.{def.Name}";
+                    if (def.DataType == FieldDataType.Table) continue;
+                    if (def.DataType == FieldDataType.Object) { Judge(def.Children, path); continue; }
+                    if (!byName.TryGetValue(path, out var confidence)) continue;
+
+                    found++;
+                    var threshold = def.ConfidenceThreshold is > 0 ? def.ConfidenceThreshold.Value / 100m : DefaultThreshold;
+                    if (confidence < threshold) reasons.Add($"{path}: confidence {confidence:0.##} below {threshold:0.##}");
+                }
+            }
+        }
+
+        static bool HasRequiredField(IReadOnlyList<BoldIdp.Domain.SchemaPackages.FieldDefinition> definitions) =>
+            definitions.Any(d => d.DataType != FieldDataType.Table && (d.DataType == FieldDataType.Object ? HasRequiredField(d.Children) : d.Required));
 
         void Walk(IReadOnlyList<BoldIdp.Domain.SchemaPackages.FieldDefinition> definitions, string? parent)
         {

@@ -133,8 +133,9 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// The label/value pairs of one text object, in line order: a column of labels with its column of values (see <see cref="LabelColumnReader"/>,
     /// e.g. a passport), then every remaining "Label: value" line.
     /// </summary>
-    private static List<(string Name, string Value)> ReadPairs(List<string> lines)
+    private static List<(string Name, string Value)> ReadPairs(List<string> sourceLines)
     {
+        var lines = SplitGluedLabels(sourceLines);
         var pairs = new List<(int Line, string Name, string Value)>();
         var columns = LabelColumnReader.Read(lines);
         var firstColumnLine = columns.ConsumedLines.Count > 0 ? columns.ConsumedLines.Min() : -1;
@@ -164,6 +165,33 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         }
 
         return pairs.OrderBy(p => p.Line).Select(p => (p.Name, p.Value)).ToList();
+    }
+
+    /// <summary>
+    /// On a scan two boxes side by side read as one line: "PO Number: PO-2024-56789 BILL TO:". The trailing label belongs to the next box and
+    /// its value is on the lines below, so it is moved to a line of its own ("PO Number: PO-2024-56789", "BILL TO:").
+    /// </summary>
+    private static List<string> SplitGluedLabels(List<string> lines)
+    {
+        var result = new List<string>(lines.Count);
+        foreach (var line in lines)
+        {
+            var text = line.TrimEnd();
+            var match = TrailingLabel.Match(text);
+            var prefix = match.Success ? text[..match.Index] : string.Empty;
+            var colon = prefix.IndexOf(':');
+            if (match.Success && colon > 0 && prefix[(colon + 1)..].Trim().Length > 0)
+            {
+                result.Add(prefix.TrimEnd());
+                result.Add(match.Value.Trim());
+            }
+            else
+            {
+                result.Add(line);
+            }
+        }
+
+        return result;
     }
 
     private static bool IsMargin(JsonElement pageObject) =>

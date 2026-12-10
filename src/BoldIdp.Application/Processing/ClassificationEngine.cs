@@ -22,6 +22,9 @@ public interface IClassificationEngine
 /// entities, text), never file name, extension, MIME type or upload hint, and never calls an LLM (escalation settings are data).
 /// Every package is scored: ticked fields share 1.0 equally (1.0 / ticked count each), and each matched keyword adds 0.5.
 /// Packages are ranked on the uncapped score; the reported confidence is capped at 1.0. The score is the confidence, and the highest score at or above the threshold wins.
+/// A package whose ticked classification fields were mostly found (at least half) ranks ahead of packages that matched on keywords alone:
+/// fields are the specific evidence, while one or two common words ("total", "tax") are not. Built-in packages tick no fields, so among
+/// them the ranking is unchanged.
 /// Effective threshold = max(package threshold, <see cref="ClassificationOptions.MinConfidence"/>) (D6, D7).
 /// </summary>
 public sealed class RuleBasedClassificationEngine : IClassificationEngine
@@ -44,7 +47,7 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
     {
         var haystack = Normalize(BuildText(extraction));
         var present = PresentFieldKeys(extraction);
-        var scored = new List<(string Type, string Schema, double Score, double Threshold, bool AutoAssign)>();
+        var scored = new List<(string Type, string Schema, double Score, double Threshold, bool AutoAssign, bool FieldsMatched)>();
 
         foreach (var package in _source.GetAll().Where(p => p.Enabled))
         {
@@ -55,12 +58,18 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
             var normalized = VocabularyNormalizer.Normalize(rawType);
             var type = normalized == VocabularyNormalizer.Unknown ? rawType : normalized;
 
-            var score = Score(package.Classifier, haystack, present);
-            scored.Add((type, package.SchemaName, score, ClassifierDefinitionChecks.EffectiveThreshold(package.Classifier.Threshold, _options.MinConfidence), package.Classifier.AutoAssignSchema));
+            var (score, fieldScore) = Score(package.Classifier, haystack, present);
+            scored.Add((type, package.SchemaName, score, ClassifierDefinitionChecks.EffectiveThreshold(package.Classifier.Threshold, _options.MinConfidence), package.Classifier.AutoAssignSchema,
+                fieldScore >= FieldsMatchedShare));
         }
 
-        // Rank on the uncapped score, so a package with more matches beats one that merely reached 1.0. The type name only breaks exact ties.
-        var ranked = scored.Where(s => s.Score > 0).OrderByDescending(s => s.Score).ThenBy(s => s.Type, StringComparer.Ordinal).ToList();
+        // Packages whose ticked fields were mostly found come first. Then rank on the uncapped score, so a package with more matches beats one
+        // that merely reached 1.0. The type name only breaks exact ties.
+        var ranked = scored.Where(s => s.Score > 0)
+            .OrderByDescending(s => s.FieldsMatched)
+            .ThenByDescending(s => s.Score)
+            .ThenBy(s => s.Type, StringComparer.Ordinal)
+            .ToList();
         var winner = ranked.FirstOrDefault(s => s.Score >= s.Threshold - 1e-9);
 
         if (winner == default)
@@ -97,7 +106,11 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
     // The score is not capped here so packages that match more rank higher; only the reported confidence is capped at 1.0.
     private const double KeywordMatchScore = 0.5;
 
-    private static double Score(ClassifierDefinition c, string haystack, HashSet<string> presentFields)
+    /// <summary>Share of ticked fields that must be found for a package to rank ahead of keyword-only matches.</summary>
+    private const double FieldsMatchedShare = 0.5;
+
+    /// <summary>The package's score (fields plus keywords, uncapped) and the share of its ticked fields that were found.</summary>
+    private static (double Score, double FieldScore) Score(ClassifierDefinition c, string haystack, HashSet<string> presentFields)
     {
         var fields = c.ClassificationFields.Where(f => f.Enabled).Select(f => FieldKey(f.FieldName)).Distinct().ToList();
         var keywords = c.Keywords.Select(k => Normalize(k.Term)).Where(k => k.Length > 0).Distinct().ToList();
@@ -105,7 +118,7 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
         var fieldScore = fields.Count == 0 ? 0.0 : (double)fields.Count(presentFields.Contains) / fields.Count;
         var keywordScore = keywords.Count(k => ContainsPhrase(haystack, k)) * KeywordMatchScore;
 
-        return fieldScore + keywordScore;
+        return (fieldScore + keywordScore, fieldScore);
     }
 
     private static string BuildText(NormalizedExtractionResult? e)

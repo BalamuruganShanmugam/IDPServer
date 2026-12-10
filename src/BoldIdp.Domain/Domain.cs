@@ -333,7 +333,20 @@ public sealed class OcrResult
     public decimal ConfidenceScore { get; set; }
 
     public DateTimeOffset ProcessedAtUtc { get; set; }
+
+    /// <summary>
+    /// Each OCR line with its position (image pixels), used during the same processing run to place field highlights on scanned images.
+    /// Not stored: it is not part of the saved OCR result, so the stored format is unchanged.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<OcrTextLine> Lines { get; set; } = [];
 }
+
+/// <summary>
+/// One line read by OCR and its box on the page, in image pixels, with the image's size so the box can be converted to the unit of another
+/// reader of the same page (the data extractor reports points, three quarters of a pixel). The size is null when it could not be read.
+/// </summary>
+public sealed record OcrTextLine(int PageNumber, string Text, decimal X, decimal Y, decimal Width, decimal Height, decimal? ImageWidth = null, decimal? ImageHeight = null);
 
 /// <summary>Where an extraction's fields came from (IDP-EX-003).</summary>
 public enum ExtractionSource
