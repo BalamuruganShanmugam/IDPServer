@@ -111,7 +111,7 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
     /// </summary>
     private IReadOnlyList<OcrTextLine> ReadLines(OCRLayoutResult? layout, (decimal Width, decimal Height)? imageSize)
     {
-        var raw = new List<(int Page, string Text, (decimal A, decimal B, decimal C, decimal D) Box)>();
+        var raw = new List<(int Page, string Text, (decimal A, decimal B, decimal C, decimal D) Box, List<(string Text, (decimal A, decimal B, decimal C, decimal D) Box)> Words)>();
         if (layout?.Pages is null)
         {
             return [];
@@ -135,7 +135,11 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
                     var box = ReadBox(line) ?? Union(words.Select(w => w.Box));
                     if (!string.IsNullOrWhiteSpace(text) && box is { } b)
                     {
-                        raw.Add((pageNumber, text.Trim(), (b.X, b.Y, b.Width, b.Height)));
+                        // The words keep their own boxes, so a highlight can cover just the value's words.
+                        var wordBoxes = words.Where(w => !string.IsNullOrWhiteSpace(w.Text) && w.Box is not null)
+                            .Select(w => (w.Text!.Trim(), (w.Box!.Value.X, w.Box.Value.Y, w.Box.Value.Width, w.Box.Value.Height)))
+                            .ToList();
+                        raw.Add((pageNumber, text.Trim(), (b.X, b.Y, b.Width, b.Height), wordBoxes));
                     }
                 }
             }
@@ -155,12 +159,18 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
         // taller than its distance from the top of the page, which only lines at the very top can be.
         var rightBottom = raw.Count(r => r.Box.D > r.Box.B && r.Box.C > r.Box.A) >= raw.Count * 0.9;
         var result = new List<OcrTextLine>(raw.Count);
-        foreach (var (page, text, (a, b, c, d)) in raw)
+        foreach (var (page, text, (a, b, c, d), wordBoxes) in raw)
         {
             var (width, height) = rightBottom ? (c - a, d - b) : (c, d);
             if (width > 0 && height > 0)
             {
-                result.Add(new OcrTextLine(page, text, a, b, width, height, imageSize?.Width, imageSize?.Height));
+                // Word rectangles use the same convention as the line rectangles of the same layout.
+                var words = wordBoxes
+                    .Select(w => (w.Text, w.Item2.A, w.Item2.B, W: rightBottom ? w.Item2.C - w.Item2.A : w.Item2.C, H: rightBottom ? w.Item2.D - w.Item2.B : w.Item2.D))
+                    .Where(w => w.W > 0 && w.H > 0)
+                    .Select(w => new OcrTextWord(w.Text, w.A, w.B, w.W, w.H))
+                    .ToList();
+                result.Add(new OcrTextLine(page, text, a, b, width, height, imageSize?.Width, imageSize?.Height, words.Count > 0 ? words : null));
             }
         }
 

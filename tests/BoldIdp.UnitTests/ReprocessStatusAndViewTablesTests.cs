@@ -130,7 +130,12 @@ public sealed class ReprocessStatusAndViewTablesTests
         await packages.AddAsync(new SchemaPackage(meta, "Other", "Contract", schema, new ClassifierDefinition(null, null, null, 0.5, null, null), new SchemaDocumentation(), [], []));
 
         var tenant = BoldIdp.Application.TenantGuard.EnsureTenant((Guid?)null);
-        var document = new DocumentContext { Id = Guid.NewGuid(), TenantId = tenant, SchemaName = "Contract", DisplayFileName = "Contract.pdf" };
+        // Ready needs the classification result (type, confidence, schema version), as an auto-approved document has.
+        var document = new DocumentContext
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, SchemaName = "Contract", DisplayFileName = "Contract.pdf",
+            DocumentType = "Other", ClassificationConfidence = 0.95m, SchemaVersion = "1.1"
+        };
         document.TransitionTo(DocumentStatus.Processing);
         document.TransitionTo(DocumentStatus.Ready);
         document.TransitionTo(DocumentStatus.Completed);

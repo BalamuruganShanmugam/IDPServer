@@ -39,9 +39,18 @@ internal static class LayoutTableReader
             result.Add(new LayoutTableField(name, value, rect, shape));
         }
 
-        // Pass 1: "Label: value" lines inside any cell (single or aggregated multi-line cells).
+        // Pass 1: "Label: value" lines inside any cell (single or aggregated multi-line cells). A cell just right of a "Label:" cell is that
+        // label's value and is left to pass 2, even when it holds a colon itself: on a contract the value cell "NDA-2024-7756 Effective Date:
+        // 11/15/2024" was read as a field named "Nda-2024-7756 effective date" and "Contract No:" lost its value. The value is split later.
+        var valueCells = cells.GroupBy(c => c.Row)
+            .SelectMany(g =>
+            {
+                var row = KeepDistinct(g.OrderBy(c => c.Col).ToList());
+                return row.Where((c, i) => i > 0 && row[i - 1].IsSingleLine && row[i - 1].Lines[0].TrimEnd().EndsWith(':'));
+            })
+            .ToHashSet();
         var consumed = new HashSet<Cell>();
-        foreach (var cell in cells)
+        foreach (var cell in cells.Where(c => !valueCells.Contains(c)))
         {
             foreach (var line in cell.Lines)
             {

@@ -4,13 +4,22 @@ using BoldIdp.Domain;
 namespace BoldIdp.Application.Extraction;
 
 /// <summary>
-/// Narrows a field's highlight to the OCR line(s) that hold its value. On a scanned image the extractor can return the whole body of the page as
-/// one block (an invoice came back as a single "Chart" object with no line positions), so every field found in it got the block's box and the
-/// viewer highlighted most of the page. OCR reads the same image line by line with positions; this finds, inside the field's block, the line
-/// whose text contains the field's value (preferring one that also holds its label), or for a value made of several parts ("Acme Corporation,
-/// 456 Business Blvd, New York, NY 10001") one line per part, and uses their combined box. A table cell gets the line of its row (the line that
-/// holds all of that row's values). OCR boxes are in image pixels and are scaled to the extractor's page size (it reports points, three quarters
-/// of a pixel); without both sizes nothing is changed. A field whose block is a single line, or whose value is not found, keeps its box. Pure.
+/// Narrows a field's highlight to the words (or, without word boxes, the OCR line(s)) that hold its value. On a scanned image the extractor can
+/// return the whole body of the page as one block (an invoice came back as a single "Chart" object with no line positions), so every field found
+/// in it got the block's box and the viewer highlighted most of the page; a form laid out as a table gives each value its whole cell, which is
+/// much wider than the text. The lines come from OCR (a scan) or from the PDF's own text layer (a PDF), with their words' boxes when known.
+/// <para>
+/// With word boxes, the highlight becomes the words inside the field's box whose text is the value: one run of words, or a run across the
+/// following lines for a value that wraps. When the value occurs more than once in the box, the occurrence on the label's line (or on the line
+/// below the label, for a label printed above its value) is used; a short value (under four letters and digits) with no such anchor is not
+/// placed by its words but by the line matching below, as before. Without word boxes the earlier line matching is used: inside the field's block, the line whose text contains the
+/// value (preferring one that also holds its label), or for a value made of several parts ("Acme Corporation, 456 Business Blvd, New York, NY
+/// 10001") one line per part. A table cell gets its own words, on the line of its row (the line that holds all of that row's values).
+/// </para>
+/// <para>
+/// Boxes are scaled to the extractor's page size (OCR reports image pixels, the extractor points; a PDF text layer is already in points); without
+/// both sizes nothing is changed. A field whose value is not found keeps its box. Pure.
+/// </para>
 /// </summary>
 public static class OcrLineLocator
 {
@@ -37,17 +46,31 @@ public static class OcrLineLocator
 
             // OCR measures in image pixels; the extractor's boxes use the page size it reports. Without both sizes the units cannot be matched,
             // so the field keeps its box rather than getting one in the wrong place.
-            var inside = lines.Where(l => l.PageNumber == location.PageNumber)
+            var pageLines = lines.Where(l => l.PageNumber == location.PageNumber)
                 .Select(l => ToPageUnits(l, location))
-                .Where(l => l is not null && IsInside(l, location))
+                .Where(l => l is not null)
                 .Select(l => l!)
+                .OrderBy(l => l.Y).ThenBy(l => l.X)
                 .ToList();
+            rowOf.TryGetValue(i, out var rowValues);
+            if (MatchWords(field, rowValues, location, pageLines) is { } words)
+            {
+                location.X = words.X;
+                location.Y = words.Y;
+                location.Width = words.Width;
+                location.Height = words.Height;
+                field.LocationMetadata = JsonSerializer.Serialize(location);
+                refined++;
+                continue;
+            }
+
+            var inside = pageLines.Where(l => IsInside(l, location)).ToList();
             if (inside.Count < 2)
             {
                 continue;
             }
 
-            var match = rowOf.TryGetValue(i, out var rowValues) ? MatchRow(rowValues, inside) : MatchField(field, inside);
+            var match = rowValues is not null ? MatchRow(rowValues, inside) : MatchField(field, inside);
             if (match is null || match.Count == 0)
             {
                 continue;
@@ -65,6 +88,124 @@ public static class OcrLineLocator
 
         return refined;
     }
+
+    /// <summary>Shortest value (in letters and digits) that is placed without its label's line to anchor it.</summary>
+    private const int MinUnanchoredKeyLength = 4;
+
+    private sealed record PlacedWord(int Line, string Key, decimal X, decimal Y, decimal Width, decimal Height);
+
+    /// <summary>
+    /// The box of the words inside the field's box that spell its value, or null when the lines have no word boxes or the value is not found.
+    /// For a table cell, a run on its row's line is preferred.
+    /// </summary>
+    private static (decimal X, decimal Y, decimal Width, decimal Height)? MatchWords(ExtractedField field, IReadOnlyList<string>? rowValues, LocationMetadata location, List<OcrTextLine> pageLines)
+    {
+        var value = Key(field.Value);
+        if (value.Length == 0 || pageLines.All(l => l.Words is not { Count: > 0 }))
+        {
+            return null;
+        }
+
+        var words = new List<PlacedWord>();
+        for (var l = 0; l < pageLines.Count; l++)
+        {
+            foreach (var word in pageLines[l].Words ?? [])
+            {
+                var placed = new PlacedWord(l, Key(word.Text), word.X, word.Y, word.Width, word.Height);
+                if (placed.Key.Length > 0 && IsInside(placed.X, placed.Y, placed.Width, placed.Height, location))
+                {
+                    words.Add(placed);
+                }
+            }
+        }
+
+        var runs = Runs(words, value);
+        if (runs.Count == 0)
+        {
+            return null;
+        }
+
+        (int Start, int End)? chosen = null;
+        if (rowValues is not null)
+        {
+            var row = rowValues.Select(Key).Where(k => k.Length > 0).ToList();
+            chosen = runs.Cast<(int Start, int End)?>().FirstOrDefault(r => row.All(k => Key(pageLines[words[r!.Value.Start].Line].Text).Contains(k, StringComparison.Ordinal)));
+        }
+
+        if (chosen is null)
+        {
+            var label = Key(field.SourceLabel ?? field.Name);
+            var anchored = label.Length == 0 ? new List<(int Start, int End)>() : runs.Where(r => Anchored(words[r.Start].Line, label, pageLines)).ToList();
+            if (anchored.Count > 0)
+            {
+                chosen = anchored[0];
+            }
+            else if (runs.Count == 1 || value.Length >= MinUnanchoredKeyLength)
+            {
+                chosen = runs[0];
+            }
+        }
+
+        if (chosen is not { } run)
+        {
+            return null;
+        }
+
+        var span = words.Skip(run.Start).Take(run.End - run.Start + 1).ToList();
+        var left = span.Min(w => w.X);
+        var top = span.Min(w => w.Y);
+        return (left, top, span.Max(w => w.X + w.Width) - left, span.Max(w => w.Y + w.Height) - top);
+    }
+
+    /// <summary>
+    /// Every shortest run of consecutive words (in reading order, across lines) whose letters and digits contain the value's: it starts at a
+    /// word the value needs and ends at the first word that completes it.
+    /// </summary>
+    private static List<(int Start, int End)> Runs(List<PlacedWord> words, string value)
+    {
+        var runs = new List<(int Start, int End)>();
+        for (var start = 0; start < words.Count; start++)
+        {
+            var text = string.Empty;
+            for (var end = start; end < words.Count; end++)
+            {
+                text += words[end].Key;
+                if (text.Contains(value, StringComparison.Ordinal))
+                {
+                    // Shortest: the run must need its first word too.
+                    if (!text[words[start].Key.Length..].Contains(value, StringComparison.Ordinal))
+                    {
+                        runs.Add((start, end));
+                    }
+
+                    break;
+                }
+
+                // Stop once the run is longer than the value plus one word on each side could explain.
+                if (text.Length > value.Length + words[start].Key.Length + words[end].Key.Length)
+                {
+                    break;
+                }
+            }
+        }
+
+        return runs;
+    }
+
+    /// <summary>The label is on the run's line, or on the line just above it (a label printed over its value).</summary>
+    private static bool Anchored(int line, string label, List<OcrTextLine> lines)
+    {
+        if (Key(lines[line].Text).Contains(label, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var above = lines.Take(line).Where(l => l.Y + l.Height <= lines[line].Y + 1m && Overlap(l, lines[line]))
+            .OrderByDescending(l => l.Y).FirstOrDefault();
+        return above is not null && Key(above.Text).Contains(label, StringComparison.Ordinal);
+    }
+
+    private static bool Overlap(OcrTextLine a, OcrTextLine b) => a.X < b.X + b.Width && b.X < a.X + a.Width;
 
     private static List<OcrTextLine>? MatchField(ExtractedField field, List<OcrTextLine> lines)
     {
@@ -167,13 +308,16 @@ public static class OcrLineLocator
 
         var sx = location.PageWidth.Value / line.ImageWidth.Value;
         var sy = location.PageHeight.Value / line.ImageHeight.Value;
-        return line with { X = line.X * sx, Y = line.Y * sy, Width = line.Width * sx, Height = line.Height * sy };
+        var words = line.Words?.Select(w => w with { X = w.X * sx, Y = w.Y * sy, Width = w.Width * sx, Height = w.Height * sy }).ToList();
+        return line with { X = line.X * sx, Y = line.Y * sy, Width = line.Width * sx, Height = line.Height * sy, Words = words };
     }
 
-    private static bool IsInside(OcrTextLine line, LocationMetadata block)
+    private static bool IsInside(OcrTextLine line, LocationMetadata block) => IsInside(line.X, line.Y, line.Width, line.Height, block);
+
+    private static bool IsInside(decimal x, decimal y, decimal width, decimal height, LocationMetadata block)
     {
-        var centreX = line.X + (line.Width / 2);
-        var centreY = line.Y + (line.Height / 2);
+        var centreX = x + (width / 2);
+        var centreY = y + (height / 2);
         return centreX >= block.X - Tolerance && centreX <= block.X + block.Width + Tolerance
             && centreY >= block.Y - Tolerance && centreY <= block.Y + block.Height + Tolerance;
     }

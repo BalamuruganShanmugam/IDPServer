@@ -558,8 +558,12 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
             if (_layoutFieldExtractor.CanExtract(doc.RootElement))
             {
                 fields.AddRange(_layoutFieldExtractor.Extract(doc.RootElement, providerName));
-                // Scans: a field found inside a large block gets the box of the OCR line(s) holding its value instead of the whole block.
-                var narrowed = OcrLineLocator.Refine(fields, document.OcrResult?.Lines);
+                // A field found inside a large block (or a wide table cell) gets the box of the words holding its value instead: the OCR lines of a
+                // scan, or the PDF's own text layer when the document is a PDF and was not OCR'd.
+                var positionedLines = document.OcrResult?.Lines is { Count: > 0 } ocrLines
+                    ? ocrLines
+                    : PdfTextLayerReader.Read(document.ContentBytes ?? [], _logger);
+                var narrowed = OcrLineLocator.Refine(fields, positionedLines);
                 if (narrowed > 0)
                 {
                     _logger.LogInformation("Narrowed the highlight of {Count} field(s) to their OCR lines for DocumentId={DocumentId}", narrowed, document.Id);
@@ -814,18 +818,13 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
     private static IReadOnlyCollection<ExtractedField> ParseBusinessFieldsFromText(DocumentContext document, string text, string source)
     {
         var fields = new List<ExtractedField>();
-        var lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        foreach (var line in lines)
+        // The same line reading as the extractor's text objects, so a fallback result is not worse than a real one: two boxes on one line
+        // ("Contract No: NDA-2024-7756 Effective Date: 11/15/2024") are two fields, blanks and label-only values give none, wrapped values continue.
+        foreach (var (pairName, pairValue) in SyncfusionLayoutFieldExtractor.ReadTextPairs(text))
         {
-            var colonIndex = line.IndexOf(':');
-            if (colonIndex <= 0)
-            {
-                continue;
-            }
-
-            var name = NormalizeFieldNameHint(line[..colonIndex].Trim());
-            var value = NormalizeFieldValue(line[(colonIndex + 1)..].Trim());
+            var name = NormalizeFieldNameHint(pairName);
+            var value = NormalizeFieldValue(pairValue);
             if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(value))
             {
                 continue;

@@ -51,6 +51,8 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             // Body text blocks in page order, for item tables that came back as plain lines (scanned images); used only when the page has no Table object.
             var bodyBlocks = new List<(decimal Top, decimal Left, int Order, string[] Lines, decimal Confidence, string? Location)>();
             var pageHasTable = false;
+            // Single-line objects that gave exactly one field, with that field's index: its value may wrap onto the line object below.
+            var singleLineFields = new List<(int FieldIndex, decimal[] Bounds)>();
             foreach (var pageObject in pageObjects.EnumerateArray())
             {
                 if (IsTable(pageObject))
@@ -81,14 +83,22 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                 }
 
                 var serializedLocation = locationMetadata is null ? null : JsonSerializer.Serialize(locationMetadata);
-                if (!IsMargin(pageObject))
+                if (!IsMargin(pageObject) && !IsNumberObject(pageObject))
                 {
                     bodyBlocks.Add((bounds?[1] ?? decimal.MaxValue, bounds?[0] ?? decimal.MaxValue, bodyBlocks.Count, SplitText(text).ToArray(), confidence, serializedLocation));
                 }
 
                 var producedField = false;
+                var firstField = pageFields.Count;
+                var numberObject = IsNumberObject(pageObject);
                 foreach (var (fieldName, fieldValue) in ReadPairs(SplitText(text).ToList()))
                 {
+                    // A page number ("Page: 1") is page furniture, not a field.
+                    if (numberObject && PageNumberLabel.IsMatch(fieldName))
+                    {
+                        continue;
+                    }
+
                     producedField = true;
                     // The extractor reports a line again inside any larger block that covers it. The same name and value at an overlapping position is one
                     // observation; the same name and value somewhere else on the page, or a different value, is a separate field and is kept.
@@ -114,32 +124,50 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                 }
 
 
-                if (!producedField && bounds is not null && IsPlainText(pageObject) && !text.Contains('\n') && !text.Contains('\r'))
+                var singleLine = !text.Contains('\n') && !text.Contains('\r');
+                if (!producedField && bounds is not null && IsPlainText(pageObject) && singleLine)
                 {
                     colonLess.Add((text.Trim(), bounds, confidence));
                 }
+                else if (producedField && bounds is not null && singleLine && pageFields.Count == firstField + 1 && IsPlainText(pageObject))
+                {
+                    singleLineFields.Add((firstField, bounds));
+                }
             }
 
+            ContinueIntoLinesBelow(pageFields, singleLineFields, colonLess);
+            pageFields.AddRange(StackedLabelReader.Read(colonLess, pageNumber, pageWidth, pageHeight, source, TryPair, out var stacked));
+            colonLess.RemoveAll(c => stacked.Contains(c.Bounds));
             pageFields.AddRange(PairSplitLabels(colonLess, pageNumber, pageWidth, pageHeight, source));
             pageFields.AddRange(ReadTextLines(bodyBlocks, !pageHasTable, pageNumber, source, pageFields));
 
-            fields.AddRange(pageFields);
+            fields.AddRange(SplitGluedValues(pageFields));
         }
 
         return fields;
     }
 
     /// <summary>
-    /// The label/value pairs of one text object, in line order: a column of labels with its column of values (see <see cref="LabelColumnReader"/>,
-    /// e.g. a passport), then every remaining "Label: value" line.
+    /// The label/value pairs of plain text (OCR text when the extractor gave nothing), read exactly as the lines of one text object are: side-by-
+    /// side boxes split, columns of labels paired with their values, wrapped values continued, blanks and label-only values left out.
     /// </summary>
-    /// <summary>The label/value pairs in plain text lines, read exactly as the lines of an extracted text object (used for OCR lines).</summary>
+    public static IReadOnlyList<(string Name, string Value)> ReadTextPairs(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? [] : ReadPairs(SplitText(text).ToList());
+
+    /// <summary>
+    /// The label/value pairs in plain text lines (OCR lines), read exactly as the lines of an extracted text object, including the clean-up of
+    /// fill-in lines ("Phone:______ Email:______" gives no field).
+    /// </summary>
     public static IReadOnlyList<(string Name, string Value)> ReadLinePairs(IReadOnlyList<string> lines)
     {
         ArgumentNullException.ThrowIfNull(lines);
-        return ReadPairs(lines.Where(l => !string.IsNullOrWhiteSpace(l)).ToList());
+        return ReadPairs(lines.SelectMany(SplitText).ToList());
     }
 
+    /// <summary>
+    /// The label/value pairs of one text object, in line order: a column of labels with its column of values (see <see cref="LabelColumnReader"/>,
+    /// e.g. a passport), then every remaining "Label: value" line.
+    /// </summary>
     private static List<(string Name, string Value)> ReadPairs(List<string> sourceLines)
     {
         var lines = SplitGluedLabels(sourceLines);
@@ -154,24 +182,73 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             }
         }
 
+        var continued = new HashSet<int>();
         for (var i = 0; i < lines.Count; i++)
         {
-            if (columns.ConsumedLines.Contains(i))
+            if (columns.ConsumedLines.Contains(i) || continued.Contains(i))
             {
                 continue;
             }
 
             // Boxes side by side on one line ("SSN: 456-78-9123 Employer: TechCore Solutions") are separate pairs.
-            foreach (var segment in InlinePairSplitter.Split(lines[i]))
+            var segments = InlinePairSplitter.Split(lines[i]);
+            for (var s = 0; s < segments.Count; s++)
             {
-                if (TryExtractField(segment, out var name, out var value))
+                if (!TryExtractField(segments[s], out var name, out var value))
                 {
-                    pairs.Add((i, name, value));
+                    continue;
                 }
+
+                // The last pair of a line can wrap onto the lines below ("DEPOSIT: A security deposit ... This" / "deposit shall be held ...").
+                if (s == segments.Count - 1)
+                {
+                    for (var j = i + 1; j < lines.Count && j <= i + MaxContinuationLines && !columns.ConsumedLines.Contains(j) && IsContinuation(value, lines, j); j++)
+                    {
+                        value = NormalizeValue(value + " " + lines[j]);
+                        continued.Add(j);
+                    }
+                }
+
+                pairs.Add((i, name, value));
             }
         }
 
         return pairs.OrderBy(p => p.Line).Select(p => (p.Name, p.Value)).ToList();
+    }
+
+    /// <summary>Most lines a wrapped value is continued over.</summary>
+    private const int MaxContinuationLines = 3;
+
+    /// <summary>
+    /// Whether <paramref name="lines"/>[<paramref name="index"/>] carries on the value above it. It does when it is not a "Label: value" line
+    /// of its own, a capitalised heading, a total line or the start of an item table, and either the value ends mid-phrase (a comma, a hyphen,
+    /// an ampersand: "45 Lake View Street," / "Bengaluru, Karnataka 560001") or the line starts in lower case after a value that does not end a
+    /// sentence ("... prior to move-in. This" / "deposit shall be held ..."). A new line starting with a capital after a complete value is a
+    /// new item and is left alone.
+    /// </summary>
+    private static bool IsContinuation(string value, IReadOnlyList<string> lines, int index)
+    {
+        var next = lines[index].Trim();
+        if (next.Length == 0 || !next.Any(char.IsLetterOrDigit) || TryExtractField(next, out _, out _)
+            || LayoutTableReader.FooterLabel.IsMatch(next) || TextTableReader.StartsTable(lines, index))
+        {
+            return false;
+        }
+
+        var current = value.TrimEnd();
+        if (current.Length == 0)
+        {
+            return false;
+        }
+
+        var last = current[^1];
+        if (last is ',' or '-' or '&')
+        {
+            // A capitalised "Label:" alone is the next field's heading, not the rest of this value.
+            return !(next.EndsWith(':') && char.IsUpper(next[0]));
+        }
+
+        return char.IsLower(next[0]) && last is not ('.' or '!' or '?' or ':' or ';');
     }
 
     /// <summary>
@@ -293,10 +370,22 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         TryGetStringProperty(pageObject, out var type, "Type", "type") && string.Equals(type, "Table", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Object types that never carry a "Label: value" line: pictures, barcodes, form controls and page numbers (<c>Number</c>, e.g. "page 1 of 2").
-    /// Tables are read separately.
+    /// Object types that never carry a "Label: value" line: pictures, barcodes and form controls. Tables are read separately.
+    /// <para>
+    /// <c>Number</c> is read: the layout model gives that type to page numbers ("page 1 of 2", which has no colon and so gives no field), but also
+    /// to short lines that are mostly a number, such as "ID Number: ID-2026-001245" or "Time of Incident: 10:30AM", which were lost when the
+    /// type was skipped. It is never paired, read as a table row or as an amount line (see <see cref="NotPairableTypes"/>).
+    /// </para>
     /// </summary>
-    private static readonly string[] NonTextTypes = ["Image", "Barcode", "Table", "Number", "Checkbox", "RadioButton", "Signature", "TextArea"];
+    private static readonly string[] NonTextTypes = ["Image", "Barcode", "Table", "Checkbox", "RadioButton", "Signature", "TextArea"];
+
+    /// <summary>Labels of a page number: "Page", "Pg", "Page No", "Page Number", "Sheet".</summary>
+    private static readonly System.Text.RegularExpressions.Regex PageNumberLabel = new(@"^\s*(page|pg|sheet)(\s*(no\.?|number|#))?\s*$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>Page numbers and objects classed with them: read for "Label: value" lines only, a page number's own label excepted.</summary>
+    private static bool IsNumberObject(JsonElement pageObject) =>
+        TryGetStringProperty(pageObject, out var type, "Type", "type") && string.Equals(type, "Number", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Any object with text can carry a "Label: value" line. Real output uses <c>Text</c> for body lines, <c>Paragraph title</c> for headings and
@@ -315,7 +404,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     }
 
     /// <summary>Page furniture that is never half of a label/value pair split over two objects: margin text and headings.</summary>
-    private static readonly string[] NotPairableTypes = [.. MarginTypes, "Paragraph title"];
+    private static readonly string[] NotPairableTypes = [.. MarginTypes, "Paragraph title", "Number"];
 
     private void ReadTable(JsonElement table, int pageNumber, decimal? pageWidth, decimal? pageHeight, string source, List<ExtractedField> into)
     {
@@ -357,6 +446,99 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         IsTextBearingObject(pageObject)
         && TryGetStringProperty(pageObject, out var type, "Type", "type")
         && !NotPairableTypes.Any(t => string.Equals(type, t, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// A value that wraps onto the next line when each line is its own text object ("DEPOSIT: A security deposit ... This" over "deposit shall
+    /// be held ..."): the line object directly below (starting at the same left edge, about one line lower, of a similar size, and with no field
+    /// of its own) is added to the value when <see cref="IsContinuation"/> says it carries the value on. Up to <see cref="MaxContinuationLines"/>
+    /// lines; the highlight grows to cover them. The lines used are no longer paired as labels.
+    /// </summary>
+    private static void ContinueIntoLinesBelow(List<ExtractedField> pageFields, List<(int FieldIndex, decimal[] Bounds)> singleLineFields,
+        List<(string Text, decimal[] Bounds, decimal Confidence)> colonLess)
+    {
+        foreach (var (fieldIndex, start) in singleLineFields)
+        {
+            var field = pageFields[fieldIndex];
+            var box = start;
+            for (var n = 0; n < MaxContinuationLines; n++)
+            {
+                var height = box[3] / (n + 1);
+                var bottom = box[1] + box[3];
+                var below = colonLess
+                    .Where(c => Math.Abs(c.Bounds[0] - start[0]) <= height * 2
+                                && c.Bounds[1] >= bottom - height * 0.3m && c.Bounds[1] <= bottom + height * 1.2m
+                                && c.Bounds[3] <= height * 1.5m && c.Bounds[3] >= height * 0.6m)
+                    .OrderBy(c => c.Bounds[1])
+                    .FirstOrDefault();
+                if (below.Text is null || !IsContinuation(field.Value, [field.Value, below.Text], 1))
+                {
+                    break;
+                }
+
+                field.Value = NormalizeValue(field.Value + " " + below.Text);
+                colonLess.Remove(below);
+                var left = Math.Min(box[0], below.Bounds[0]);
+                var top = Math.Min(box[1], below.Bounds[1]);
+                box = [left, top, Math.Max(box[0] + box[2], below.Bounds[0] + below.Bounds[2]) - left, Math.Max(box[1] + box[3], below.Bounds[1] + below.Bounds[3]) - top];
+                if (field.LocationMetadata is not null && JsonSerializer.Deserialize<LocationMetadata>(field.LocationMetadata) is { } location)
+                {
+                    var right = Math.Max(location.X + location.Width, below.Bounds[0] + below.Bounds[2]);
+                    var lower = Math.Max(location.Y + location.Height, below.Bounds[1] + below.Bounds[3]);
+                    location.X = Math.Min(location.X, below.Bounds[0]);
+                    location.Width = right - location.X;
+                    location.Height = lower - location.Y;
+                    field.LocationMetadata = JsonSerializer.Serialize(location);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A value that still holds the next box's "Label: value" ("NDA-2024-7756 Effective Date: 11/15/2024"), whichever reader produced it: a
+    /// table cell beside its label, a column of labels beside a column of values, or two objects on one line. Lines are split as they are read,
+    /// but these readers take a value whole, so the next box's field was lost inside it. The value is cut before the label, and the label and
+    /// its value become a field of their own with the same page, confidence and position (narrowed to its own words later). Grid cells are
+    /// left alone. See <see cref="InlinePairSplitter"/> for what counts as a label.
+    /// </summary>
+    private static List<ExtractedField> SplitGluedValues(List<ExtractedField> fields)
+    {
+        var result = new List<ExtractedField>(fields.Count);
+        foreach (var field in fields)
+        {
+            var segments = field.TableId is null && field.Value.Contains(':') ? InlinePairSplitter.Split("X: " + field.Value) : Array.Empty<string>();
+            if (segments.Count < 2)
+            {
+                result.Add(field);
+                continue;
+            }
+
+            var head = NormalizeValue(segments[0][2..]);
+            if (!IsNoise(field.Name, head))
+            {
+                field.Value = head;
+                result.Add(field);
+            }
+
+            foreach (var segment in segments.Skip(1))
+            {
+                if (TryExtractField(segment, out var name, out var value))
+                {
+                    result.Add(new ExtractedField
+                    {
+                        Name = name,
+                        Value = value,
+                        Confidence = field.Confidence,
+                        PageNumber = field.PageNumber,
+                        Source = field.Source,
+                        LocationMetadata = field.LocationMetadata,
+                        ConfidenceSource = field.ConfidenceSource
+                    });
+                }
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// Some documents give a label and its value as two separate text objects on one line ("Merchant" ... "Fresh Mart"), and the extractor may list the
@@ -602,13 +784,19 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         return false;
     }
 
+    /// <summary>
+    /// The lines of a text, trimmed. Fill-in lines of a form ("Phone:______ Email:______", "made on ___/___/____") become a space: they hold
+    /// nothing, and left in they glue the next label onto a value. A single underscore ("user_id") is kept.
+    /// </summary>
     private static IEnumerable<string> SplitText(string text)
     {
         return text
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(line => line.Trim())
+            .Select(line => FillInLine.Replace(line, " ").Trim())
             .Where(line => !string.IsNullOrWhiteSpace(line));
     }
+
+    private static readonly System.Text.RegularExpressions.Regex FillInLine = new("_{2,}", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private static bool TryExtractField(string text, out string fieldName, out string fieldValue)
     {
@@ -629,7 +817,8 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         var name = NormalizeLabel(text[..separatorIndex]);
         var value = StripTrailingLabel(NormalizeValue(text[(separatorIndex + 1)..]));
 
-        if (IsNoise(name, value))
+        // "Phone: Email:" on a blank form: the only text after the label is the next label, so this field has no value.
+        if (IsNoise(name, value) || IsOnlyLabel(value))
         {
             return false;
         }
@@ -639,8 +828,14 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         return true;
     }
 
+    /// <summary>
+    /// A heading glued onto the end of a line: up to 31 characters of words that each start with a capital letter ("BILL TO:", "Ship To:",
+    /// "Date of Birth:"; small joining words such as "of" and "to" allowed). A sentence that happens to end in a colon ("In case of emergency,
+    /// please provide a contact:", "paid to the Landlord via:") is not a heading: it is part of the value, which a lowercase word shows.
+    /// </summary>
     private static readonly System.Text.RegularExpressions.Regex TrailingLabel = new(
-        @"\s+\p{L}[\p{L} .&/#-]{0,30}:$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"\s+(?=\S.{0,30}:$)\p{Lu}[\p{L}.&/#-]*(?:\s+(?:\p{Lu}[\p{L}.&/#-]*|of|to|and|for|&|/))*\s*:$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>
     /// Removes a label with no value of its own that a side-by-side box glued onto the end of a value: on a scan, "PO Number: PO-2024-56789"
@@ -652,9 +847,23 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         return stripped.Length > 0 ? stripped : value;
     }
 
+    /// <summary>"Email:" alone: a short label ending in its colon, with nothing after it.</summary>
+    private static bool IsOnlyLabel(string value)
+    {
+        var text = value.Trim();
+        return text.Length >= 2 && text.EndsWith(':') && text.Count(c => c == ':') == 1 && text.Length <= 41 && text.Any(char.IsLetter);
+    }
+
+    /// <summary>
+    /// A blank of a form that was not filled in: fill-in lines, date slashes and trailing punctuation only ("______", "___/___/____", "/ /",
+    /// "____."), no letter or digit. A dash alone ("-", "—") is a written answer meaning "none" and is kept.
+    /// </summary>
+    private static bool IsBlank(string value) =>
+        !value.Any(char.IsLetterOrDigit) && value.All(c => c is '_' or '/' or '.' or ',' or ';' or ':' || char.IsWhiteSpace(c));
+
     private static bool IsNoise(string fieldName, string fieldValue)
     {
-        if (string.IsNullOrWhiteSpace(fieldName) || string.IsNullOrWhiteSpace(fieldValue))
+        if (string.IsNullOrWhiteSpace(fieldName) || string.IsNullOrWhiteSpace(fieldValue) || IsBlank(fieldValue))
         {
             return true;
         }

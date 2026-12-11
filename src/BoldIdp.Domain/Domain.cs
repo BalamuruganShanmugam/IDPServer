@@ -345,8 +345,17 @@ public sealed class OcrResult
 /// <summary>
 /// One line read by OCR and its box on the page, in image pixels, with the image's size so the box can be converted to the unit of another
 /// reader of the same page (the data extractor reports points, three quarters of a pixel). The size is null when it could not be read.
+/// <para>
+/// The same shape carries a PDF's own text lines (from its text layer, in points, with the page size in points as the "image" size), so a
+/// field on a PDF is highlighted as precisely as one on a scan. <see cref="Words"/> holds the line's words with their boxes, in the line's
+/// unit, when the reader gave them; a highlight is then narrowed to the words of the value rather than the whole line.
+/// </para>
 /// </summary>
-public sealed record OcrTextLine(int PageNumber, string Text, decimal X, decimal Y, decimal Width, decimal Height, decimal? ImageWidth = null, decimal? ImageHeight = null);
+public sealed record OcrTextLine(int PageNumber, string Text, decimal X, decimal Y, decimal Width, decimal Height, decimal? ImageWidth = null, decimal? ImageHeight = null,
+    IReadOnlyList<OcrTextWord>? Words = null);
+
+/// <summary>One word of an <see cref="OcrTextLine"/> and its box, in the same unit as the line.</summary>
+public sealed record OcrTextWord(string Text, decimal X, decimal Y, decimal Width, decimal Height);
 
 /// <summary>Where an extraction's fields came from (IDP-EX-003).</summary>
 public enum ExtractionSource
