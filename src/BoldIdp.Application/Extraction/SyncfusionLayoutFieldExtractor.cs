@@ -133,6 +133,13 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// The label/value pairs of one text object, in line order: a column of labels with its column of values (see <see cref="LabelColumnReader"/>,
     /// e.g. a passport), then every remaining "Label: value" line.
     /// </summary>
+    /// <summary>The label/value pairs in plain text lines, read exactly as the lines of an extracted text object (used for OCR lines).</summary>
+    public static IReadOnlyList<(string Name, string Value)> ReadLinePairs(IReadOnlyList<string> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        return ReadPairs(lines.Where(l => !string.IsNullOrWhiteSpace(l)).ToList());
+    }
+
     private static List<(string Name, string Value)> ReadPairs(List<string> sourceLines)
     {
         var lines = SplitGluedLabels(sourceLines);

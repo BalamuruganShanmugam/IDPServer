@@ -102,11 +102,11 @@ internal static class LayoutTableReader
                     continue;
                 }
 
-                foreach (var (head, cell) in AlignToHeader(header, row))
+                foreach (var (head, text, rect) in SplitMergedCells(header, AlignToHeader(header, row)))
                 {
-                    if (tryPair(normalizeLabel(head.Text), cell.Text) is { } pair)
+                    if (tryPair(normalizeLabel(head.Text), text) is { } pair)
                     {
-                        Add(pair.Name, pair.Value, cell.Rect, GridShape);
+                        Add(pair.Name, pair.Value, rect, GridShape);
                     }
                 }
             }
@@ -144,10 +144,88 @@ internal static class LayoutTableReader
 
         foreach (var cell in row)
         {
-            var head = header.FirstOrDefault(h => h.Col == cell.Col)
+            // Position first: a scan can give a merged cell the column number of its neighbour (insurance_claim_02: "$1,200.00 $1,100.00"
+            // came back as column 0, under Item / Damage, though it sits under Claimed and Approved). The header the cell overlaps most is its
+            // column; the column number is used only when there are no boxes to compare.
+            var head = MostOverlapped(header, cell)
+                ?? header.FirstOrDefault(h => h.Col == cell.Col)
                 ?? header.FirstOrDefault(h => cell.Col > h.Col && cell.Col < h.Col + Math.Max(1, h.ColSpan));
             if (head is not null) yield return (head, cell);
         }
+    }
+
+    /// <summary>The header cell whose horizontal extent overlaps <paramref name="cell"/> the most, or null without boxes or overlap.</summary>
+    private static Cell? MostOverlapped(List<Cell> header, Cell cell)
+    {
+        if (cell.Rect is not { } r) return null;
+        Cell? best = null;
+        var bestOverlap = 0m;
+        foreach (var h in header)
+        {
+            if (h.Rect is not { } hr) continue;
+            var overlap = Math.Min(r[0] + r[2], hr[0] + hr[2]) - Math.Max(r[0], hr[0]);
+            if (overlap > bestOverlap)
+            {
+                best = h;
+                bestOverlap = overlap;
+            }
+        }
+
+        return best;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex NumericToken = new(
+        @"^\(?[-+]?(?:[$€£₹¥])?[-+]?\d[\d,]*(?:\.\d+)?%?\)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>
+    /// A scan can merge neighbouring cells into one: on an insurance claim the first row's Claimed and Approved amounts came back as one cell
+    /// "$1,450.00 $1,450.00" whose box covers both columns, with no Approved cell. Left as is, the Approved column was one value short and every
+    /// later Approved value moved up a row. A cell whose box covers the centres of two or more header cells is split across them when its text
+    /// is one value per column: all numbers, or leading text followed by one number per remaining column. Anything else is kept as one cell.
+    /// A header already filled by its own cell in the row keeps that cell. Each split part gets the box of its column within the cell's row.
+    /// </summary>
+    private static IEnumerable<(Cell Head, string Text, decimal[]? Rect)> SplitMergedCells(List<Cell> header, IEnumerable<(Cell Head, Cell Cell)> aligned)
+    {
+        var pairs = aligned.ToList();
+        var filled = pairs.Select(p => p.Head).ToHashSet();
+        var result = new List<(Cell Head, string Text, decimal[]? Rect)>();
+        foreach (var (head, cell) in pairs)
+        {
+            var spanned = cell.Rect is { } r
+                ? header.Where(h => h.Rect is { } hr && hr[0] + (hr[2] / 2) >= r[0] && hr[0] + (hr[2] / 2) <= r[0] + r[2]).OrderBy(h => h.Col).ToList()
+                : new List<Cell>();
+            if (spanned.Count >= 2 && spanned[0] == head && spanned.Skip(1).All(h => !filled.Contains(h)) && SplitAcross(cell.Text, spanned.Count) is { } parts)
+            {
+                for (var i = 0; i < spanned.Count; i++)
+                {
+                    var hr = spanned[i].Rect!;
+                    result.Add((spanned[i], parts[i], new[] { hr[0], cell.Rect![1], hr[2], cell.Rect[3] }));
+                }
+
+                continue;
+            }
+
+            result.Add((head, cell.Text, cell.Rect));
+        }
+
+        return result;
+    }
+
+    /// <summary>Splits merged text into exactly <paramref name="count"/> parts, or null: all numeric tokens, or leading text and count - 1 numbers.</summary>
+    private static string[]? SplitAcross(string text, int count)
+    {
+        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var trailing = 0;
+        while (trailing < tokens.Length && NumericToken.IsMatch(tokens[tokens.Length - 1 - trailing])) trailing++;
+
+        if (tokens.Length == count && trailing == count) return tokens;
+        if (trailing == count - 1 && tokens.Length > trailing)
+        {
+            var lead = string.Join(' ', tokens.Take(tokens.Length - trailing));
+            return [lead, .. tokens.Skip(tokens.Length - trailing)];
+        }
+
+        return null;
     }
 
     private static string StripColon(string label) => label.TrimEnd().TrimEnd(':').Trim();
@@ -164,8 +242,15 @@ internal static class LayoutTableReader
         var onePerPosition = new List<Cell>();
         foreach (var group in row.GroupBy(c => c.Col).OrderBy(g => g.Key))
         {
-            onePerPosition.Add(group.FirstOrDefault(c => c.IsSingleLine) ?? group.First());
+            var primary = group.FirstOrDefault(c => c.IsSingleLine) ?? group.First();
+            onePerPosition.Add(primary);
+            // A cell given the same column number but lying elsewhere on the line (no horizontal overlap) is a different cell, not a repeat:
+            // a scan gave a merged "$1,200.00 $1,100.00" the column number of the item name beside it.
+            onePerPosition.AddRange(group.Where(c => c != primary && !string.Equals(c.Text, primary.Text, StringComparison.OrdinalIgnoreCase) && Apart(c, primary)));
         }
+
+        static bool Apart(Cell a, Cell b) =>
+            a.Rect is { } ra && b.Rect is { } rb && Math.Min(ra[0] + ra[2], rb[0] + rb[2]) - Math.Max(ra[0], rb[0]) <= 0;
 
         var kept = new List<Cell>();
         foreach (var cell in onePerPosition)

@@ -306,6 +306,116 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
         _logger = logger ?? NullLogger<SyncfusionDocumentExtractionProvider>.Instance;
     }
 
+    /// <summary>Each page's size as the extractor reports it (its unit for field boxes), by page number.</summary>
+    private static Dictionary<int, (decimal Width, decimal Height)> PageSizes(JsonElement root)
+    {
+        var sizes = new Dictionary<int, (decimal Width, decimal Height)>();
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("Pages", out var pages) || pages.ValueKind != JsonValueKind.Array)
+        {
+            return sizes;
+        }
+
+        var index = 0;
+        foreach (var page in pages.EnumerateArray())
+        {
+            index++;
+            if (page.ValueKind != JsonValueKind.Object) continue;
+            var number = page.TryGetProperty("PageNumber", out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var pn) ? pn : index;
+            if (page.TryGetProperty("Width", out var w) && w.ValueKind == JsonValueKind.Number && w.TryGetDecimal(out var width) && width > 0
+                && page.TryGetProperty("Height", out var h) && h.ValueKind == JsonValueKind.Number && h.TryGetDecimal(out var height) && height > 0)
+            {
+                sizes[number] = (width, height);
+            }
+        }
+
+        return sizes;
+    }
+
+    /// <summary>
+    /// TEMPORARY diagnosis (totals beside the insurance claim table): in the Development environment only, the extractor's raw output is
+    /// written to storage/extractor-output/{DocumentId}.json under the working folder. It never runs in other environments, and a failure to
+    /// write never affects extraction. Remove once the totals fix is in.
+    /// </summary>
+    private void SaveDiagnosticCopy(DocumentContext document, string rawJson)
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Development", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            var folder = Path.Combine(Directory.GetCurrentDirectory(), "storage", "extractor-output");
+            Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder, $"{document.Id}.json");
+            File.WriteAllText(path, rawJson);
+            _logger.LogInformation("Saved the extractor output for DocumentId={DocumentId} FileName={FileName} to {Path} (Development diagnosis)",
+                document.Id, document.FileName, path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not save the extractor output for DocumentId={DocumentId} (Development diagnosis)", document.Id);
+        }
+    }
+
+    private static DataExtractor CreateExtractor()
+    {
+        var extractor = new DataExtractor
+        {
+            EnableFormDetection = false,
+            EnableTableDetection = true
+        };
+
+        var ocrProcessor = new OCRProcessor
+        {
+            ImageEnhancementMode = OcrImageEnhancementMode.None
+        };
+        extractor.OCRProcessor = ocrProcessor;
+        extractor.ConfidenceThreshold = 0.2f;
+        return extractor;
+    }
+
+    /// <summary>
+    /// PDF pages that are pictures of text come back from the extractor with empty boxes (it reads the text layer only); those pages are drawn
+    /// as images and read again with OCR (see <see cref="ScannedPdfPages"/>). Any failure keeps the first read unchanged.
+    /// </summary>
+    private string ReadScannedPdfPages(DocumentContext document, string rawJson)
+    {
+        if (!ScannedPdfPages.IsPdf(document.ContentBytes))
+        {
+            return rawJson;
+        }
+
+        try
+        {
+            var blankPages = ScannedPdfPages.BlankTextPages(rawJson);
+            if (blankPages.Count == 0)
+            {
+                return rawJson;
+            }
+
+            _logger.LogInformation(
+                "PDF page(s) {Pages} of DocumentId={DocumentId} FileName={FileName} came back with empty text boxes (the text is a picture); reading them again as images with OCR",
+                string.Join(", ", blankPages), document.Id, document.FileName);
+
+            var reads = ScannedPdfPages.ReadAsImages(
+                document.ContentBytes,
+                blankPages,
+                ScannedPdfPages.PageSizes(rawJson),
+                image => CreateExtractor().ExtractDataAsJson(image),
+                (page, ex) => _logger.LogWarning(ex, "Could not read page {Page} of DocumentId={DocumentId} as an image", page, document.Id));
+
+            var merged = ScannedPdfPages.Merge(rawJson, reads, out var replaced);
+            _logger.LogInformation("Replaced {Replaced} of {Pages} empty PDF page(s) with their OCR read for DocumentId={DocumentId}", replaced, blankPages.Count, document.Id);
+            return merged;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Reading the empty PDF pages of DocumentId={DocumentId} as images failed; the first read is kept", document.Id);
+            return rawJson;
+        }
+    }
+
     public async Task<ExtractionResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default)
     {
         string failureReason;
@@ -315,22 +425,13 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
         {
             using var input = new MemoryStream(document.ContentBytes, writable: false);
 
-            var extractor = new DataExtractor
-            {
-                EnableFormDetection = false,
-                EnableTableDetection = true
-            };
-
-            var ocrProcessor = new OCRProcessor
-            {
-                ImageEnhancementMode = OcrImageEnhancementMode.None
-            };
-            extractor.OCRProcessor = ocrProcessor;
-            extractor.ConfidenceThreshold = 0.2f;
+            var extractor = CreateExtractor();
 
             var rawJson = extractor.ExtractDataAsJson(input);
             if (!string.IsNullOrWhiteSpace(rawJson))
             {
+                rawJson = ReadScannedPdfPages(document, rawJson);
+                SaveDiagnosticCopy(document, rawJson);
                 return NormalizeExtractionPayload(document, rawJson, SmartExtractionEngineName, nameof(DataExtractor));
             }
 
@@ -462,6 +563,13 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
                 if (narrowed > 0)
                 {
                     _logger.LogInformation("Narrowed the highlight of {Count} field(s) to their OCR lines for DocumentId={DocumentId}", narrowed, document.Id);
+                }
+
+                // Safety net: "Label: value" lines OCR read in parts of the page the extractor skipped (e.g. totals under a table).
+                var fromOcr = OcrLineFields.AddMissing(fields, document.OcrResult?.Lines, PageSizes(doc.RootElement), providerName);
+                if (fromOcr > 0)
+                {
+                    _logger.LogInformation("Added {Count} field(s) read only by OCR (parts of the page the extractor skipped) for DocumentId={DocumentId}", fromOcr, document.Id);
                 }
 
                 // Diagnosis: which objects the engine returned and which were read, so a document with few or no fields can be explained from the log.
