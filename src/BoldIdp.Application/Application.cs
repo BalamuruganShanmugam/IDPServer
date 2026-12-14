@@ -92,6 +92,7 @@ public static class DependencyInjection
         BoldIdp.Application.Identity.IdentityApplicationRegistration.AddIdentityApplication(services);
         BoldIdp.Application.EmailIntake.EmailIntakeApplicationRegistration.AddEmailIntakeApplication(services);
         BoldIdp.Application.ApiIntake.ApiIntakeApplicationRegistration.AddApiIntakeApplication(services);
+        BoldIdp.Application.Ai.AiApplicationRegistration.AddAiApplication(services);
         return services;
     }
 }

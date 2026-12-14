@@ -157,6 +157,7 @@ public static class DependencyInjection
         services.AddSingleton<IEnvironmentVariableRepository>(sp => sp.GetRequiredService<InMemoryEnvironmentVariableRepository>());
         services.AddScoped<BoldIdp.Application.Integrations.EnvironmentVariableService>();
         services.AddScoped<ISecretResolver, SecretResolver>();
+        BoldIdp.Infrastructure.Ai.AiInfrastructureRegistration.AddAiInfrastructure(services);
         services.AddHttpClient(nameof(RestDestinationDispatcher));
         services.AddScoped<IRestDestinationDispatcher, RestDestinationDispatcher>();
         services.AddScoped<IDatabaseDestinationDispatcher, DatabaseDestinationDispatcher>();
@@ -223,6 +224,8 @@ public static class DependencyInjection
             BoldIdp.Infrastructure.ApiIntake.ApiIntakeInfrastructureRegistration.UseApiIntakeDatabase(services);
             services.AddSingleton<IIntegrationDestinationRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationDestinationRepository>();
             services.AddSingleton<IEnvironmentVariableRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseEnvironmentVariableRepository>();
+            // AI settings and usage, on the generic entity table (no migration).
+            BoldIdp.Infrastructure.Ai.AiInfrastructureRegistration.UseAiDatabase(services);
             // Users, sign-in sessions and admin audit events survive restarts (replace the in-memory identity stores).
             services.AddSingleton<BoldIdp.Application.Identity.ITenantUserRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseTenantUserRepository>();
             services.AddSingleton<BoldIdp.Application.Identity.IAuthSessionStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseAuthSessionStore>();

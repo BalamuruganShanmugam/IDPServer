@@ -20,6 +20,13 @@ The image ships `appsettings.json` defaults; `appsettings.Development.json` is n
 | `Storage__RootPath` | Local only. Defaults to `/var/lib/boldidp/files`; mount a volume there |
 | `Storage__S3__*`, `Storage__AzureBlob__*`, `Storage__GoogleCloudStorage__*` | Provider settings, see `appsettings.json` |
 
+## Secret encryption
+| Variable | Notes |
+|---|---|
+| `Integrations__SecretEncryptionKey` | 32-byte key, base64 (`openssl rand -base64 32`). Encrypts saved secrets: integration passwords, Environment Variables and the AI API key. **Set it on every server that stores real secrets, and back it up.** If it is not set, a fixed development key from the source code is used. If it changes or is lost, every saved secret must be entered again. |
+
+AI settings (provider, model, API key) are set only in the app, under Admin > AI. There are no environment variables for them.
+
 ## Other settings
 - `Syncfusion__LicenseKey`
 - `Audit__Integrity__ActiveKeyId` and `Audit__Integrity__Keys__<id>`

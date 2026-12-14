@@ -39,12 +39,15 @@ public static class AdminAuditActions
     public const string SchemaDeleted = "Schema Deleted";
     public const string SchemaCloned = "Schema Cloned";
     public const string SchemaPublished = "Schema Published";
+    public const string AiSettingsUpdated = "AI Settings Updated";
+    public const string AiConnectionTested = "AI Connection Tested";
 
     /// <summary>The category of an action (master spec §9.2). Unknown actions return "User".</summary>
     public static string CategoryOf(string action) => action switch
     {
         SchemaAssigned or SchemaRemoved or AllowAllEnabled or AllowAllDisabled => AdminAuditCategories.Permission,
-        LoginSuccess or LoginFailure or PasswordResetRequested or PasswordResetByAdmin or PasswordResetCompleted => AdminAuditCategories.Security,
+        LoginSuccess or LoginFailure or PasswordResetRequested or PasswordResetByAdmin or PasswordResetCompleted
+            or AiSettingsUpdated or AiConnectionTested => AdminAuditCategories.Security,
         SchemaCreated or SchemaUpdated or SchemaDeleted or SchemaCloned or SchemaPublished => AdminAuditCategories.Schema,
         _ when action.StartsWith(BoldIdp.Application.ApiIntake.ApiIntakeAudit.Prefix, StringComparison.Ordinal) => AdminAuditCategories.Security,        _ => AdminAuditCategories.User
     };

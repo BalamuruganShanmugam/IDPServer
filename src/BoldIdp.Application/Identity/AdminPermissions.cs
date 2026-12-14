@@ -10,7 +10,10 @@ public static class AdminPermissions
     public const string UsersManage = "Admin.Users.Manage";
     public const string AuditRead = "Admin.Audit.Read";
 
-    public static IReadOnlyList<string> All { get; } = new[] { UsersManage, AuditRead };
+    /// <summary>Admin &gt; AI: read, save and test the tenant's AI connection, and read AI usage.</summary>
+    public const string AiManage = "Admin.Ai.Manage";
+
+    public static IReadOnlyList<string> All { get; } = new[] { UsersManage, AuditRead, AiManage };
 
     public static AuthorizationOptions AddAdminPolicies(this AuthorizationOptions options)
     {
