@@ -27,7 +27,8 @@ public sealed record AiFieldTarget(string Path, FieldDefinition Field, Extracted
 /// LLM extraction (requirements FR-4, FR-5): after the C# rules have matched the document to the schema, the fields they left empty, ambiguous
 /// or below their threshold are sent to the tenant's LLM with the document text (every line and table cell with an ID). Each answer must be
 /// found in the document (<see cref="AiGrounding"/>) and pass the checks (<see cref="AiFieldChecks"/>) before it is used; the value kept is the
-/// document's own text with its box. Confident C# values are never sent or replaced. Table line items are not sent yet: header fields only.
+/// document's own text with its box. Confident C# values are never sent or replaced. Table line items are asked for when the rules found
+/// no rows, or rows with missing or weak cells (<see cref="AiTableExtraction"/>); each cell is grounded and checked the same way.
 /// <para>
 /// Any AI failure keeps the C# result and returns <see cref="AiExtractionStatus.Failed"/>, so the caller sends the document to review.
 /// History records the provider, model and counts, never the document text or the values.
@@ -91,7 +92,8 @@ public sealed class AiFieldExtractionService
         if (document.ExtractionResult is not { } extraction) return AiExtractionOutcome.NotRun("No extraction.");
 
         var targets = FieldsNeedingAi(schema, extraction.DetailedFields);
-        if (targets.Count == 0) return AiExtractionOutcome.NotRun("Every field was found by the rules.");
+        var tables = AiTableExtraction.TablesNeedingAi(schema, extraction.DetailedFields.ToList(), normalized?.Tables.Count > 0);
+        if (targets.Count == 0 && tables.Count == 0) return AiExtractionOutcome.NotRun("Every field was found by the rules.");
         if (!await _invoker.IsEnabledAsync(cancellationToken)) return AiExtractionOutcome.NotRun("AI is off.");
 
         var entries = AiDocumentText.Build(await readLines(cancellationToken), normalized, document.OcrResult?.RawText);
@@ -102,20 +104,23 @@ public sealed class AiFieldExtractionService
         var (sent, mask) = AiMasking.Apply(entries, policy, SensitiveValues(schema, extraction.DetailedFields));
 
         var remaining = targets.ToList();
-        int filled = 0, rejected = 0;
+        var remainingTables = tables.ToList();
+        var requested = targets.Count + tables.Count;
+        int filled = 0, rejected = 0, rowsAdded = 0;
         string provider = string.Empty, model = string.Empty;
         foreach (var part in AiDocumentText.Split(sent, MaxInputChars))
         {
-            if (remaining.Count == 0) break;
-            var result = await _invoker.CompleteJsonAsync(BuildRequest(remaining, part), cancellationToken);
+            if (remaining.Count == 0 && remainingTables.Count == 0) break;
+            var result = await _invoker.CompleteJsonAsync(BuildRequest(remaining, remainingTables, part), cancellationToken);
             provider = result.Provider?.ToString() ?? provider;
             model = result.Model ?? model;
             var answers = result.Success ? ReadAnswers(result.Json, remaining.Count) : null;
-            if (answers is null)
+            var tableRows = answers is null ? null : AiTableExtraction.ReadRows(result.Json, remainingTables);
+            if (answers is null || tableRows is null)
             {
                 var message = result.Success ? "The AI answer could not be read." : result.Message;
-                document.AddAudit(HistoryEventTypes.AiExtractionFailed, Actor, metadata: Metadata(provider, model, targets.Count, filled, rejected, message, policy, mask));
-                return new AiExtractionOutcome(AiExtractionStatus.Failed, targets.Count, filled, rejected, message);
+                document.AddAudit(HistoryEventTypes.AiExtractionFailed, Actor, metadata: Metadata(provider, model, requested, filled, rejected, message, policy, mask, rowsAdded));
+                return new AiExtractionOutcome(AiExtractionStatus.Failed, requested, filled, rejected, message);
             }
 
             var done = new HashSet<AiFieldTarget>();
@@ -145,10 +150,91 @@ public sealed class AiFieldExtractionService
             }
 
             remaining = remaining.Where(t => !done.Contains(t)).ToList();
+
+            var doneTables = new HashSet<AiTableTarget>();
+            for (var t = 0; t < remainingTables.Count; t++)
+            {
+                var outcome = ApplyTable(extraction, remainingTables[t], tableRows[t], mask, entries, provider, model);
+                filled += outcome.Filled;
+                rejected += outcome.Rejected;
+                rowsAdded += outcome.RowsAdded;
+                if (outcome.Answered) doneTables.Add(remainingTables[t]);
+            }
+
+            remainingTables = remainingTables.Where(t => !doneTables.Contains(t)).ToList();
         }
 
-        document.AddAudit(HistoryEventTypes.AiExtractionCompleted, Actor, metadata: Metadata(provider, model, targets.Count, filled, rejected, null, policy, mask));
-        return new AiExtractionOutcome(AiExtractionStatus.Completed, targets.Count, filled, rejected, string.Empty);
+        document.AddAudit(HistoryEventTypes.AiExtractionCompleted, Actor, metadata: Metadata(provider, model, requested, filled, rejected, null, policy, mask, rowsAdded));
+        return new AiExtractionOutcome(AiExtractionStatus.Completed, requested, filled, rejected, string.Empty);
+    }
+
+    private sealed record TableOutcome(bool Answered, int Filled, int Rejected, int RowsAdded);
+
+    /// <summary>
+    /// Grounds the cells of one table's rows and saves them. With no rows from the rules, every row that has at least one grounded cell is
+    /// added. With rules rows, missing or weak cells are filled row by row, only when the AI found the same number of rows (otherwise the
+    /// rows cannot be lined up and nothing is changed). A row where quantity × rate is not the amount (±1) has its amount capped at 0.50.
+    /// </summary>
+    private static TableOutcome ApplyTable(ExtractionResult extraction, AiTableTarget table, IReadOnlyList<(string? Value, string? Source)[]> rows,
+        AiMask mask, IReadOnlyList<AiTextEntry> entries, string provider, string model)
+    {
+        int rejected = 0;
+        var arithmetic = AiTableExtraction.ArithmeticColumns(table.Columns);
+        var kept = new List<AiGrounded?[]>();
+        foreach (var row in rows)
+        {
+            var cells = new AiGrounded?[table.Columns.Count];
+            for (var c = 0; c < cells.Length; c++)
+            {
+                var value = mask.Unmask(row[c].Value);
+                if (value is null) continue;
+                var grounded = AiGrounding.Find(value, row[c].Source, entries);
+                if (grounded is null || !AiFieldChecks.FitsType(grounded.Value, table.Columns[c].Field.DataType))
+                {
+                    rejected++;
+                    continue;
+                }
+
+                cells[c] = grounded;
+            }
+
+            if (cells.Any(g => g is not null)) kept.Add(cells);
+        }
+
+        if (kept.Count == 0) return new TableOutcome(false, 0, rejected, 0);
+        var existing = table.ExistingRows;
+        if (existing.Count > 0 && existing.Count != kept.Count) return new TableOutcome(true, 0, rejected, 0);
+
+        int filled = 0;
+        for (var r = 0; r < kept.Count; r++)
+        {
+            var cells = kept[r];
+            var rowMatches = arithmetic is { } a
+                ? AiTableExtraction.RowMatches(cells[a.Quantity]?.Value, cells[a.Rate]?.Value, cells[a.Amount]?.Value)
+                : null;
+            var rules = existing.Count > 0 ? existing[r] : null;
+            for (var c = 0; c < cells.Length; c++)
+            {
+                if (cells[c] is not { } grounded) continue;
+                var column = table.Columns[c];
+                if (rules is not null && !AiTableExtraction.NeedsCell(rules, column)) continue;
+
+                var confidence = Math.Round(grounded.Score * DefaultModelScore, 2);
+                var note = $"ai {provider}/{model}; grounding {grounded.Score.ToString("0.00", CultureInfo.InvariantCulture)}";
+                if (rowMatches == false && arithmetic?.Amount == c)
+                {
+                    confidence = Math.Min(confidence, ArithmeticMismatchCap);
+                    note += "; quantity x rate does not match the amount";
+                }
+
+                ExtractedField? current = null;
+                rules?.TryGetValue(column.Path, out current);
+                var target = new AiFieldTarget($"{table.Path}[{r + 1}].{column.Path}", column.Field, current);
+                if (Apply(extraction, target, grounded, confidence, note)) filled++;
+            }
+        }
+
+        return new TableOutcome(true, filled, rejected, existing.Count == 0 ? kept.Count : 0);
     }
 
     /// <summary>
@@ -178,9 +264,12 @@ public sealed class AiFieldExtractionService
         }
     }
 
-    public static AiJsonRequest BuildRequest(IReadOnlyList<AiFieldTarget> targets, IReadOnlyList<AiTextEntry> part)
+    public static AiJsonRequest BuildRequest(IReadOnlyList<AiFieldTarget> targets, IReadOnlyList<AiTextEntry> part) =>
+        BuildRequest(targets, [], part);
+
+    public static AiJsonRequest BuildRequest(IReadOnlyList<AiFieldTarget> targets, IReadOnlyList<AiTableTarget> tables, IReadOnlyList<AiTextEntry> part)
     {
-        var input = new StringBuilder("Fields to find:\n");
+        var input = new StringBuilder(targets.Count > 0 ? "Fields to find:\n" : string.Empty);
         for (var i = 0; i < targets.Count; i++)
         {
             var field = targets[i].Field;
@@ -191,8 +280,9 @@ public sealed class AiFieldExtractionService
             input.Append(")\n");
         }
 
+        AiTableExtraction.Describe(input, tables, f => TypeWords(f.DataType));
         input.Append("\nDocument:\n<document>\n").Append(AiDocumentText.Render(part)).Append("</document>\n");
-        return new AiJsonRequest(Instructions, input.ToString(), "document_fields", Schema(targets.Count));
+        return new AiJsonRequest(Instructions, input.ToString(), "document_fields", Schema(targets.Count, tables));
     }
 
     private static string TypeWords(FieldDataType type) => type switch
@@ -205,7 +295,35 @@ public sealed class AiFieldExtractionService
     };
 
     /// <summary>{ f1: { value, source }, ... } with every property required and nothing else allowed (strict mode).</summary>
-    public static string Schema(int count)
+    public static string Schema(int count) => Schema(count, []);
+
+    /// <summary><c>{ type: ["string", "null"] }</c> for value and source, both required, nothing else allowed.</summary>
+    internal static void WriteValueSchema(Utf8JsonWriter w)
+    {
+        w.WriteStartObject();
+        w.WriteString("type", "object");
+        w.WriteStartObject("properties");
+        foreach (var name in new[] { "value", "source" })
+        {
+            w.WriteStartObject(name);
+            w.WriteStartArray("type");
+            w.WriteStringValue("string");
+            w.WriteStringValue("null");
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+
+        w.WriteEndObject();
+        w.WriteStartArray("required");
+        w.WriteStringValue("value");
+        w.WriteStringValue("source");
+        w.WriteEndArray();
+        w.WriteBoolean("additionalProperties", false);
+        w.WriteEndObject();
+    }
+
+    /// <summary>Header fields <c>f1 .. fN</c> and tables <c>t1 .. tM</c> (see <see cref="AiTableExtraction.WriteSchema"/>), all required.</summary>
+    public static string Schema(int count, IReadOnlyList<AiTableTarget> tables)
     {
         using var stream = new MemoryStream();
         using (var w = new Utf8JsonWriter(stream))
@@ -215,31 +333,15 @@ public sealed class AiFieldExtractionService
             w.WriteStartObject("properties");
             for (var i = 1; i <= count; i++)
             {
-                w.WriteStartObject($"f{i}");
-                w.WriteString("type", "object");
-                w.WriteStartObject("properties");
-                foreach (var name in new[] { "value", "source" })
-                {
-                    w.WriteStartObject(name);
-                    w.WriteStartArray("type");
-                    w.WriteStringValue("string");
-                    w.WriteStringValue("null");
-                    w.WriteEndArray();
-                    w.WriteEndObject();
-                }
-
-                w.WriteEndObject();
-                w.WriteStartArray("required");
-                w.WriteStringValue("value");
-                w.WriteStringValue("source");
-                w.WriteEndArray();
-                w.WriteBoolean("additionalProperties", false);
-                w.WriteEndObject();
+                w.WritePropertyName($"f{i}");
+                WriteValueSchema(w);
             }
 
+            AiTableExtraction.WriteSchema(w, tables);
             w.WriteEndObject();
             w.WriteStartArray("required");
             for (var i = 1; i <= count; i++) w.WriteStringValue($"f{i}");
+            for (var t = 1; t <= tables.Count; t++) w.WriteStringValue($"t{t}");
             w.WriteEndArray();
             w.WriteBoolean("additionalProperties", false);
             w.WriteEndObject();
@@ -274,10 +376,10 @@ public sealed class AiFieldExtractionService
         {
             return null;
         }
-
-        static string? Text(JsonElement e, string name) =>
-            e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()) ? v.GetString() : null;
     }
+
+    internal static string? Text(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()) ? v.GetString() : null;
 
     /// <summary>
     /// Puts a grounded value on the field: a new field when the rules found none; the rules' value replaced when the AI value is more
@@ -330,11 +432,14 @@ public sealed class AiFieldExtractionService
     public static IReadOnlyList<string> SensitiveValues(SchemaDefinition schema, IEnumerable<ExtractedField> fields)
     {
         var sensitive = SchemaFieldStructure.Flatten(schema.Fields).Where(f => f.Field.Sensitive).Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return sensitive.Count == 0 ? [] : fields.Where(f => sensitive.Contains(f.Name) && !string.IsNullOrWhiteSpace(f.Value)).Select(f => f.Value).ToList();
+        // Table cells are stored per row ("LineItems[2].AccountNumber"); their schema path has no row mark.
+        return sensitive.Count == 0 ? [] : fields
+            .Where(f => !string.IsNullOrWhiteSpace(f.Value) && (sensitive.Contains(f.Name) || sensitive.Contains(AiTableExtraction.WithoutRowMarks(f.Name))))
+            .Select(f => f.Value).ToList();
     }
 
     private static Dictionary<string, string> Metadata(string provider, string model, int requested, int filled, int rejected, string? message,
-        AiMaskingPolicy policy, AiMask mask)
+        AiMaskingPolicy policy, AiMask mask, int rowsAdded)
     {
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -346,6 +451,7 @@ public sealed class AiFieldExtractionService
             ["valuesRejected"] = rejected.ToString(CultureInfo.InvariantCulture),
             ["masking"] = policy.IsOn ? "on" : "off",
             ["maskedValues"] = mask.Count.ToString(CultureInfo.InvariantCulture),
+            ["rowsAdded"] = rowsAdded.ToString(CultureInfo.InvariantCulture),
         };
         if (message is not null) metadata[HistoryEventTypes.ErrorMetadata.Message] = message;
         return metadata;

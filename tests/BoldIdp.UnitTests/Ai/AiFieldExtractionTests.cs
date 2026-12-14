@@ -109,6 +109,8 @@ public sealed class AiFieldExtractionTests
     {
         Found("InvoiceNumber", "INV234", 0.95m), Found("InvoiceDate", "14/12/2026", 0.95m), Found("BankName", "State Bank of India", 0.95m),
         Found("TotalAmount", "2,750.00", 0.95m), Found("Vendor.Name", "ACME Traders Pvt Ltd", 0.95m),
+        // Confident line items, so these tests ask only for header fields (tables are covered by AiTableExtractionTests).
+        Found("LineItems[1].Description", "Paper", 0.95m), Found("LineItems[2].Description", "Pens", 0.95m),
     }.Where(f => !except.Contains(f.Name)).ToArray();
 
     [Fact]
