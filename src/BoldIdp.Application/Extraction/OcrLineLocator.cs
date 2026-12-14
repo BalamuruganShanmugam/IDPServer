@@ -53,12 +53,17 @@ public static class OcrLineLocator
                 .OrderBy(l => l.Y).ThenBy(l => l.X)
                 .ToList();
             rowOf.TryGetValue(i, out var rowValues);
-            if (MatchWords(field, rowValues, location, pageLines) is { } words)
+            // OCR can place words off a dark band (purchase_order_01: PO TOTAL read below its band): words lying mostly outside the field's box
+            // are not used, and the line matching below (which leaves a one-row box alone) decides.
+            if (MatchWords(field, rowValues, location, pageLines) is { } words && MostlyInside(words, location))
             {
-                location.X = words.X;
-                location.Y = words.Y;
-                location.Width = words.Width;
-                location.Height = words.Height;
+                // The highlight covers the label and the value together: the label's words on the value's line are added (not for table cells,
+                // whose label is the column header).
+                var box = rowValues is null && field.TableId is null ? WithLabelWords(field, words, location, pageLines) : words;
+                location.X = box.X;
+                location.Y = box.Y;
+                location.Width = box.Width;
+                location.Height = box.Height;
                 field.LocationMetadata = JsonSerializer.Serialize(location);
                 refined++;
                 continue;
@@ -66,6 +71,13 @@ public static class OcrLineLocator
 
             var inside = pageLines.Where(l => IsInside(l, location)).ToList();
             if (inside.Count < 2)
+            {
+                continue;
+            }
+
+            // A box about one row tall (a label and value cell, a table cell) is already in the right place; narrowing is for large blocks.
+            // purchase_order_01: the PO TOTAL box (44 units tall) was moved to an OCR line read off the dark band, below the band.
+            if (IsAboutOneRow(location, inside))
             {
                 continue;
             }
@@ -87,6 +99,66 @@ public static class OcrLineLocator
         }
 
         return refined;
+    }
+
+    /// <summary>True when at least half of the words' height lies within the field's box.</summary>
+    private static bool MostlyInside((decimal X, decimal Y, decimal Width, decimal Height) words, LocationMetadata location)
+    {
+        if (words.Height <= 0)
+        {
+            return false;
+        }
+
+        var overlap = Math.Min(words.Y + words.Height, location.Y + location.Height) - Math.Max(words.Y, location.Y);
+        return overlap >= words.Height / 2;
+    }
+
+    /// <summary>True when the box is no taller than about two and a half of the OCR lines inside it: one row, not a block.</summary>
+    private static bool IsAboutOneRow(LocationMetadata location, IReadOnlyList<OcrTextLine> inside)
+    {
+        var heights = inside.Select(l => l.Height).Where(h => h > 0).OrderBy(h => h).ToList();
+        return heights.Count > 0 && location.Height <= 2.5m * heights[heights.Count / 2];
+    }
+
+    /// <summary>
+    /// The value's word box widened to the label's words: on a line level with the value, inside the field's box and left of the value, the
+    /// closest run of words that spells the label. Without such words the value's box is kept.
+    /// </summary>
+    private static (decimal X, decimal Y, decimal Width, decimal Height) WithLabelWords(ExtractedField field, (decimal X, decimal Y, decimal Width, decimal Height) value,
+        LocationMetadata location, List<OcrTextLine> pageLines)
+    {
+        var label = Key(field.SourceLabel ?? field.Name);
+        if (label.Length == 0)
+        {
+            return value;
+        }
+
+        var middle = value.Y + (value.Height / 2);
+        foreach (var line in pageLines.Where(l => l.Words is { Count: > 0 } && middle >= l.Y && middle <= l.Y + l.Height))
+        {
+            var words = line.Words!.Where(w => w.X + w.Width <= value.X + Tolerance && IsInside(w.X, w.Y, w.Width, w.Height, location)).OrderBy(w => w.X).ToList();
+            // The closest run before the value: latest start first, shortest end.
+            for (var start = words.Count - 1; start >= 0; start--)
+            {
+                var text = string.Empty;
+                for (var end = start; end < words.Count; end++)
+                {
+                    text += Key(words[end].Text);
+                    if (!text.Contains(label, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var left = Math.Min(words[start].X, value.X);
+                    var top = Math.Min(words.Skip(start).Take(end - start + 1).Min(w => w.Y), value.Y);
+                    var right = value.X + value.Width;
+                    var bottom = Math.Max(words.Skip(start).Take(end - start + 1).Max(w => w.Y + w.Height), value.Y + value.Height);
+                    return (left, top, right - left, bottom - top);
+                }
+            }
+        }
+
+        return value;
     }
 
     /// <summary>Shortest value (in letters and digits) that is placed without its label's line to anchor it.</summary>
@@ -220,7 +292,20 @@ public static class OcrLineLocator
         if (holding.Count > 0)
         {
             var withLabel = label.Length > 0 ? holding.Where(l => Key(l.Text).Contains(label, StringComparison.Ordinal)).ToList() : [];
-            return [(withLabel.Count > 0 ? withLabel : holding)[0]];
+            if (withLabel.Count > 0)
+            {
+                return [withLabel[0]];
+            }
+
+            // The label read as its own line beside the value ("Pet Deposit:" ... "$300.00"): the highlight covers both.
+            var valueLine = holding[0];
+            var middle = valueLine.Y + (valueLine.Height / 2);
+            var labelLine = label.Length == 0 ? null : lines
+                .Where(l => l != valueLine && l.X + l.Width <= valueLine.X + Tolerance && middle >= l.Y && middle <= l.Y + l.Height
+                    && Key(l.Text).Contains(label, StringComparison.Ordinal))
+                .OrderByDescending(l => l.X)
+                .FirstOrDefault();
+            return labelLine is null ? [valueLine] : [labelLine, valueLine];
         }
 
         // A value joined from several lines: every part must be found, each on its own line.

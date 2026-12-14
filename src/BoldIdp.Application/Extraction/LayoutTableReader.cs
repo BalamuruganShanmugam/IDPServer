@@ -46,7 +46,8 @@ internal static class LayoutTableReader
             .SelectMany(g =>
             {
                 var row = KeepDistinct(g.OrderBy(c => c.Col).ToList());
-                return row.Where((c, i) => i > 0 && row[i - 1].IsSingleLine && row[i - 1].Lines[0].TrimEnd().EndsWith(':'));
+                return row.Where((c, i) => i > 0 && row[i - 1].IsSingleLine && row[i - 1].Lines[0].TrimEnd().EndsWith(':')
+                    && !RepeatsLabelEnd(row[i - 1], c, tryPair));
             })
             .ToHashSet();
         var consumed = new HashSet<Cell>();
@@ -57,7 +58,8 @@ internal static class LayoutTableReader
                 if (tryPair(line, string.Empty) is { } pair)
                 {
                     consumed.Add(cell);
-                    Add(pair.Name, pair.Value, cell.Rect, KeyValueShape);
+                    var (name, rect) = CompleteLabel(cells, cell, pair, consumed, tryPair);
+                    Add(name, pair.Value, rect, KeyValueShape);
                 }
             }
         }
@@ -66,7 +68,7 @@ internal static class LayoutTableReader
         var rows = cells.Where(c => !consumed.Contains(c))
             .GroupBy(c => c.Row)
             .OrderBy(g => g.Key)
-            .Select(g => KeepDistinct(g.OrderBy(c => c.Col).ToList()))
+            .Select(g => KeepDistinct(DropCombined(g.ToList()).OrderBy(c => c.Col).ToList()))
             .Where(r => r.Count > 0)
             .ToList();
 
@@ -77,12 +79,20 @@ internal static class LayoutTableReader
             for (var i = 0; i < row.Count; i++)
             {
                 var label = row[i];
-                if (label.IsSingleLine && label.Lines[0].TrimEnd().EndsWith(':') && i + 1 < row.Count)
+                if (IsLabelCell(label) && i + 1 < row.Count)
                 {
                     var value = row[i + 1];
+                    // A label is never the value of the label before it ("Lease No:" followed by "Date:"): it starts its own pair.
+                    if (IsLabelCell(value))
+                    {
+                        rest.Add(label);
+                        continue;
+                    }
+
                     if (tryPair(StripColon(label.Lines[0]), value.Text) is { } pair)
                     {
-                        Add(pair.Name, pair.Value, value.Rect, KeyValueShape);
+                        // The highlight covers the label and the value (a label cell holding spill-over lines is left out of the box).
+                        Add(pair.Name, pair.Value, label.IsSingleLine ? Union([label.Rect, value.Rect]) : value.Rect, KeyValueShape);
                     }
 
                     i++;
@@ -98,6 +108,20 @@ internal static class LayoutTableReader
             }
         }
 
+        // A one-column block under a heading ("BILL TO" / "Acme Corporation" / "456 Business Blvd" / ...) is one field: the heading is the label
+        // and the lines below it, joined, are the value (up to four lines, as for a bare label in text; see LabelColumnReader).
+        if (plainRows.Count >= 2 && plainRows.All(r => r.Count == 1) && IsHeading(plainRows[0][0]))
+        {
+            var below = plainRows.Skip(1).Take(4).Select(r => r[0]).ToList();
+            var value = string.Join(", ", below.Select(c => c.Text.Trim()).Where(t => t.Length > 0));
+            if (tryPair(normalizeLabel(StripColon(plainRows[0][0].Lines[0])), value) is { } block)
+            {
+                Add(block.Name, block.Value, Union(below.Select(c => c.Rect)), KeyValueShape);
+            }
+
+            return result;
+        }
+
         var columns = plainRows.SelectMany(r => r.Select(c => c.Col)).Distinct().Count();
         var headerIndex = columns >= 3 ? plainRows.FindIndex(r => r.Count >= 3 && r.All(c => HasLetter(c.Text))) : -1;
         if (headerIndex >= 0)
@@ -111,13 +135,33 @@ internal static class LayoutTableReader
                     continue;
                 }
 
-                foreach (var (head, text, rect) in SplitMergedCells(header, AlignToHeader(header, row)))
+                var aligned = SplitMergedCells(header, AlignToHeader(header, row));
+                if (!aligned.Any(a => !string.IsNullOrWhiteSpace(a.Text)))
+                {
+                    continue;
+                }
+
+                foreach (var (head, text, rect) in aligned)
                 {
                     if (tryPair(normalizeLabel(head.Text), text) is { } pair)
                     {
                         Add(pair.Name, pair.Value, rect, GridShape);
                     }
+                    else if (string.IsNullOrWhiteSpace(text))
+                    {
+                        var label = normalizeLabel(head.Text);
+                        if (!string.IsNullOrWhiteSpace(label))
+                        {
+                            Add(label, string.Empty, rect, GridShape);
+                        }
+                    }
+                    else if (head.Text.Trim() is { Length: 1 } letter && char.IsLetter(letter[0]) && tryPair("Column", text) is { } cut)
+                    {
+                        // A header cut to one letter ("L" for "TOTAL" on a dark band) keeps its column; the name is completed from OCR later.
+                        Add(letter.ToUpperInvariant(), cut.Value, rect, GridShape);
+                    }
                 }
+
             }
 
             return result;
@@ -127,7 +171,7 @@ internal static class LayoutTableReader
         {
             if (tryPair(normalizeLabel(row[0].Text), row[1].Text) is { } pair)
             {
-                Add(pair.Name, pair.Value, row[1].Rect, KeyValueShape);
+                Add(pair.Name, pair.Value, Union([row[0].Rect, row[1].Rect]), KeyValueShape);
             }
         }
 
@@ -239,6 +283,102 @@ internal static class LayoutTableReader
 
     private static string StripColon(string label) => label.TrimEnd().TrimEnd(':').Trim();
 
+    /// <summary>
+    /// A label cell: one line ending in a colon ("Term:"), or lines that all end in a colon, the first being the cell's label and the rest
+    /// spill-over from the rows around it ("Insurance Provider:" over "No.:" from "Policy No.:" below).
+    /// </summary>
+    private static bool IsLabelCell(Cell cell) =>
+        cell.Lines.Length > 0 && cell.Lines.All(l => l.TrimEnd().EndsWith(':')) && cell.Lines[0].Any(char.IsLetter);
+
+    /// <summary>
+    /// The full label of a "Label: value" cell. A scan can return a row twice, as whole cells and as pieces: "Lease No:" beside
+    /// "No: CLSE-2024-5540", and "Date:" inside "Date: 11/18/2024". A label cell on the same row that starts left of the pair cell, touches or
+    /// overlaps it, and whose words end with the pair's label is the full label ("Lease No"); a label cell inside the pair cell with the same
+    /// label is a repeat. Both are used up, so neither is paired again with the cell after it. Returns the name and a box covering both.
+    /// </summary>
+    private static (string Name, decimal[]? Rect) CompleteLabel(List<Cell> cells, Cell cell, (string Name, string Value) pair, HashSet<Cell> consumed, Func<string, string, (string Name, string Value)?> tryPair)
+    {
+        var name = pair.Name;
+        var rect = cell.Rect;
+        if (cell.Rect is not { } c)
+        {
+            return (name, rect);
+        }
+
+        foreach (var other in cells)
+        {
+            if (other == cell || other.Row != cell.Row || !other.IsSingleLine || !IsLabelCell(other) || other.Rect is not { } o)
+            {
+                continue;
+            }
+
+            var otherLabel = StripColon(other.Lines[0]);
+            var overlap = Math.Min(o[0] + o[2], c[0] + c[2]) - Math.Max(o[0], c[0]);
+            if (o[0] > c[0] + 4m)
+            {
+                if (overlap > 0 && Key(otherLabel) == Key(name))
+                {
+                    consumed.Add(other);
+                }
+
+                continue;
+            }
+
+            if (overlap >= -10m && Key(otherLabel).EndsWith(Key(name), StringComparison.Ordinal) && Key(name).Length > 0)
+            {
+                consumed.Add(other);
+                if (Key(otherLabel).Length > Key(name).Length && tryPair(otherLabel, pair.Value) is { } full)
+                {
+                    name = full.Name;
+                    rect = Union([o, c]);
+                }
+            }
+        }
+
+        return (name, rect);
+    }
+
+    /// <summary>
+    /// A cell that starts with the end of the label before it, as a "Label: value" pair of its own: "Lease No:" beside "No: CLSE-2024-5540"
+    /// (lease_agreement_02). It is the same row returned again in pieces, not the label's value; pass 1 reads it and completes its label
+    /// (see <see cref="CompleteLabel"/>).
+    /// </summary>
+    private static bool RepeatsLabelEnd(Cell label, Cell cell, Func<string, string, (string Name, string Value)?> tryPair)
+    {
+        if (!cell.IsSingleLine || tryPair(cell.Lines[0], string.Empty) is not { } pair)
+        {
+            return false;
+        }
+
+        var name = Key(pair.Name);
+        return name.Length > 0 && Key(StripColon(label.Lines[0])).EndsWith(name, StringComparison.Ordinal);
+    }
+
+    private static string Key(string text) => string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+
+    /// <summary>
+    /// A heading cell: one short line of words starting with a capital, no digits, not the end of a sentence ("BILL TO", "Ship To:",
+    /// "Remit To"; not "library.").
+    /// </summary>
+    private static bool IsHeading(Cell cell)
+    {
+        var text = StripColon(cell.Text);
+        return cell.IsSingleLine && text.Length is > 0 and <= 30 && char.IsUpper(text.FirstOrDefault(char.IsLetter)) && !text.Any(char.IsDigit)
+            && !text.EndsWith('.') && text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 4;
+    }
+
+    /// <summary>The box covering all the given boxes (x, y, width, height); null when none is known.</summary>
+    private static decimal[]? Union(IEnumerable<decimal[]?> rects)
+    {
+        var known = rects.Where(r => r is { Length: 4 }).Select(r => r!).ToList();
+        if (known.Count == 0) return null;
+        var left = known.Min(r => r[0]);
+        var top = known.Min(r => r[1]);
+        var right = known.Max(r => r[0] + r[2]);
+        var bottom = known.Max(r => r[1] + r[3]);
+        return [left, top, right - left, bottom - top];
+    }
+
     private static bool HasLetter(string text) => text.Any(char.IsLetter);
 
     /// <summary>
@@ -246,6 +386,41 @@ internal static class LayoutTableReader
     /// repeats the text of an earlier cell whose column span covers it. Spans alone are not trusted: real output reports a span of 2 on a header
     /// ("Qty") while the next column still holds its own cell ("Price"), so a covered cell with different text is kept.
     /// </summary>
+    private static List<Cell> DropCombined(List<Cell> row)
+    {
+        return row.Where(cell => !IsCombined(cell)).ToList();
+
+        // A cell whose words are exactly those of two or more neighbouring cells lying inside it, in order: purchase_order_01's header came back
+        // with "QTY UNIT" and "QTY UNIT PRICE" beside "QTY", "UNIT" and "PRICE", and "QTY UNIT" was taken as an extra column, so quantities
+        // and units went under the wrong headers.
+        bool IsCombined(Cell cell)
+        {
+            if (cell.Rect is not { } r)
+            {
+                return false;
+            }
+
+            var inside = row.Where(o => o != cell && o.Rect is { } box && box[0] + (box[2] / 2) >= r[0] - 4m && box[0] + (box[2] / 2) <= r[0] + r[2] + 4m)
+                .OrderBy(o => o.Rect![0])
+                .ToList();
+            var words = Words(cell.Text);
+            for (var i = 0; i < inside.Count; i++)
+            {
+                for (var j = i + 2; j <= inside.Count; j++)
+                {
+                    if (Words(string.Join(' ', inside.Skip(i).Take(j - i).Select(o => o.Text))).SequenceEqual(words))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        static string[] Words(string text) => text.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    }
+
     private static List<Cell> KeepDistinct(List<Cell> row)
     {
         var onePerPosition = new List<Cell>();

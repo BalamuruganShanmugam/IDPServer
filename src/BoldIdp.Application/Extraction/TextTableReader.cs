@@ -8,7 +8,7 @@ namespace BoldIdp.Application.Extraction;
 /// "Cloud Server Hosting (12 months) 12 $500.00 $6,000.00" is text, not cells.
 /// <para>
 /// A table is a header line (2 to 8 words, letters only, no colon) followed by one or more rows that end in the same number (at least two) of numeric values
-/// (quantities, prices, amounts). Each row's leading text is its first column; the numbers fill the remaining columns right to left.
+/// (quantities, prices, amounts; a unit written after a quantity, "4 ea", counts as a value). Each row's leading text is its first column; the numbers fill the remaining columns right to left.
 /// The rows stop at the first line that is not such a row, or at a footer line (subtotal, tax, total, ...). The header is split into exactly as
 /// many column labels as the rows have values; two-word headers such as "Unit Price" or "Item Code" are kept together. Pure.
 /// </para>
@@ -23,6 +23,11 @@ internal static class TextTableReader
     private static readonly Regex Numeric = new(
         @"^\(?[-+]?(?:[$€£₹¥]|USD|EUR|GBP|INR)?\s?[-+]?\d[\d,]*(?:\.\d+)?%?\)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
+
+    /// <summary>A unit of measure written after a quantity: a short lowercase word ("ea", "pcs", "hrs", "kg", "dr").</summary>
+    private static readonly Regex UnitWord = new(@"^[a-z]{1,4}\.?$", RegexOptions.CultureInvariant, Timeout);
+
+    private static readonly Regex ItemNumber = new(@"^\d{1,4}$", RegexOptions.CultureInvariant, Timeout);
 
     private static readonly Regex HeaderWord = new(@"^[\p{L}][\p{L}.#/&()%-]*$|^#$", RegexOptions.CultureInvariant, Timeout);
 
@@ -86,7 +91,27 @@ internal static class TextTableReader
         var kept = rows.Where(r => r.Numbers.Count == valueCount).ToList();
         var hasLead = kept.Any(r => r.Lead.Length > 0);
         var columnCount = valueCount + (hasLead ? 1 : 0);
-        var columns = SplitHeader(Words(headerLine), columnCount);
+        var headerWords = Words(headerLine);
+
+        // One header word per column, with the item number as its own column: "ITEM DESCRIPTION QTY UNIT PRICE TOTAL" over
+        // "1 Dell PowerEdge R760 Server 4 ea $4,200.00 $16,800.00". Used only when the header has exactly one word more than the columns
+        // found, every row starts with a short token followed by text, and at least half of those tokens are numbers. OCR misreads some item
+        // numbers ("fiL" for 1, "3]" for 3): such a token keeps its digits, or else takes the number its neighbours give it.
+        var leads = kept.Select(r => Words(r.Lead)).ToList();
+        if (hasLead && headerWords.Count == columnCount + 1 && leads.All(w => w.Count > 1 && w[0].Length <= 3)
+            && leads.Count(w => ItemNumber.IsMatch(w[0])) * 2 >= leads.Count)
+        {
+            var numbers = leads.Select(w => ItemNumber.IsMatch(w[0]) ? int.Parse(w[0], System.Globalization.CultureInfo.InvariantCulture) : (int?)null).ToList();
+            var numbered = kept.Select((r, i) =>
+            {
+                var w = leads[i];
+                IReadOnlyList<string> cells = [ItemToken(w[0], numbers, i), string.Join(' ', w.Skip(1)), .. r.Numbers];
+                return (r.Line, Cells: cells);
+            }).ToList();
+            return new TextTable(headerWords, numbered);
+        }
+
+        var columns = SplitHeader(headerWords, columnCount);
         if (columns is null)
         {
             return null;
@@ -106,6 +131,33 @@ internal static class TextTableReader
         }
 
         return new TextTable(columns, cells);
+    }
+
+    /// <summary>An item number as read, its digits when OCR added marks ("3]"), or the number its neighbours imply ("fiL" before "2").</summary>
+    private static string ItemToken(string token, IReadOnlyList<int?> numbers, int index)
+    {
+        if (numbers[index] is { } number)
+        {
+            return number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var digits = new string(token.Where(char.IsDigit).ToArray());
+        if (digits.Length > 0)
+        {
+            return digits;
+        }
+
+        if (index > 0 && numbers[index - 1] is { } before)
+        {
+            return (before + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        if (index + 1 < numbers.Count && numbers[index + 1] is { } after && after > 1)
+        {
+            return (after - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return token;
     }
 
     /// <summary>True when line <paramref name="index"/> is a table header followed by a row: the start of an item table.</summary>
@@ -134,14 +186,21 @@ internal static class TextTableReader
         var words = Words(line);
         var numbers = new List<string>();
         var k = words.Count - 1;
-        while (k >= 0 && Numeric.IsMatch(words[k]))
+        while (k >= 0)
         {
+            // A unit after a quantity ("4 ea $4,200.00") is its own column, between numbers already read and a number before it.
+            var isUnit = UnitWord.IsMatch(words[k]) && k > 0 && Numeric.IsMatch(words[k - 1]) && numbers.Any(n => Numeric.IsMatch(n));
+            if (!Numeric.IsMatch(words[k]) && !isUnit)
+            {
+                break;
+            }
+
             numbers.Insert(0, words[k]);
             k--;
         }
 
         // One number is too weak a signal (an address ending in a zip code, a reference): a row needs at least two values (quantity, price, amount).
-        if (numbers.Count < 2)
+        if (numbers.Count(n => Numeric.IsMatch(n)) < 2)
         {
             return null;
         }

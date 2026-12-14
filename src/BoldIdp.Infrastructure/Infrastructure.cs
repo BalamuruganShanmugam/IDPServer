@@ -416,6 +416,40 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
         }
     }
 
+    /// <summary>
+    /// A page the extractor returned as one page-sized table is read from OCR lines instead (see <see cref="OcrGridPages"/>). Images only; any
+    /// failure keeps the extractor's reading.
+    /// </summary>
+    private string ReadPageSizedTablesFromOcr(DocumentContext document, string rawJson)
+    {
+        if (_ocrProvider is not SyncfusionOcrProvider ocr || ScannedPdfPages.IsPdf(document.ContentBytes))
+        {
+            return rawJson;
+        }
+
+        try
+        {
+            var pages = OcrGridPages.PageSizedTablePages(rawJson);
+            if (pages.Count == 0)
+            {
+                return rawJson;
+            }
+
+            _logger.LogInformation(
+                "Page(s) {Pages} of DocumentId={DocumentId} FileName={FileName} came back as one page-sized table; reading them from OCR lines instead",
+                string.Join(", ", pages), document.Id, document.FileName);
+            var lines = ocr.ReadLinesAsOneBlock(document);
+            var replaced = OcrGridPages.Replace(rawJson, pages, lines, out var count);
+            _logger.LogInformation("Replaced {Count} page-sized table page(s) with {Lines} OCR line(s) for DocumentId={DocumentId}", count, lines.Count, document.Id);
+            return replaced;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Reading the page-sized table pages of DocumentId={DocumentId} from OCR failed; the extractor's reading is kept", document.Id);
+            return rawJson;
+        }
+    }
+
     public async Task<ExtractionResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default)
     {
         string failureReason;
@@ -431,6 +465,7 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
             if (!string.IsNullOrWhiteSpace(rawJson))
             {
                 rawJson = ReadScannedPdfPages(document, rawJson);
+                rawJson = ReadPageSizedTablesFromOcr(document, rawJson);
                 SaveDiagnosticCopy(document, rawJson);
                 return NormalizeExtractionPayload(document, rawJson, SmartExtractionEngineName, nameof(DataExtractor));
             }
@@ -567,6 +602,22 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
                 if (narrowed > 0)
                 {
                     _logger.LogInformation("Narrowed the highlight of {Count} field(s) to their OCR lines for DocumentId={DocumentId}", narrowed, document.Id);
+                }
+
+                // Labels the extractor cut short ("L DUE" for "TOTAL DUE") get their full words from the OCR line holding the same value.
+                var repairedLabels = OcrLineFields.RepairCutLabels(fields, document.OcrResult?.Lines, PageSizes(doc.RootElement));
+                // A label still ending in one letter ("PO T") was cut on a dark band the normal OCR also misreads ("POT"); the one-block OCR
+                // reading reads such bands ("PO TOTAL"), so it is asked only then.
+                // Column names cut to one letter ("L" for "TOTAL") are completed from the same reading.
+                if ((fields.Any(OcrLineFields.LooksCut) || OcrLineFields.HasCutColumn(fields)) && _ocrProvider is SyncfusionOcrProvider oneBlock)
+                {
+                    var blockLines = oneBlock.ReadLinesAsOneBlock(document);
+                    repairedLabels += OcrLineFields.RepairCutLabels(fields, blockLines, PageSizes(doc.RootElement), allowGaps: true);
+                    repairedLabels += OcrLineFields.RepairCutColumns(fields, blockLines);
+                }
+                if (repairedLabels > 0)
+                {
+                    _logger.LogInformation("Completed {Count} label(s) the extractor cut short, from OCR, for DocumentId={DocumentId}", repairedLabels, document.Id);
                 }
 
                 // Safety net: "Label: value" lines OCR read in parts of the page the extractor skipped (e.g. totals under a table).

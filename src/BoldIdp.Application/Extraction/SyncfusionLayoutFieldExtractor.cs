@@ -317,10 +317,15 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             var labels = table.Columns.Select(NormalizeLabel).ToList();
             foreach (var (line, cells) in table.Rows)
             {
+                if (!cells.Any(cell => NormalizeValue(cell).Length > 0))
+                {
+                    continue;
+                }
+
                 var block = ordered[origin[line]];
                 for (var c = 0; c < labels.Count && c < cells.Count; c++)
                 {
-                    if (string.IsNullOrWhiteSpace(labels[c]) || string.IsNullOrWhiteSpace(cells[c]))
+                    if (string.IsNullOrWhiteSpace(labels[c]))
                     {
                         continue;
                     }
@@ -370,14 +375,12 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         TryGetStringProperty(pageObject, out var type, "Type", "type") && string.Equals(type, "Table", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Object types that never carry a "Label: value" line: pictures, barcodes and form controls. Tables are read separately.
-    /// <para>
-    /// <c>Number</c> is read: the layout model gives that type to page numbers ("page 1 of 2", which has no colon and so gives no field), but also
-    /// to short lines that are mostly a number, such as "ID Number: ID-2026-001245" or "Time of Incident: 10:30AM", which were lost when the
-    /// type was skipped. It is never paired, read as a table row or as an amount line (see <see cref="NotPairableTypes"/>).
-    /// </para>
+
+    /// Object types that never carry a "Label: value" line: pictures, barcodes, form controls, watermarks and page numbers (<c>Number</c>, e.g. "page 1 of 2").
+    /// Tables are read separately.
     /// </summary>
-    private static readonly string[] NonTextTypes = ["Image", "Barcode", "Table", "Checkbox", "RadioButton", "Signature", "TextArea"];
+    private static readonly string[] NonTextTypes = ["Image", "Barcode", "Table", "Number", "Checkbox", "RadioButton", "Signature", "TextArea"];
+
 
     /// <summary>Labels of a page number: "Page", "Pg", "Page No", "Page Number", "Sheet".</summary>
     private static readonly System.Text.RegularExpressions.Regex PageNumberLabel = new(@"^\s*(page|pg|sheet)(\s*(no\.?|number|#))?\s*$",
@@ -546,6 +549,9 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// objects are table-like rows and are left to the table reader, so a row of column titles is never read as pairs. Only plain body text is
     /// paired (not footers, headings or page numbers), and order is by position, so the result does not depend on the listing order.
     /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex Bracketed = new(@"\([^()]*\)",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     private static List<ExtractedField> PairSplitLabels(List<(string Text, decimal[] Bounds, decimal Confidence)> texts, int pageNumber, decimal? pageWidth, decimal? pageHeight, string source)
     {
         var result = new List<ExtractedField>();
@@ -556,7 +562,9 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             var centre = first.Bounds[1] + first.Bounds[3] / 2;
             var line = remaining.Where(t => Math.Abs(t.Bounds[1] + t.Bounds[3] / 2 - centre) <= Math.Max(t.Bounds[3], first.Bounds[3]) / 2).OrderBy(t => t.Bounds[0]).ToList();
             remaining.RemoveAll(t => line.Contains(t));
-            if (line.Count != 2 || !line[0].Text.Any(char.IsLetter) || line[0].Text.Any(char.IsDigit) || line[0].Text.Length > 40)
+            // A rate or unit in brackets is part of a label ("Tax (8%):", "Weight (kg):"); other digits mean the box is a value, not a label.
+            var labelWords = Bracketed.Replace(line[0].Text, " ");
+            if (line.Count != 2 || !labelWords.Any(char.IsLetter) || labelWords.Any(char.IsDigit) || line[0].Text.Length > 40)
             {
                 continue;
             }
@@ -566,8 +574,17 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                 continue;
             }
 
+            // The highlight covers the label and its value together.
+            var lb = line[0].Bounds;
             var vb = line[1].Bounds;
-            var location = new LocationMetadata { PageNumber = pageNumber, X = vb[0], Y = vb[1], Width = vb[2], Height = vb[3], PageWidth = pageWidth, PageHeight = pageHeight };
+            var left = Math.Min(lb[0], vb[0]);
+            var top = Math.Min(lb[1], vb[1]);
+            var location = new LocationMetadata
+            {
+                PageNumber = pageNumber, X = left, Y = top,
+                Width = Math.Max(lb[0] + lb[2], vb[0] + vb[2]) - left, Height = Math.Max(lb[1] + lb[3], vb[1] + vb[3]) - top,
+                PageWidth = pageWidth, PageHeight = pageHeight,
+            };
             result.Add(new ExtractedField
             {
                 Name = pair.Name,
@@ -837,12 +854,21 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         @"\s+(?=\S.{0,30}:$)\p{Lu}[\p{L}.&/#-]*(?:\s+(?:\p{Lu}[\p{L}.&/#-]*|of|to|and|for|&|/))*\s*:$",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
+    private static readonly System.Text.RegularExpressions.Regex LabelOnly = new(
+        @"^\p{L}[\p{L} .&/#-]{0,30}:$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     /// <summary>
     /// Removes a label with no value of its own that a side-by-side box glued onto the end of a value: on a scan, "PO Number: PO-2024-56789"
     /// and the "BILL TO:" heading of the next box read as one line, "PO-2024-56789 BILL TO:". The value is kept as is if nothing would remain.
     /// </summary>
     private static string StripTrailingLabel(string value)
     {
+        // "Receipt No.: Date:" - the first label is blank and the next box's label ("Date:") is all that follows it, so there is no value.
+        if (LabelOnly.IsMatch(value))
+        {
+            return string.Empty;
+        }
+
         var stripped = TrailingLabel.Replace(value, string.Empty).TrimEnd();
         return stripped.Length > 0 ? stripped : value;
     }
@@ -897,8 +923,12 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
 
     private static string NormalizeValue(string value)
     {
-        return NormalizeWhitespace(value).Trim();
+        var cleaned = NormalizeWhitespace(PlaceholderRun.Replace(value, " ")).Trim();
+        return cleaned.Any(char.IsLetterOrDigit) ? cleaned : string.Empty;
     }
+
+    // Blank lines in forms ("Lease Date: ________") are literal underscores/dashes/dots, not data.
+    private static readonly System.Text.RegularExpressions.Regex PlaceholderRun = new(@"[_\-.]{3,}", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static string NormalizeWhitespace(string value)
     {

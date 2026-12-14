@@ -78,6 +78,258 @@ public static class OcrLineFields
     }
 
     /// <summary>
+    /// The extractor can cut the start off a label ("TOTAL DUE" read as "L DUE", invoice_01.png), so it no longer matches the schema. For a
+    /// field outside a table, the OCR line level with its value box that holds the same value is read: when the words before the value end
+    /// with the field's label and are longer, they are the full label and the field is renamed. Returns how many fields were renamed.
+    /// </summary>
+    /// <param name="allowGaps">
+    /// Also accept a full label that holds the field's label as letters in order from its first letter ("PO T" in "PO TOTAL"): the extractor can
+    /// cut a word in the middle. Used only with the one-block OCR reading, for labels that <see cref="LooksCut"/>.
+    /// </param>
+    public static int RepairCutLabels(List<ExtractedField> fields, IReadOnlyList<OcrTextLine>? lines, IReadOnlyDictionary<int, (decimal Width, decimal Height)> pageSizes, bool allowGaps = false)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(pageSizes);
+        if (lines is null || lines.Count == 0)
+        {
+            return 0;
+        }
+
+        var repaired = 0;
+        foreach (var field in fields)
+        {
+            if (field.TableId is not null || field.PageNumber is not { } pageNumber || Read(field.LocationMetadata) is not { } box || !pageSizes.TryGetValue(pageNumber, out var page))
+            {
+                continue;
+            }
+
+            var name = Key(field.Name);
+            var value = field.Value.Trim();
+            if (name.Length == 0 || value.Length == 0)
+            {
+                continue;
+            }
+
+            var middle = box.Y + (box.Height / 2);
+            foreach (var line in lines)
+            {
+                if (line.PageNumber != pageNumber || line.ImageWidth is not > 0m || line.ImageHeight is not > 0m)
+                {
+                    continue;
+                }
+
+                var sy = page.Height / line.ImageHeight.Value;
+                if (middle < line.Y * sy || middle > (line.Y + line.Height) * sy)
+                {
+                    continue;
+                }
+
+                var at = line.Text.IndexOf(value, StringComparison.OrdinalIgnoreCase);
+                if (at <= 0)
+                {
+                    continue;
+                }
+
+                var label = line.Text[..at].Trim().TrimEnd(':').Trim();
+                var full = Key(label);
+                var completes = full.EndsWith(name, StringComparison.Ordinal) || (allowGaps && full[0] == name[0] && InOrder(name, full));
+                if (label.Length > 40 || label.Any(char.IsDigit) || full.Length <= name.Length || !completes)
+                {
+                    continue;
+                }
+
+                field.Name = char.ToUpperInvariant(label[0]) + label[1..].ToLowerInvariant();
+                repaired++;
+                break;
+            }
+        }
+
+        return repaired;
+    }
+
+    /// <summary>
+    /// A label the extractor probably cut short: outside a table, ending in a single letter ("PO T" for "PO TOTAL", "L DUE" is caught by the
+    /// normal repair).
+    /// </summary>
+    public static bool LooksCut(ExtractedField field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        if (field.TableId is not null || string.IsNullOrWhiteSpace(field.Name) || string.IsNullOrWhiteSpace(field.Value))
+        {
+            return false;
+        }
+
+        var words = field.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length >= 2 && words[^1].Length == 1 && char.IsLetter(words[^1][0]);
+    }
+
+    /// <summary>
+    /// Puts lines from a second OCR reading on the same scale as the first. The one-block reading placed every line 4.8% too far right and down
+    /// (purchase_order_03: "Tax: $1,874.60" at 1258, 867 instead of 1200, 827), so its highlights landed a row low. Lines both readings read
+    /// the same way (8 or more characters) are paired, and the median ratio of their centres scales the second reading. Fewer than three pairs,
+    /// or ratios that disagree by more than 2%, leave the lines unchanged.
+    /// </summary>
+    public static IReadOnlyList<OcrTextLine> AlignTo(IReadOnlyList<OcrTextLine> lines, IReadOnlyList<OcrTextLine>? reference)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        if (reference is null || reference.Count == 0 || lines.Count == 0)
+        {
+            return lines;
+        }
+
+        var pairs = new List<(decimal Rx, decimal Ry)>();
+        foreach (var line in lines)
+        {
+            var key = Key(line.Text);
+            if (key.Length < 8)
+            {
+                continue;
+            }
+
+            var same = reference.Where(r => r.PageNumber == line.PageNumber && Key(r.Text) == key).ToList();
+            if (same.Count != 1)
+            {
+                continue;
+            }
+
+            var cx = line.X + (line.Width / 2);
+            var cy = line.Y + (line.Height / 2);
+            if (cx < 50m || cy < 50m)
+            {
+                continue;
+            }
+
+            pairs.Add(((same[0].X + (same[0].Width / 2)) / cx, (same[0].Y + (same[0].Height / 2)) / cy));
+        }
+
+        if (pairs.Count < 3)
+        {
+            return lines;
+        }
+
+        var rx = Median(pairs.Select(p => p.Rx));
+        var ry = Median(pairs.Select(p => p.Ry));
+        var agree = pairs.Count(p => Math.Abs(p.Rx - rx) <= 0.02m * rx && Math.Abs(p.Ry - ry) <= 0.02m * ry);
+        if (agree * 2 < pairs.Count || (Math.Abs(rx - 1m) < 0.005m && Math.Abs(ry - 1m) < 0.005m))
+        {
+            return lines;
+        }
+
+        return lines.Select(l => l with
+        {
+            X = l.X * rx, Y = l.Y * ry, Width = l.Width * rx, Height = l.Height * ry,
+            Words = l.Words?.Select(w => w with { X = w.X * rx, Y = w.Y * ry, Width = w.Width * rx, Height = w.Height * ry }).ToList(),
+        }).ToList();
+
+        static decimal Median(IEnumerable<decimal> values)
+        {
+            var sorted = values.OrderBy(v => v).ToList();
+            return sorted[sorted.Count / 2];
+        }
+    }
+
+    /// <summary>True when a table has a column named by one letter, the rest of a header the extractor cut ("L" for "TOTAL").</summary>
+    public static bool HasCutColumn(IEnumerable<ExtractedField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        return fields.Any(f => f.TableId is not null && IsCutName(f.Name));
+    }
+
+    /// <summary>
+    /// Completes column names the extractor cut to one letter (purchase_order_01: the header "TOTAL", white on a dark band, came back as "L").
+    /// An OCR line that reads as the table's header, word for word, with one word where each cut name is, gives the full names: the word in
+    /// the cut name's place is taken when it ends with, or starts with, that letter. Every field of that column is renamed. Returns how many
+    /// columns were completed.
+    /// </summary>
+    public static int RepairCutColumns(List<ExtractedField> fields, IReadOnlyList<OcrTextLine>? lines)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (lines is null || lines.Count == 0)
+        {
+            return 0;
+        }
+
+        var repaired = 0;
+        foreach (var table in fields.Where(f => f.TableId is not null).GroupBy(f => f.TableId).ToList())
+        {
+            var columns = table.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!columns.Any(IsCutName))
+            {
+                continue;
+            }
+
+            // The header as words: a cut name stands for exactly one word, any other name for its own words.
+            var expected = new List<(string Key, int Column)>();
+            for (var c = 0; c < columns.Count; c++)
+            {
+                if (IsCutName(columns[c]))
+                {
+                    expected.Add((string.Empty, c));
+                }
+                else
+                {
+                    expected.AddRange(columns[c].Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => (Key(w), c)));
+                }
+            }
+
+            foreach (var line in lines)
+            {
+                var words = line.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (words.Length != expected.Count || expected.Where((e, i) => e.Key.Length > 0 && Key(words[i]) != e.Key).Any())
+                {
+                    continue;
+                }
+
+                var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i < words.Length; i++)
+                {
+                    if (expected[i].Key.Length > 0)
+                    {
+                        continue;
+                    }
+
+                    var cut = Key(columns[expected[i].Column]);
+                    var word = Key(words[i]);
+                    if (word.Length > 1 && !word.Any(char.IsDigit) && (word.EndsWith(cut, StringComparison.Ordinal) || word[0] == cut[0]))
+                    {
+                        renames[columns[expected[i].Column]] = char.ToUpperInvariant(words[i][0]) + words[i][1..].ToLowerInvariant();
+                    }
+                }
+
+                foreach (var field in table)
+                {
+                    if (renames.TryGetValue(field.Name, out var full))
+                    {
+                        field.Name = full;
+                    }
+                }
+
+                repaired += renames.Count;
+                break;
+            }
+        }
+
+        return repaired;
+    }
+
+    private static bool IsCutName(string? name) => name?.Trim() is { Length: 1 } n && char.IsLetter(n[0]);
+
+    /// <summary>True when every letter of <paramref name="part"/> appears in <paramref name="whole"/> in the same order.</summary>
+    private static bool InOrder(string part, string whole)
+    {
+        var at = 0;
+        foreach (var c in whole)
+        {
+            if (at < part.Length && part[at] == c)
+            {
+                at++;
+            }
+        }
+
+        return at == part.Length;
+    }
+
+    /// <summary>
     /// OCR can read a label and its value far to the right as two lines ("Total Claimed:" and "$12,450.00"). A line that is only a label ending
     /// in a colon is joined with the nearest line to its right whose middle is level with it.
     /// </summary>

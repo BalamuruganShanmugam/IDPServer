@@ -1,4 +1,5 @@
 using System.Text;
+using BoldIdp.Application.Extraction;
 using BoldIdp.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -104,6 +105,46 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
     }
 
     /// <summary>
+    /// Reads an image again with the page treated as one block of text, line by line across its full width. The normal reading finds columns and
+    /// regions first, and on a page with white text on dark bands it cut words ("PO TOTAL" read as "POT", a "TOTAL" column header as "L"); the
+    /// one-block reading read those pages fully. Used only for a page the data extractor returned as one page-sized table, where these lines
+    /// replace it (see <see cref="OcrGridPages"/>). Returns no lines for anything but a single raster image, or when OCR fails.
+    /// </summary>
+    public IReadOnlyList<OcrTextLine> ReadLinesAsOneBlock(DocumentContext document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (document.ContentBytes.Length == 0 || IsPdf(document.ContentBytes) || !IsRasterImage(document.ContentBytes))
+        {
+            return [];
+        }
+
+        var tessData = ResolveTessDataPath();
+        if (!Directory.Exists(tessData) || !File.Exists(Path.Combine(tessData, _options.Language + ".traineddata")))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var processor = new OCRProcessor { TessDataPath = tessData };
+            processor.Settings.Language = _options.Language;
+            processor.Settings.PageSegment = PageSegMode.SingleBlock;
+            using var input = new MemoryStream(document.ContentBytes, writable: false);
+            processor.PerformOCR(input, tessData, out OCRLayoutResult layout);
+            // This reading reports positions on a slightly different scale (4.8% larger on the purchase orders); the normal reading's lines,
+            // which match the page, set the scale.
+            var lines = OcrLineFields.AlignTo(ReadLines(layout, ImageSize(document.ContentBytes)), document.OcrResult?.Lines);
+            _logger.LogInformation("One-block OCR read {Lines} line(s) for DocumentId={DocumentId}", lines.Count, document.Id);
+            return lines;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "One-block OCR failed for DocumentId={DocumentId}; the extractor's reading is kept", document.Id);
+            return [];
+        }
+    }
+
+    /// <summary>
     /// Each OCR line's text and box (image pixels), for placing field highlights. The box is read from the line, or else from its words. The
     /// layout types are read by property name so a change in the OCR package's geometry types costs the highlights, never the OCR text.
     /// The OCR layout fills its rectangles as left, top, right, bottom (an invoice line read 222, 375, 656, 396); that is detected from the
@@ -127,9 +168,12 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
                 {
                     var words = line.Words.Cast<object>().Select(w => (Text: ReadText(w), Box: ReadBox(w))).ToList();
                     var text = ReadText(line);
-                    if (string.IsNullOrWhiteSpace(text))
+                    var wordTexts = words.Select(w => w.Text?.Trim()).Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
+                    // The one-block reading gives line text with the spaces dropped ("PONumber:DS-PO-2024-0417"); its words are right, so the
+                    // line is rebuilt from them. A line whose text kept its spaces is used as it is.
+                    if (string.IsNullOrWhiteSpace(text) || (wordTexts.Count > 1 && !text.Trim().Contains(' ')))
                     {
-                        text = string.Join(' ', words.Select(w => w.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+                        text = string.Join(' ', wordTexts);
                     }
 
                     var box = ReadBox(line) ?? Union(words.Select(w => w.Box));

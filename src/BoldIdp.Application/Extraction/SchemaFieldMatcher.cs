@@ -29,6 +29,8 @@ public static class SchemaFieldMatcher
 
     private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
 
+    private static readonly Regex Bracketed = new(@"\([^()]*\)", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     /// <summary>One label to match. <c>TableId</c> groups the header cells of one grid table on the document; null outside tables.</summary>
     public sealed record Label(string Text, string? TableId);
 
@@ -60,6 +62,12 @@ public static class SchemaFieldMatcher
             var pool = label.TableId is null ? outside : tableFor.TryGetValue(label.TableId, out var cols) && cols is not null ? cols : null;
             if (pool is null) continue;
             var found = Find(Key(label.Text, abbr), pool, fuzzy: label.TableId is not null);
+            // A rate or unit in brackets is not part of the field's name: "Tax (8%)" is Tax, "Weight (kg)" is Weight. Tried only when the full
+            // label matches nothing, so a schema field named with its brackets still wins.
+            if (found.Count == 0 && Bracketed.IsMatch(label.Text))
+            {
+                found = Find(Key(Bracketed.Replace(label.Text, " "), abbr), pool, fuzzy: label.TableId is not null);
+            }
             if (found.Count == 1) paths[i] = found[0].Path;
             else if (found.Count > 1) ambiguous.Add(label.Text);
         }
