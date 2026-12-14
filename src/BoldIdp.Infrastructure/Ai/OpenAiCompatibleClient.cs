@@ -9,7 +9,8 @@ namespace BoldIdp.Infrastructure.Ai;
 
 /// <summary>
 /// <see cref="IAiClient"/> for every provider that accepts the OpenAI chat-completions request: OpenRouter, OpenAI, Google Gemini
-/// (its OpenAI-compatible endpoint) and Custom servers (vLLM, Ollama and similar). Azure OpenAI gets its own adapter later.
+/// (its OpenAI-compatible endpoint), Custom servers (vLLM, Ollama and similar) and Azure OpenAI, whose URL, key header and
+/// some error wording come from <see cref="AzureOpenAiAdapter"/>.
 /// <list type="bullet">
 /// <item>Sends <c>temperature = 0</c> and the JSON schema in strict mode.</item>
 /// <item>On OpenRouter, always asks for zero-data-retention endpoints, denies providers that collect data, and only routes to
@@ -49,12 +50,23 @@ public sealed class OpenAiCompatibleClient : IAiClient
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(request);
-        if (connection.Provider == AiProvider.AzureOpenAI)
+        var azure = connection.Provider == AiProvider.AzureOpenAI;
+        Uri? url;
+        if (azure)
         {
-            return AiCompletionResult.Fail(AiFailure.NotConfigured, AiSettingsMessages.ProviderNotAvailable);
+            if (connection.DeploymentName.Trim().Length == 0)
+            {
+                return AiCompletionResult.Fail(AiFailure.NotConfigured, AiSettingsMessages.EnterDeployment);
+            }
+
+            url = AzureOpenAiAdapter.ChatUrl(connection.BaseUrl, connection.DeploymentName);
+        }
+        else
+        {
+            Uri.TryCreate(connection.BaseUrl.TrimEnd('/') + "/chat/completions", UriKind.Absolute, out url);
         }
 
-        if (!Uri.TryCreate(connection.BaseUrl.TrimEnd('/') + "/chat/completions", UriKind.Absolute, out var url))
+        if (url is null)
         {
             return AiCompletionResult.Fail(AiFailure.NotConfigured, AiSettingsMessages.InvalidServerUrl);
         }
@@ -71,7 +83,11 @@ public sealed class OpenAiCompatibleClient : IAiClient
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };
-            if (connection.ApiKey.Length > 0)
+            if (azure)
+            {
+                AzureOpenAiAdapter.Authorize(message, connection.ApiKey);
+            }
+            else if (connection.ApiKey.Length > 0)
             {
                 message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", connection.ApiKey);
             }
@@ -126,7 +142,15 @@ public sealed class OpenAiCompatibleClient : IAiClient
                 return AiCompletionResult.Fail(AiFailure.ServerError, "The AI service is not available right now.");
             }
 
-            return ClientError(status, ProviderMessage(text, connection.ApiKey));
+            var providerMessage = ProviderMessage(text, connection.ApiKey);
+            var azureMessage = azure ? AzureOpenAiAdapter.ErrorMessage(status, providerMessage) : null;
+            if (azureMessage is not null)
+            {
+                var failure = status == HttpStatusCode.NotFound ? AiFailure.ModelNotFound : AiFailure.InvalidResponse;
+                return AiCompletionResult.Fail(failure, azureMessage);
+            }
+
+            return ClientError(status, providerMessage);
         }
     }
 
@@ -138,7 +162,7 @@ public sealed class OpenAiCompatibleClient : IAiClient
         using (var w = new Utf8JsonWriter(stream))
         {
             w.WriteStartObject();
-            w.WriteString("model", connection.Model);
+            w.WriteString("model", connection.Provider == AiProvider.AzureOpenAI ? AzureOpenAiAdapter.ModelFor(connection) : connection.Model);
             w.WriteNumber("temperature", 0);
             w.WriteStartArray("messages");
             w.WriteStartObject();
@@ -197,6 +221,13 @@ public sealed class OpenAiCompatibleClient : IAiClient
                 && message.TryGetProperty("content", out var contentElement) && contentElement.ValueKind == JsonValueKind.String)
             {
                 content = StripFence(contentElement.GetString()!);
+            }
+
+            if (string.IsNullOrWhiteSpace(content) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
+                && choices[0].TryGetProperty("finish_reason", out var finish) && finish.ValueKind == JsonValueKind.String
+                && finish.GetString() == "content_filter")
+            {
+                return AiCompletionResult.Fail(AiFailure.InvalidResponse, "The provider's content filter blocked the answer.", inputTokens ?? 0, outputTokens ?? 0);
             }
 
             if (string.IsNullOrWhiteSpace(content))

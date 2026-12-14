@@ -31,7 +31,7 @@ public static class AiProviderPresets
     {
         new AiProviderPreset(AiProvider.OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1", false, false, true, string.Empty, true),
         new AiProviderPreset(AiProvider.OpenAI, "OpenAI", "https://api.openai.com/v1", false, false, true, string.Empty, true),
-        new AiProviderPreset(AiProvider.AzureOpenAI, "Azure OpenAI", string.Empty, true, true, true, string.Empty, false),
+        new AiProviderPreset(AiProvider.AzureOpenAI, "Azure OpenAI", string.Empty, true, true, true, string.Empty, true),
         new AiProviderPreset(AiProvider.Gemini, "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", false, false, true, string.Empty, true),
         new AiProviderPreset(AiProvider.Custom, "Custom (OpenAI-compatible)", string.Empty, true, false, false, string.Empty, true),
     };

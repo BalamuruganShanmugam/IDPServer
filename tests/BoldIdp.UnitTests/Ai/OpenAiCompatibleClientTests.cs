@@ -232,13 +232,66 @@ public sealed class OpenAiCompatibleClientTests
     }
 
     [Fact]
-    public async Task Azure_is_not_called_until_its_adapter_exists()
+    public async Task Azure_calls_the_deployment_url_with_the_api_key_header()
     {
-        var azure = new AiConnection(AiProvider.AzureOpenAI, "https://contoso.openai.azure.com", "dep", "m", Key);
+        _handler.Then(HttpStatusCode.OK, Answer("""{"ok":true}"""));
+        var azure = new AiConnection(AiProvider.AzureOpenAI, "https://contoso.openai.azure.com/openai/", "gpt 4o-mini", "", Key);
+
+        var result = await Client().CompleteJsonAsync(azure, AiSettingsService.TestRequest);
+
+        Assert.True(result.Success);
+        var (request, body) = Assert.Single(_handler.Sent);
+        Assert.Equal("https://contoso.openai.azure.com/openai/deployments/gpt%204o-mini/chat/completions?api-version=" + AzureOpenAiAdapter.ApiVersion,
+            request.RequestUri!.AbsoluteUri);
+        Assert.Null(request.Headers.Authorization);
+        Assert.Equal(Key, Assert.Single(request.Headers.GetValues("api-key")));
+        using var doc = JsonDocument.Parse(body);
+        // No model name: the deployment is sent. Strict JSON schema and temperature 0 as for every provider; no OpenRouter routing block.
+        Assert.Equal("gpt 4o-mini", doc.RootElement.GetProperty("model").GetString());
+        Assert.True(doc.RootElement.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean());
+        Assert.Equal(0, doc.RootElement.GetProperty("temperature").GetInt32());
+        Assert.False(doc.RootElement.TryGetProperty("provider", out _));
+    }
+
+    [Theory]
+    [InlineData("https://contoso.openai.azure.com", "dep", "https://contoso.openai.azure.com/openai/deployments/dep/chat/completions")]
+    [InlineData("https://contoso.cognitiveservices.azure.com/openai/v1/", "dep", "https://contoso.cognitiveservices.azure.com/openai/deployments/dep/chat/completions")]
+    [InlineData("http://contoso.openai.azure.com", "dep", null)]
+    [InlineData("https://contoso.openai.azure.com", " ", null)]
+    public void Azure_url_is_built_from_the_endpoint_and_deployment(string endpoint, string deployment, string? expected)
+    {
+        var url = AzureOpenAiAdapter.ChatUrl(endpoint, deployment);
+
+        Assert.Equal(expected is null ? null : expected + "?api-version=" + AzureOpenAiAdapter.ApiVersion, url?.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Azure_without_a_deployment_is_not_called()
+    {
+        var azure = new AiConnection(AiProvider.AzureOpenAI, "https://contoso.openai.azure.com", "", "m", Key);
 
         var result = await Client().CompleteJsonAsync(azure, AiSettingsService.TestRequest);
 
         Assert.Equal(AiFailure.NotConfigured, result.Failure);
+        Assert.Equal(AiSettingsMessages.EnterDeployment, result.Message);
         Assert.Empty(_handler.Sent);
+    }
+
+    [Fact]
+    public async Task Azure_errors_are_described_plainly()
+    {
+        _handler.Then(HttpStatusCode.NotFound, """{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}""");
+        _handler.Then(HttpStatusCode.BadRequest, """{"error":{"code":"content_filter","message":"The response was filtered due to the prompt triggering Azure OpenAI's content management policy."}}""");
+        _handler.Then(HttpStatusCode.OK, """{"choices":[{"finish_reason":"content_filter","message":{"role":"assistant","content":null}}]}""");
+        var azure = new AiConnection(AiProvider.AzureOpenAI, "https://contoso.openai.azure.com", "dep", "m", Key);
+
+        var missing = await Client().CompleteJsonAsync(azure, AiSettingsService.TestRequest);
+        var filtered = await Client().CompleteJsonAsync(azure, AiSettingsService.TestRequest);
+        var filteredAnswer = await Client().CompleteJsonAsync(azure, AiSettingsService.TestRequest);
+
+        Assert.Equal(AiFailure.ModelNotFound, missing.Failure);
+        Assert.Equal("Deployment not found, or the endpoint is wrong.", missing.Message);
+        Assert.Equal("Azure's content filter blocked the request.", filtered.Message);
+        Assert.Equal("The provider's content filter blocked the answer.", filteredAnswer.Message);
     }
 }

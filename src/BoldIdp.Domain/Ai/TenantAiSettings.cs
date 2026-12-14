@@ -26,6 +26,10 @@ public sealed class TenantAiSettings
     /// <summary>Pinned model id; never changed by the server.</summary>
     public string Model { get; set; } = string.Empty;
 
+    /// <summary>The model name shown in usage and messages. Azure routes by deployment, so an empty model falls back to it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectiveModel => Model.Length > 0 ? Model : DeploymentName;
+
     /// <summary>Output of the secret protector, or empty.</summary>
     public string EncryptedApiKey { get; set; } = string.Empty;
 

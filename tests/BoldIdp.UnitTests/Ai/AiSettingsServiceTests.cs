@@ -52,7 +52,7 @@ public sealed class AiSettingsServiceTests
         Assert.False(dto.HasApiKey);
         Assert.Null(dto.LastTest);
         Assert.Equal(new[] { "OpenRouter", "OpenAI", "AzureOpenAI", "Gemini", "Custom" }, dto.Providers.Select(p => p.Id).ToArray());
-        Assert.False(dto.Providers.Single(p => p.Id == "AzureOpenAI").Available);
+        Assert.All(dto.Providers, p => Assert.True(p.Available));
     }
 
     [Fact]
@@ -172,7 +172,6 @@ public sealed class AiSettingsServiceTests
     [InlineData(null, AiSettingsMessages.ChooseProvider)]
     [InlineData("Watson", AiSettingsMessages.ChooseProvider)]
     [InlineData("2", AiSettingsMessages.ChooseProvider)]
-    [InlineData("AzureOpenAI", AiSettingsMessages.ProviderNotAvailable)]
     public async Task Provider_must_be_a_known_available_one(string? provider, string message)
     {
         var ex = await Assert.ThrowsAsync<AiSettingsValidationException>(
@@ -341,5 +340,23 @@ public sealed class AiSettingsServiceTests
             _service.SaveAsync(OpenRouter() with { Masking = mode, MaskingCategories = category is null ? [] : [category] }, Admin));
 
         Assert.Contains(ex.Errors, e => e.Message == message);
+    }
+
+    [Fact]
+    public async Task Azure_needs_an_endpoint_and_deployment_but_not_a_model()
+    {
+        var missing = await Assert.ThrowsAsync<AiSettingsValidationException>(
+            () => _service.TestAsync(new SaveAiSettingsRequest(false, "AzureOpenAI", null, null, null, Key), Admin));
+        Assert.Contains(missing.Errors, e => e.Field == "baseUrl" && e.Message == AiSettingsMessages.EnterServerUrl);
+        Assert.Contains(missing.Errors, e => e.Field == "deploymentName" && e.Message == AiSettingsMessages.EnterDeployment);
+        Assert.DoesNotContain(missing.Errors, e => e.Field == "model");
+
+        var test = await _service.TestAsync(new SaveAiSettingsRequest(false, "AzureOpenAI", "https://contoso.openai.azure.com", "invoice-dep", null, Key), Admin);
+
+        Assert.True(test.Success);
+        var call = Assert.Single(_client.Calls);
+        Assert.Equal(AiProvider.AzureOpenAI, call.Connection.Provider);
+        Assert.Equal("invoice-dep", call.Connection.Model);
+        Assert.Equal("https://contoso.openai.azure.com", call.Connection.BaseUrl);
     }
 }

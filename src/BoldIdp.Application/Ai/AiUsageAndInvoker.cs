@@ -88,7 +88,7 @@ public sealed class AiInvoker
 
         var result = await _client.CompleteJsonAsync(connection, request, cancellationToken);
         await _usage.RecordAsync(tenantId, settings.Provider, settings.Model, result, cancellationToken);
-        return result with { Provider = settings.Provider, Model = settings.Model };
+        return result with { Provider = settings.Provider, Model = settings.EffectiveModel };
     }
 }
 

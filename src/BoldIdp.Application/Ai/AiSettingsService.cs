@@ -93,7 +93,7 @@ public sealed class AiSettingsService
         await _settings.SaveAsync(saved, cancellationToken);
 
         await _audit.WriteAsync(AdminAuditActions.AiSettingsUpdated, actor, AiAuditTarget,
-            $"AI: {(saved.Enabled ? "On" : "Off")}; Provider: {AiProviderPresets.For(saved.Provider).DisplayName}; Model: {saved.Model}; API key: {keyChange}; Masking: {MaskingText(saved)}",
+            $"AI: {(saved.Enabled ? "On" : "Off")}; Provider: {AiProviderPresets.For(saved.Provider).DisplayName}; Model: {saved.EffectiveModel}; API key: {keyChange}; Masking: {MaskingText(saved)}",
             cancellationToken);
         return ToDto(saved, fingerprint);
     }
@@ -141,7 +141,7 @@ public sealed class AiSettingsService
             return (null, AiSettingsMessages.KeyNotReadable);
         }
 
-        return (new AiConnection(settings.Provider, settings.BaseUrl, settings.DeploymentName, settings.Model, key), null);
+        return (new AiConnection(settings.Provider, settings.BaseUrl, settings.DeploymentName, settings.EffectiveModel, key), null);
     }
 
     private static AuditTarget AiAuditTarget { get; } = new("AI Settings", null, "AI");
@@ -249,7 +249,8 @@ public sealed class AiSettingsService
 
         if (settings.Model.Length == 0)
         {
-            if (requireComplete) errors.Add(new("model", AiSettingsMessages.EnterModel));
+            // Azure routes by deployment, so its model name is optional (the deployment name is sent instead).
+            if (requireComplete && !preset.RequiresDeployment) errors.Add(new("model", AiSettingsMessages.EnterModel));
         }
         else if (settings.Model.Length > TenantAiSettings.MaxModelLength || settings.Model.Any(char.IsWhiteSpace))
         {
@@ -272,7 +273,7 @@ public sealed class AiSettingsService
         {
             errors.Add(new("deploymentName", AiSettingsMessages.EnterDeployment));
         }
-        else if (settings.DeploymentName.Length > TenantAiSettings.MaxDeploymentLength)
+        else if (settings.DeploymentName.Length > TenantAiSettings.MaxDeploymentLength || settings.DeploymentName.Any(char.IsWhiteSpace))
         {
             errors.Add(new("deploymentName", AiSettingsMessages.EnterDeployment));
         }
