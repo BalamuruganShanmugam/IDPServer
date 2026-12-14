@@ -74,6 +74,10 @@ public static class HistoryEventTypes
     public const string AiExtractionCompleted = nameof(AiExtractionCompleted);
     /// <summary>The LLM could not be used (timeout, key rejected, bad answer); the rules' result was kept and the document goes to review.</summary>
     public const string AiExtractionFailed = nameof(AiExtractionFailed);
+    /// <summary>The LLM was asked for the document type because the rules were unsure. Metadata: provider, model, both types and confidences.</summary>
+    public const string AiClassificationCompleted = nameof(AiClassificationCompleted);
+    /// <summary>The LLM could not classify; the rules' type was kept and the document goes to review.</summary>
+    public const string AiClassificationFailed = nameof(AiClassificationFailed);
     public const string ReviewEscalated = nameof(ReviewEscalated);
     public const string Approved = nameof(Approved);
     public const string Rejected = nameof(Rejected);
@@ -156,6 +160,8 @@ public static class HistoryEventTypes
         [SavedExtractionReused] = new("Classified Again (Saved Extraction)", HistoryCategories.Workflow, SavedExtractionReused),
         [AiExtractionCompleted] = new("AI Extraction Completed", HistoryCategories.System, AiExtractionCompleted),
         [AiExtractionFailed] = new("AI Unavailable, Rules Result Used", HistoryCategories.Error, AiExtractionFailed),
+        [AiClassificationCompleted] = new("AI Classification Completed", HistoryCategories.System, AiClassificationCompleted),
+        [AiClassificationFailed] = new("AI Classification Unavailable, Rules Type Used", HistoryCategories.Error, AiClassificationFailed),
         [ReviewEscalated] = new("Review Escalated", HistoryCategories.Review, ReviewEscalated),
         [Approved] = new("Approved", HistoryCategories.Review, ReviewApproved),
         [Rejected] = new("Rejected", HistoryCategories.Review, ReviewRejected),

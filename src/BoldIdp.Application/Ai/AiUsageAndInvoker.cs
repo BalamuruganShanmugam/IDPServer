@@ -102,6 +102,7 @@ public static class AiApplicationRegistration
         services.AddScoped<AiUsageService>();
         services.AddScoped<AiInvoker>();
         services.AddScoped<AiFieldExtractionService>();
+        services.AddScoped<AiDocumentClassifier>();
         return services;
     }
 }

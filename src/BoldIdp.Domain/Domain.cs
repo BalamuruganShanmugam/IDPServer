@@ -699,7 +699,10 @@ public enum ClassificationSource
 {
     Engine = 0,
     ManualOverride = 1,
-    Backfill = 2
+    Backfill = 2,
+
+    /// <summary>The tenant's LLM chose the type because the rules were unsure (requirements FR-3).</summary>
+    Ai = 3
 }
 
 public sealed class DocumentReviewAssignment

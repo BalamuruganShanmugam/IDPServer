@@ -477,6 +477,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         // Classification runs once over the same normalized extraction instance; file name, extension, MIME type and upload hint are never inputs.
         legacyDocument.AddAudit(HistoryEventTypes.ClassificationStarted);
         var classificationSucceeded = false;
+        var forceReview = false;
         try
         {
             // FR-7D.10: classify against the current enabled packages, custom ones included.
@@ -485,6 +486,13 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             if (_smartFallback is not null && string.Equals(classification.DocumentType, "Unknown", StringComparison.OrdinalIgnoreCase))
             {
                 classification = TrySmartFallback(legacyDocument) ?? classification;
+            }
+
+            // AI (requirements FR-3): only when the rules are unsure. Its answer may replace the type; a failure keeps the rules' type.
+            if (await RunAiClassificationAsync(document, legacyDocument, classification, normalized, cancellationToken) is { } ai)
+            {
+                classification = ai.Result;
+                forceReview = ai.ForceReview;
             }
             classification.DocumentId = legacyDocument.Id;
             legacyDocument.ClassificationResult = classification;
@@ -542,13 +550,13 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             document.Id,
             StageClassificationProcessing);
 
-        await MatchSaveAndReviewAsync(document, job, legacyDocument, normalized, cancellationToken);
+        await MatchSaveAndReviewAsync(document, job, legacyDocument, normalized, cancellationToken, forceReview);
     }
 
     /// <summary>
     /// The schema-dependent tail shared by full processing and re-match: match labels to the schema, save the extraction, create the review.
     /// </summary>
-    private async Task MatchSaveAndReviewAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, NormalizedExtractionResult? normalized, CancellationToken cancellationToken)
+    private async Task MatchSaveAndReviewAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, NormalizedExtractionResult? normalized, CancellationToken cancellationToken, bool forceReview = false)
     {
         // REQ-3 (FR-7D.8): with the schema known, match the document's labels to schema fields (field name, then description).
         var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, legacyDocument.SchemaName, cancellationToken);
@@ -587,8 +595,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         // Phase 1 auto approval (S-012): mandatory fields all have values at or above their thresholds -> Completed without a review.
         var autoApproval = AutoApprovalEvaluator.Evaluate(package?.Schema,
             (legacyDocument.ExtractionResult?.DetailedFields ?? []).Select(f => (f.Name, (string?)f.Value, f.Confidence)));
-        // FR-5: when AI was needed but failed, the rules' result is kept and a person reviews it.
-        if (autoApproval.AutoApprove && aiOutcome?.Status != BoldIdp.Application.Ai.AiExtractionStatus.Failed)
+        // FR-3, FR-5: when AI was needed but failed (or was unsure of the type), the rules' result is kept and a person reviews it.
+        if (autoApproval.AutoApprove && !forceReview && aiOutcome?.Status != BoldIdp.Application.Ai.AiExtractionStatus.Failed)
         {
             legacyDocument.TransitionTo(DocumentStatus.Ready);
             legacyDocument.TransitionTo(DocumentStatus.Completed);
@@ -650,6 +658,37 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     }
 
     /// <summary>Reads the file, runs OCR and the single extraction call (FR-4).</summary>
+    /// <summary>
+    /// Runs <see cref="BoldIdp.Application.Ai.AiDocumentClassifier"/> in its own scope. Null when AI classification is not available. An
+    /// unexpected error is logged and treated as an AI failure: the rules' type is kept and the document goes to review.
+    /// </summary>
+    private async Task<BoldIdp.Application.Ai.AiClassificationOutcome?> RunAiClassificationAsync(Document document, DocumentContext legacyDocument,
+        ClassificationResult rules, NormalizedExtractionResult? normalized, CancellationToken cancellationToken)
+    {
+        if (_scopeFactory is null) return null;
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var ai = scope.ServiceProvider.GetService<BoldIdp.Application.Ai.AiDocumentClassifier>();
+        if (ai is null) return null;
+        try
+        {
+            var outcome = await ai.ClassifyAsync(legacyDocument, rules, normalized, cancellationToken);
+            if (outcome.Status != BoldIdp.Application.Ai.AiClassificationStatus.NotRun)
+            {
+                _logger.LogInformation("AI classification {Status} for DocumentId={DocumentId}: {DocumentType} ({Confidence}), rules said {RulesType} ({RulesConfidence})",
+                    outcome.Status, document.Id, outcome.Result.DocumentType, outcome.Result.ClassificationConfidence, rules.DocumentType, rules.ClassificationConfidence);
+            }
+
+            return outcome;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "AI classification failed for DocumentId={DocumentId}; the rules' type is kept.", document.Id);
+            legacyDocument.AddAudit(HistoryEventTypes.AiClassificationFailed, BoldIdp.Application.Ai.AiFieldExtractionService.Actor,
+                metadata: new Dictionary<string, string> { [HistoryEventTypes.ErrorMetadata.Message] = "AI classification failed unexpectedly." });
+            return new BoldIdp.Application.Ai.AiClassificationOutcome(BoldIdp.Application.Ai.AiClassificationStatus.Failed, rules, true, ex.GetType().Name);
+        }
+    }
+
     /// <summary>
     /// Runs <see cref="BoldIdp.Application.Ai.AiFieldExtractionService"/> in its own scope. The positioned lines are the OCR lines of this run,
     /// or the PDF's text layer (read from storage when this run did not load the file, e.g. a re-match). An unexpected error is logged and
