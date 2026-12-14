@@ -560,6 +560,9 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
                     ambiguous.Count, document.Id, string.Join(", ", ambiguous));
         }
 
+        // AI (requirements FR-4): fields the rules left empty, ambiguous or unsure are asked of the tenant's LLM, when AI is on.
+        var aiOutcome = package is null ? null : await RunAiExtractionAsync(document, legacyDocument, package.Schema, normalized, cancellationToken);
+
         var persistedExtraction = await _extractionStorageService.SaveExtractionAsync(
             ExtractionPersistenceMapper.ToDocumentExtraction(legacyDocument),
             cancellationToken);
@@ -584,7 +587,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         // Phase 1 auto approval (S-012): mandatory fields all have values at or above their thresholds -> Completed without a review.
         var autoApproval = AutoApprovalEvaluator.Evaluate(package?.Schema,
             (legacyDocument.ExtractionResult?.DetailedFields ?? []).Select(f => (f.Name, (string?)f.Value, f.Confidence)));
-        if (autoApproval.AutoApprove)
+        // FR-5: when AI was needed but failed, the rules' result is kept and a person reviews it.
+        if (autoApproval.AutoApprove && aiOutcome?.Status != BoldIdp.Application.Ai.AiExtractionStatus.Failed)
         {
             legacyDocument.TransitionTo(DocumentStatus.Ready);
             legacyDocument.TransitionTo(DocumentStatus.Completed);
@@ -646,6 +650,49 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     }
 
     /// <summary>Reads the file, runs OCR and the single extraction call (FR-4).</summary>
+    /// <summary>
+    /// Runs <see cref="BoldIdp.Application.Ai.AiFieldExtractionService"/> in its own scope. The positioned lines are the OCR lines of this run,
+    /// or the PDF's text layer (read from storage when this run did not load the file, e.g. a re-match). An unexpected error is logged and
+    /// treated as an AI failure, never as a processing failure.
+    /// </summary>
+    private async Task<BoldIdp.Application.Ai.AiExtractionOutcome?> RunAiExtractionAsync(Document document, DocumentContext legacyDocument,
+        BoldIdp.Domain.SchemaPackages.SchemaDefinition schema, NormalizedExtractionResult? normalized, CancellationToken cancellationToken)
+    {
+        if (_scopeFactory is null) return null;
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var ai = scope.ServiceProvider.GetService<BoldIdp.Application.Ai.AiFieldExtractionService>();
+        if (ai is null) return null;
+        var textLayer = scope.ServiceProvider.GetService<BoldIdp.Application.Ai.IDocumentTextLayerReader>();
+
+        async Task<IReadOnlyList<OcrTextLine>> ReadLinesAsync(CancellationToken ct)
+        {
+            if (legacyDocument.OcrResult?.Lines is { Count: > 0 } ocrLines) return ocrLines;
+            if (textLayer is null) return [];
+            var bytes = legacyDocument.ContentBytes is { Length: > 0 } loaded ? loaded : await ReadStorageBytesAsync(document.StoragePath, ct);
+            return textLayer.Read(bytes);
+        }
+
+        try
+        {
+            var outcome = await ai.RunAsync(legacyDocument, schema, normalized, ReadLinesAsync, cancellationToken);
+            if (outcome.Status != BoldIdp.Application.Ai.AiExtractionStatus.NotRun)
+            {
+                _logger.LogInformation(
+                    "AI extraction {Status} for DocumentId={DocumentId}: {Requested} field(s) asked, {Filled} filled, {Rejected} rejected",
+                    outcome.Status, document.Id, outcome.Requested, outcome.Filled, outcome.Rejected);
+            }
+
+            return outcome;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "AI extraction failed for DocumentId={DocumentId}; the rules' result is kept.", document.Id);
+            legacyDocument.AddAudit(HistoryEventTypes.AiExtractionFailed, BoldIdp.Application.Ai.AiFieldExtractionService.Actor,
+                metadata: new Dictionary<string, string> { [HistoryEventTypes.ErrorMetadata.Message] = "AI extraction failed unexpectedly." });
+            return new BoldIdp.Application.Ai.AiExtractionOutcome(BoldIdp.Application.Ai.AiExtractionStatus.Failed, 0, 0, 0, ex.GetType().Name);
+        }
+    }
+
     private async Task RunOcrAndExtractionAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, CancellationToken cancellationToken)
     {
         var fileBytes = await ReadStorageBytesAsync(document.StoragePath, cancellationToken);

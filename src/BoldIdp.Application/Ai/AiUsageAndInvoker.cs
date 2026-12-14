@@ -84,8 +84,14 @@ public sealed class AiInvoker
 
         var result = await _client.CompleteJsonAsync(connection, request, cancellationToken);
         await _usage.RecordAsync(tenantId, settings.Provider, settings.Model, result, cancellationToken);
-        return result;
+        return result with { Provider = settings.Provider, Model = settings.Model };
     }
+}
+
+/// <summary>The PDF's own text lines with word boxes (from its text layer), for documents that were not OCR'd. Empty for other files.</summary>
+public interface IDocumentTextLayerReader
+{
+    IReadOnlyList<BoldIdp.Domain.OcrTextLine> Read(byte[] content);
 }
 
 public static class AiApplicationRegistration
@@ -95,6 +101,7 @@ public static class AiApplicationRegistration
         services.AddScoped<AiSettingsService>();
         services.AddScoped<AiUsageService>();
         services.AddScoped<AiInvoker>();
+        services.AddScoped<AiFieldExtractionService>();
         return services;
     }
 }

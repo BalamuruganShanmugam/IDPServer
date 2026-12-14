@@ -10,6 +10,7 @@ public static class AiInfrastructureRegistration
     {
         services.AddHttpClient(OpenAiCompatibleClient.HttpClientName);
         services.AddSingleton<IAiClient, OpenAiCompatibleClient>();
+        services.AddSingleton<IDocumentTextLayerReader, PdfTextLayerLineReader>();
         services.AddSingleton<IAiSettingsRepository, InMemoryAiSettingsRepository>();
         services.AddSingleton<IAiUsageRepository, InMemoryAiUsageRepository>();
         return services;
@@ -21,4 +22,15 @@ public static class AiInfrastructureRegistration
         services.AddSingleton<IAiUsageRepository, DatabaseAiUsageRepository>();
         return services;
     }
+}
+
+/// <summary><see cref="IDocumentTextLayerReader"/> over <see cref="PdfTextLayerReader"/> (the reader the highlight narrowing already uses).</summary>
+public sealed class PdfTextLayerLineReader : IDocumentTextLayerReader
+{
+    private readonly Microsoft.Extensions.Logging.ILogger<PdfTextLayerLineReader> _logger;
+
+    public PdfTextLayerLineReader(Microsoft.Extensions.Logging.ILogger<PdfTextLayerLineReader> logger) => _logger = logger;
+
+    public IReadOnlyList<BoldIdp.Domain.OcrTextLine> Read(byte[] content) =>
+        content is { Length: > 0 } ? PdfTextLayerReader.Read(content, _logger) : [];
 }

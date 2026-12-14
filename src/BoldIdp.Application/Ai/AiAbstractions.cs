@@ -30,6 +30,11 @@ public enum AiFailure
 /// <summary>Result of one AI call. <see cref="Json"/> is set only on success. <see cref="Message"/> is short and safe to show.</summary>
 public sealed record AiCompletionResult(bool Success, string? Json, AiFailure Failure, string Message, int InputTokens, int OutputTokens)
 {
+    /// <summary>The provider and pinned model that answered; set by <see cref="AiInvoker"/> for the record kept with each AI result.</summary>
+    public AiProvider? Provider { get; init; }
+
+    public string? Model { get; init; }
+
     public static AiCompletionResult Ok(string json, int inputTokens, int outputTokens) =>
         new(true, json, AiFailure.None, string.Empty, inputTokens, outputTokens);
 

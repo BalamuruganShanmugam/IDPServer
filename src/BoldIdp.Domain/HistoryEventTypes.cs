@@ -70,6 +70,10 @@ public static class HistoryEventTypes
 
     /// <summary>A manual reprocess classified the document again from its saved extraction, without OCR or re-extraction.</summary>
     public const string SavedExtractionReused = nameof(SavedExtractionReused);
+    /// <summary>The LLM was asked for fields the rules left empty or unsure. Metadata: provider, model, counts, masking. Never the document text.</summary>
+    public const string AiExtractionCompleted = nameof(AiExtractionCompleted);
+    /// <summary>The LLM could not be used (timeout, key rejected, bad answer); the rules' result was kept and the document goes to review.</summary>
+    public const string AiExtractionFailed = nameof(AiExtractionFailed);
     public const string ReviewEscalated = nameof(ReviewEscalated);
     public const string Approved = nameof(Approved);
     public const string Rejected = nameof(Rejected);
@@ -150,6 +154,8 @@ public static class HistoryEventTypes
         [ReprocessRequested] = new("Reprocessing Requested", HistoryCategories.Workflow, ReprocessRequested),
         [SchemaRematched] = new("Matched to Updated Schema", HistoryCategories.Workflow, SchemaRematched),
         [SavedExtractionReused] = new("Classified Again (Saved Extraction)", HistoryCategories.Workflow, SavedExtractionReused),
+        [AiExtractionCompleted] = new("AI Extraction Completed", HistoryCategories.System, AiExtractionCompleted),
+        [AiExtractionFailed] = new("AI Unavailable, Rules Result Used", HistoryCategories.Error, AiExtractionFailed),
         [ReviewEscalated] = new("Review Escalated", HistoryCategories.Review, ReviewEscalated),
         [Approved] = new("Approved", HistoryCategories.Review, ReviewApproved),
         [Rejected] = new("Rejected", HistoryCategories.Review, ReviewRejected),
