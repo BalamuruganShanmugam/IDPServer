@@ -55,7 +55,7 @@ public static class SchemaDesignerConfigurationMapper
                 current.RegexPatterns, current.ExamplePhrases, null,
                 current.ConfidenceRules.Select(r => new ConfidenceRuleDto(r.Name, r.Weight)).ToArray(),
                 new LlmEscalationDto(current.LlmEscalation.Enabled, current.LlmEscalation.Threshold, current.LlmEscalation.Provider),
-                c.MinimumMatchScore, c.AutoAssignSchema, c.ClassificationFields));
+                c.MinimumMatchScore, c.AutoAssignSchema, c.ClassificationFields, current.NeverSendToAi));
             errors.AddRange(parsed.Errors);
             if (parsed.Classifier is not null)
             {

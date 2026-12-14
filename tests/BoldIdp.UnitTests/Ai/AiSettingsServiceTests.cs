@@ -275,7 +275,7 @@ public sealed class AiSettingsServiceTests
 
         Assert.Contains(events, e => e.Action == AdminAuditActions.AiConnectionTested && e.Details == "Failed: Invalid API key.");
         var saved = Assert.Single(events, e => e.Action == AdminAuditActions.AiSettingsUpdated);
-        Assert.Equal("AI: Off; Provider: OpenRouter; Model: vendor/model-a; API key: changed", saved.Details);
+        Assert.Equal("AI: Off; Provider: OpenRouter; Model: vendor/model-a; API key: changed; Masking: Off", saved.Details);
         Assert.Equal(AdminAuditCategories.Security, saved.Category);
         Assert.Equal("Asha Admin", saved.ActorName);
         Assert.All(events, e => Assert.DoesNotContain(Key, e.Details ?? string.Empty));
@@ -298,5 +298,48 @@ public sealed class AiSettingsServiceTests
 
         var dto = await _service.GetAsync();
         Assert.True(dto.HasApiKey);
+    }
+
+    [Fact]
+    public async Task Masking_is_off_by_default_and_saved_without_a_new_test()
+    {
+        var initial = await _service.GetAsync();
+        Assert.Equal("Off", initial.Masking);
+        Assert.Contains("Aadhaar", initial.AvailableMaskingCategories);
+
+        await _service.TestAsync(OpenRouter(), Admin);
+        await _service.SaveAsync(OpenRouter(enabled: true), Admin);
+        var dto = await _service.SaveAsync(OpenRouter(enabled: true, key: null) with { Masking = "Selected", MaskingCategories = ["pan", "Email"], KeepLastFourDigits = true }, Admin);
+
+        Assert.True(dto.Enabled);
+        Assert.Equal("Selected", dto.Masking);
+        Assert.Equal(new[] { "Pan", "Email" }, dto.MaskingCategories);
+        Assert.True(dto.KeepLastFourDigits);
+        var stored = await _repository.GetAsync(DefaultTenant.Id);
+        Assert.Equal(AiMaskingMode.Selected, stored!.MaskingMode);
+        Assert.Contains((await AuditAsync()), e => e.Details!.EndsWith("Masking: Selected (Pan, Email), last four digits kept", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Masking_settings_are_kept_when_not_sent()
+    {
+        await _service.SaveAsync(OpenRouter() with { Masking = "All" }, Admin);
+
+        var dto = await _service.SaveAsync(OpenRouter(), Admin);
+
+        Assert.Equal("All", dto.Masking);
+    }
+
+    [Theory]
+    [InlineData("Sometimes", null, AiSettingsMessages.InvalidMaskingMode)]
+    [InlineData("1", null, AiSettingsMessages.InvalidMaskingMode)]
+    [InlineData("Selected", null, AiSettingsMessages.ChooseMaskingCategory)]
+    [InlineData("Selected", "Passport", "Unknown kind of value to mask: Passport.")]
+    public async Task Bad_masking_settings_are_refused(string mode, string? category, string message)
+    {
+        var ex = await Assert.ThrowsAsync<AiSettingsValidationException>(() =>
+            _service.SaveAsync(OpenRouter() with { Masking = mode, MaskingCategories = category is null ? [] : [category] }, Admin));
+
+        Assert.Contains(ex.Errors, e => e.Message == message);
     }
 }

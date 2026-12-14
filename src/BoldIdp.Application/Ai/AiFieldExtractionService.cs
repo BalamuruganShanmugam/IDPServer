@@ -60,6 +60,20 @@ public sealed class AiFieldExtractionService
 
     public int MaxInputChars { get; init; } = DefaultMaxInputChars;
 
+    /// <summary>Same as the schema overload, but nothing is sent when the package is marked "Never send to AI".</summary>
+    public Task<AiExtractionOutcome> RunAsync(
+        DocumentContext document,
+        SchemaPackage package,
+        NormalizedExtractionResult? normalized,
+        Func<CancellationToken, Task<IReadOnlyList<OcrTextLine>>> readLines,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        return package.Classifier.NeverSendToAi
+            ? Task.FromResult(AiExtractionOutcome.NotRun("This document type is never sent to AI."))
+            : RunAsync(document, package.Schema, normalized, readLines, cancellationToken);
+    }
+
     /// <summary>
     /// Fills fields of <paramref name="document"/>'s extraction in place. <paramref name="readLines"/> is called only when AI is on and a field
     /// needs it; it returns the OCR or PDF text-layer lines (with word boxes), or none.
@@ -83,10 +97,14 @@ public sealed class AiFieldExtractionService
         var entries = AiDocumentText.Build(await readLines(cancellationToken), normalized, document.OcrResult?.RawText);
         if (entries.Count == 0) return AiExtractionOutcome.NotRun("The document has no text.");
 
+        // FR-7: sensitive values are replaced before anything is sent; answers are restored before grounding against the real text.
+        var policy = await _invoker.MaskingPolicyAsync(cancellationToken);
+        var (sent, mask) = AiMasking.Apply(entries, policy, SensitiveValues(schema, extraction.DetailedFields));
+
         var remaining = targets.ToList();
         int filled = 0, rejected = 0;
         string provider = string.Empty, model = string.Empty;
-        foreach (var part in AiDocumentText.Split(entries, MaxInputChars))
+        foreach (var part in AiDocumentText.Split(sent, MaxInputChars))
         {
             if (remaining.Count == 0) break;
             var result = await _invoker.CompleteJsonAsync(BuildRequest(remaining, part), cancellationToken);
@@ -96,14 +114,15 @@ public sealed class AiFieldExtractionService
             if (answers is null)
             {
                 var message = result.Success ? "The AI answer could not be read." : result.Message;
-                document.AddAudit(HistoryEventTypes.AiExtractionFailed, Actor, metadata: Metadata(provider, model, targets.Count, filled, rejected, message));
+                document.AddAudit(HistoryEventTypes.AiExtractionFailed, Actor, metadata: Metadata(provider, model, targets.Count, filled, rejected, message, policy, mask));
                 return new AiExtractionOutcome(AiExtractionStatus.Failed, targets.Count, filled, rejected, message);
             }
 
             var done = new HashSet<AiFieldTarget>();
             for (var i = 0; i < remaining.Count; i++)
             {
-                var (value, source) = answers[i];
+                var (answer, source) = answers[i];
+                var value = mask.Unmask(answer);
                 if (value is null) continue;
                 var target = remaining[i];
                 var grounded = AiGrounding.Find(value, source, entries);
@@ -128,7 +147,7 @@ public sealed class AiFieldExtractionService
             remaining = remaining.Where(t => !done.Contains(t)).ToList();
         }
 
-        document.AddAudit(HistoryEventTypes.AiExtractionCompleted, Actor, metadata: Metadata(provider, model, targets.Count, filled, rejected, null));
+        document.AddAudit(HistoryEventTypes.AiExtractionCompleted, Actor, metadata: Metadata(provider, model, targets.Count, filled, rejected, null, policy, mask));
         return new AiExtractionOutcome(AiExtractionStatus.Completed, targets.Count, filled, rejected, string.Empty);
     }
 
@@ -307,7 +326,15 @@ public sealed class AiFieldExtractionService
         return true;
     }
 
-    private static Dictionary<string, string> Metadata(string provider, string model, int requested, int filled, int rejected, string? message)
+    /// <summary>Values the rules found for schema fields marked Sensitive (masked wherever they appear in the text).</summary>
+    public static IReadOnlyList<string> SensitiveValues(SchemaDefinition schema, IEnumerable<ExtractedField> fields)
+    {
+        var sensitive = SchemaFieldStructure.Flatten(schema.Fields).Where(f => f.Field.Sensitive).Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return sensitive.Count == 0 ? [] : fields.Where(f => sensitive.Contains(f.Name) && !string.IsNullOrWhiteSpace(f.Value)).Select(f => f.Value).ToList();
+    }
+
+    private static Dictionary<string, string> Metadata(string provider, string model, int requested, int filled, int rejected, string? message,
+        AiMaskingPolicy policy, AiMask mask)
     {
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -317,7 +344,8 @@ public sealed class AiFieldExtractionService
             ["fieldsRequested"] = requested.ToString(CultureInfo.InvariantCulture),
             ["fieldsFilled"] = filled.ToString(CultureInfo.InvariantCulture),
             ["valuesRejected"] = rejected.ToString(CultureInfo.InvariantCulture),
-            ["masking"] = "off",
+            ["masking"] = policy.IsOn ? "on" : "off",
+            ["maskedValues"] = mask.Count.ToString(CultureInfo.InvariantCulture),
         };
         if (message is not null) metadata[HistoryEventTypes.ErrorMetadata.Message] = message;
         return metadata;

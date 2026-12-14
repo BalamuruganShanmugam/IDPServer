@@ -57,12 +57,16 @@ public sealed class AiDocumentClassifier
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(rules);
+        if (IsNeverSent(rules.DocumentType)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "This document type is never sent to AI.");
         var options = Options();
         if (options.Count == 0) return Unchanged(AiClassificationStatus.NotRun, rules, false, "No document types to choose from.");
         if (!NeedsAi(rules, options)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "The rules were confident.");
         if (!await _invoker.IsEnabledAsync(cancellationToken)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "AI is off.");
 
-        var text = AiDocumentText.Render(AiDocumentText.Build(null, normalized, document.OcrResult?.RawText));
+        // FR-7: sensitive values are replaced before the text is sent (the answer is a type name, so nothing needs restoring).
+        var policy = await _invoker.MaskingPolicyAsync(cancellationToken);
+        var (masked, mask) = AiMasking.Apply(AiDocumentText.Build(null, normalized, document.OcrResult?.RawText), policy);
+        var text = AiDocumentText.Render(masked);
         if (text.Length == 0) return Unchanged(AiClassificationStatus.NotRun, rules, false, "The document has no text.");
         if (text.Length > MaxTextChars) text = text[..MaxTextChars];
 
@@ -75,14 +79,14 @@ public sealed class AiDocumentClassifier
         {
             var message = result.Success ? "The AI answer could not be read." : result.Message;
             document.AddAudit(HistoryEventTypes.AiClassificationFailed, AiFieldExtractionService.Actor,
-                metadata: Metadata(provider, model, rules, null, null, message));
+                metadata: Metadata(provider, model, rules, null, null, message, policy, mask));
             return Unchanged(AiClassificationStatus.Failed, rules, true, message);
         }
 
         if (option is null)
         {
             document.AddAudit(HistoryEventTypes.AiClassificationCompleted, AiFieldExtractionService.Actor,
-                metadata: Metadata(provider, model, rules, NoneOfThese, null, null));
+                metadata: Metadata(provider, model, rules, NoneOfThese, null, null, policy, mask));
             return Unchanged(AiClassificationStatus.NoneOfThese, rules, true, "AI found none of the document types.");
         }
 
@@ -97,7 +101,7 @@ public sealed class AiDocumentClassifier
             ClassificationSource = ClassificationSource.Ai,
         };
         document.AddAudit(HistoryEventTypes.AiClassificationCompleted, AiFieldExtractionService.Actor,
-            metadata: Metadata(provider, model, rules, option.Type, confidence, null));
+            metadata: Metadata(provider, model, rules, option.Type, confidence, null, policy, mask));
         return new AiClassificationOutcome(AiClassificationStatus.Classified, classified, confidence < EscalationThreshold(option.Package), string.Empty);
     }
 
@@ -108,7 +112,7 @@ public sealed class AiDocumentClassifier
     public IReadOnlyList<TypeOption> Options()
     {
         var options = new List<TypeOption>();
-        foreach (var package in _packages.GetAll().Where(p => p.Enabled))
+        foreach (var package in _packages.GetAll().Where(p => p.Enabled && !p.Classifier.NeverSendToAi))
         {
             var raw = package.DocumentType?.Trim() ?? string.Empty;
             if (raw.Length == 0 || string.Equals(raw, VocabularyNormalizer.Unknown, StringComparison.OrdinalIgnoreCase)) continue;
@@ -193,12 +197,20 @@ public sealed class AiDocumentClassifier
         }
     }
 
+    /// <summary>The rules chose a type whose package is marked "Never send to AI": the document stays out of AI.</summary>
+    private bool IsNeverSent(string? documentType) =>
+        !string.IsNullOrWhiteSpace(documentType)
+        && _packages.GetAll().Any(p => p.Enabled && p.Classifier.NeverSendToAi
+            && (string.Equals(p.DocumentType?.Trim(), documentType, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(VocabularyNormalizer.Normalize(p.DocumentType), documentType, StringComparison.OrdinalIgnoreCase)));
+
     private string FallbackSchema() => _packages.FindByDocumentType(VocabularyNormalizer.Unknown)?.SchemaName ?? "Document Classifier";
 
     private static AiClassificationOutcome Unchanged(AiClassificationStatus status, ClassificationResult rules, bool forceReview, string message) =>
         new(status, rules, forceReview, message);
 
-    private static Dictionary<string, string> Metadata(string provider, string model, ClassificationResult rules, string? chosen, decimal? confidence, string? message)
+    private static Dictionary<string, string> Metadata(string provider, string model, ClassificationResult rules, string? chosen, decimal? confidence, string? message,
+        AiMaskingPolicy policy, AiMask mask)
     {
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -207,7 +219,8 @@ public sealed class AiDocumentClassifier
             ["model"] = model,
             ["rulesDocumentType"] = rules.DocumentType,
             ["rulesConfidence"] = rules.ClassificationConfidence.ToString(CultureInfo.InvariantCulture),
-            ["masking"] = "off",
+            ["masking"] = policy.IsOn ? "on" : "off",
+            ["maskedValues"] = mask.Count.ToString(CultureInfo.InvariantCulture),
         };
         if (chosen is not null) metadata["documentType"] = chosen;
         if (confidence is not null) metadata["confidence"] = confidence.Value.ToString(CultureInfo.InvariantCulture);

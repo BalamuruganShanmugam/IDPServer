@@ -101,15 +101,22 @@ public sealed record FieldDefinition
     /// <summary>Columns of a table, or members of a group. Empty for every other type; never null.</summary>
     public IReadOnlyList<FieldDefinition> Children { get; }
 
+    /// <summary>
+    /// The field holds personal or bank data: when AI masking is on, its values are replaced by placeholders before any text is sent to AI
+    /// (requirements FR-7). Written to schema.json only when true, so existing schemas are unchanged.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Sensitive { get; init; }
+
     public bool Equals(FieldDefinition? other) =>
         other is not null
         && Name == other.Name && DisplayName == other.DisplayName && DataType == other.DataType && Required == other.Required
-        && DisplayOrder == other.DisplayOrder && ConfidenceThreshold == other.ConfidenceThreshold
+        && DisplayOrder == other.DisplayOrder && ConfidenceThreshold == other.ConfidenceThreshold && Sensitive == other.Sensitive
         && SequenceEquality.Equal(Hints, other.Hints)
         && SequenceEquality.Equal(Children, other.Children);
 
     public override int GetHashCode() => HashCode.Combine(
-        HashCode.Combine(Name, DisplayName, DataType, Required, DisplayOrder, ConfidenceThreshold),
+        HashCode.Combine(Name, DisplayName, DataType, Required, DisplayOrder, ConfidenceThreshold, Sensitive),
         SequenceEquality.Hash(Hints), SequenceEquality.Hash(Children));
 }
 

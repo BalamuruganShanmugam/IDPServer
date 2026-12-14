@@ -41,6 +41,15 @@ public sealed class TenantAiSettings
     /// <summary>Hash of the provider, base URL, deployment, model and key that were tested. Not reversible.</summary>
     public string LastTestFingerprint { get; set; } = string.Empty;
 
+    /// <summary>Masking of sensitive values before text is sent to AI (requirements FR-7). Off by default.</summary>
+    public AiMaskingMode MaskingMode { get; set; } = AiMaskingMode.Off;
+
+    /// <summary>With <see cref="AiMaskingMode.Selected"/>: the categories to mask (names from <see cref="AiMaskingCategories"/>).</summary>
+    public List<string> MaskingCategories { get; set; } = new();
+
+    /// <summary>Placeholders show the last four digits of masked numbers ("ends 3456").</summary>
+    public bool KeepLastFourDigits { get; set; }
+
     public string UpdatedBy { get; set; } = string.Empty;
 
     public DateTimeOffset UpdatedAtUtc { get; set; }
@@ -77,3 +86,32 @@ public sealed class AiUsageDay
 
     public long Failures { get; set; }
 }
+
+public enum AiMaskingMode
+{
+    Off = 0,
+    All = 1,
+    Selected = 2,
+}
+
+/// <summary>What masking can find (requirements FR-7). Names are stored; never rename.</summary>
+public static class AiMaskingCategories
+{
+    public const string CardNumber = nameof(CardNumber);
+    public const string Iban = nameof(Iban);
+    public const string AccountNumber = nameof(AccountNumber);
+    public const string Ifsc = nameof(Ifsc);
+    public const string SwiftBic = nameof(SwiftBic);
+    public const string Aadhaar = nameof(Aadhaar);
+    public const string Pan = nameof(Pan);
+    public const string Ssn = nameof(Ssn);
+    public const string Email = nameof(Email);
+    public const string Phone = nameof(Phone);
+
+    /// <summary>Values of schema fields marked Sensitive.</summary>
+    public const string SensitiveFields = nameof(SensitiveFields);
+
+    public static IReadOnlyList<string> All { get; } =
+        [CardNumber, Iban, AccountNumber, Ifsc, SwiftBic, Aadhaar, Pan, Ssn, Email, Phone, SensitiveFields];
+}
+

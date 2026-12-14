@@ -66,6 +66,10 @@ public sealed class AiInvoker
     public async Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default) =>
         (await _settings.GetAsync(_tenant.GetTenantId(), cancellationToken))?.Enabled == true;
 
+    /// <summary>The tenant's masking settings (Off when AI has never been set up).</summary>
+    public async Task<AiMaskingPolicy> MaskingPolicyAsync(CancellationToken cancellationToken = default) =>
+        AiMaskingPolicy.From(await _settings.GetAsync(_tenant.GetTenantId(), cancellationToken));
+
     public async Task<AiCompletionResult> CompleteJsonAsync(AiJsonRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);

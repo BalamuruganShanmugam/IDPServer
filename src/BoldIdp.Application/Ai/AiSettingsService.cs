@@ -75,8 +75,14 @@ public sealed class AiSettingsService
             throw new AiSettingsValidationException(new[] { new AiSettingsError("enabled", AiSettingsMessages.TestBeforeTurningOn) });
         }
 
+        var (maskingMode, maskingCategories, keepLastFour, maskingErrors) = ReadMasking(request, existing);
+        if (maskingErrors.Count > 0) throw new AiSettingsValidationException(maskingErrors);
+
         var keyChange = request.ClearApiKey ? "removed" : string.IsNullOrWhiteSpace(request.ApiKey) ? "unchanged" : "changed";
         var saved = candidate.Settings;
+        saved.MaskingMode = maskingMode;
+        saved.MaskingCategories = maskingCategories;
+        saved.KeepLastFourDigits = keepLastFour;
         saved.Enabled = request.Enabled;
         saved.LastTestedAtUtc = existing.LastTestedAtUtc;
         saved.LastTestSucceeded = existing.LastTestSucceeded;
@@ -87,7 +93,7 @@ public sealed class AiSettingsService
         await _settings.SaveAsync(saved, cancellationToken);
 
         await _audit.WriteAsync(AdminAuditActions.AiSettingsUpdated, actor, AiAuditTarget,
-            $"AI: {(saved.Enabled ? "On" : "Off")}; Provider: {AiProviderPresets.For(saved.Provider).DisplayName}; Model: {saved.Model}; API key: {keyChange}",
+            $"AI: {(saved.Enabled ? "On" : "Off")}; Provider: {AiProviderPresets.For(saved.Provider).DisplayName}; Model: {saved.Model}; API key: {keyChange}; Masking: {MaskingText(saved)}",
             cancellationToken);
         return ToDto(saved, fingerprint);
     }
@@ -139,6 +145,37 @@ public sealed class AiSettingsService
     }
 
     private static AuditTarget AiAuditTarget { get; } = new("AI Settings", null, "AI");
+
+    /// <summary>The masking settings to save: the request's where given, otherwise the saved ones, checked.</summary>
+    private static (AiMaskingMode Mode, List<string> Categories, bool KeepLastFour, List<AiSettingsError> Errors) ReadMasking(SaveAiSettingsRequest request, TenantAiSettings existing)
+    {
+        var errors = new List<AiSettingsError>();
+        var mode = existing.MaskingMode;
+        if (request.Masking is not null
+            && (!Enum.TryParse(request.Masking.Trim(), ignoreCase: true, out mode) || !Enum.IsDefined(mode) || int.TryParse(request.Masking, out _)))
+        {
+            errors.Add(new("masking", AiSettingsMessages.InvalidMaskingMode));
+            mode = existing.MaskingMode;
+        }
+
+        var categories = new List<string>();
+        foreach (var name in request.MaskingCategories ?? existing.MaskingCategories)
+        {
+            var known = AiMaskingCategories.All.FirstOrDefault(c => string.Equals(c, name?.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (known is null) errors.Add(new("maskingCategories", AiSettingsMessages.UnknownMaskingCategory(name ?? string.Empty)));
+            else if (!categories.Contains(known)) categories.Add(known);
+        }
+
+        if (mode == AiMaskingMode.Selected && categories.Count == 0) errors.Add(new("maskingCategories", AiSettingsMessages.ChooseMaskingCategory));
+        return (mode, categories, request.KeepLastFourDigits ?? existing.KeepLastFourDigits, errors);
+    }
+
+    private static string MaskingText(TenantAiSettings s) => s.MaskingMode switch
+    {
+        AiMaskingMode.Off => "Off",
+        AiMaskingMode.All => "All",
+        _ => $"Selected ({string.Join(", ", s.MaskingCategories)})",
+    } + (s.MaskingMode != AiMaskingMode.Off && s.KeepLastFourDigits ? ", last four digits kept" : string.Empty);
 
     private async Task<TenantAiSettings> LoadAsync(CancellationToken cancellationToken) =>
         await _settings.GetAsync(TenantId, cancellationToken) ?? TenantAiSettings.CreateDefault(TenantId);
@@ -336,5 +373,9 @@ public sealed class AiSettingsService
         s.LastTestedAtUtc is { } tested
             ? new AiTestStatusDto(tested, s.LastTestSucceeded, s.LastTestMessage, currentFingerprint is not null && currentFingerprint == s.LastTestFingerprint)
             : null,
-        AiProviderPresets.All.Select(AiProviderDto.From).ToArray());
+        AiProviderPresets.All.Select(AiProviderDto.From).ToArray(),
+        s.MaskingMode.ToString(),
+        s.MaskingCategories.ToArray(),
+        s.KeepLastFourDigits,
+        AiMaskingCategories.All);
 }

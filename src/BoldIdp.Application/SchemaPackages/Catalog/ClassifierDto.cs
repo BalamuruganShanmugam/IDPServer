@@ -26,7 +26,8 @@ public sealed record ClassifierDto(
     LlmEscalationDto? LlmEscalation,
     int? MinimumMatchScore = null,
     bool? AutoAssignSchema = null,
-    IReadOnlyList<ClassificationFieldDto?>? ClassificationFields = null);
+    IReadOnlyList<ClassificationFieldDto?>? ClassificationFields = null,
+    bool? NeverSendToAi = null);
 
 public static class ClassifierDtoMapper
 {
@@ -94,7 +95,7 @@ public static class ClassifierDtoMapper
         if (errors.Count > 0) return (null, errors);
         return (new ClassifierDefinition(keywords, patterns, phrases, threshold, rules,
             new LlmEscalationDefinition(llm.Enabled, llm.Threshold, string.IsNullOrWhiteSpace(llm.Provider) ? null : llm.Provider.Trim()),
-            null, dto.AutoAssignSchema ?? true, fields), []);
+            null, dto.AutoAssignSchema ?? true, fields, dto.NeverSendToAi ?? false), []);
     }
 
     private static List<string> Texts(IReadOnlyList<string?>? items, string label, List<string> errors, bool caseSensitive)

@@ -569,7 +569,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
 
         // AI (requirements FR-4): fields the rules left empty, ambiguous or unsure are asked of the tenant's LLM, when AI is on.
-        var aiOutcome = package is null ? null : await RunAiExtractionAsync(document, legacyDocument, package.Schema, normalized, cancellationToken);
+        var aiOutcome = package is null ? null : await RunAiExtractionAsync(document, legacyDocument, package, normalized, cancellationToken);
 
         var persistedExtraction = await _extractionStorageService.SaveExtractionAsync(
             ExtractionPersistenceMapper.ToDocumentExtraction(legacyDocument),
@@ -695,7 +695,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     /// treated as an AI failure, never as a processing failure.
     /// </summary>
     private async Task<BoldIdp.Application.Ai.AiExtractionOutcome?> RunAiExtractionAsync(Document document, DocumentContext legacyDocument,
-        BoldIdp.Domain.SchemaPackages.SchemaDefinition schema, NormalizedExtractionResult? normalized, CancellationToken cancellationToken)
+        BoldIdp.Domain.SchemaPackages.SchemaPackage package, NormalizedExtractionResult? normalized, CancellationToken cancellationToken)
     {
         if (_scopeFactory is null) return null;
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -713,7 +713,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
         try
         {
-            var outcome = await ai.RunAsync(legacyDocument, schema, normalized, ReadLinesAsync, cancellationToken);
+            var outcome = await ai.RunAsync(legacyDocument, package, normalized, ReadLinesAsync, cancellationToken);
             if (outcome.Status != BoldIdp.Application.Ai.AiExtractionStatus.NotRun)
             {
                 _logger.LogInformation(

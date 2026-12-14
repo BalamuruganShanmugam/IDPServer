@@ -111,7 +111,8 @@ public sealed record ClassifierDefinition
         LlmEscalationDefinition? llmEscalation,
         int? minimumMatchScore = null,
         bool autoAssignSchema = true,
-        IReadOnlyList<ClassificationFieldDefinition>? classificationFields = null)
+        IReadOnlyList<ClassificationFieldDefinition>? classificationFields = null,
+        bool neverSendToAi = false)
     {
         if (minimumMatchScore is { } score)
         {
@@ -122,6 +123,7 @@ public sealed record ClassifierDefinition
         }
         RequireThreshold(threshold, nameof(threshold));
         AutoAssignSchema = autoAssignSchema;
+        NeverSendToAi = neverSendToAi;
         ClassificationFields = Copy(classificationFields, nameof(classificationFields));
         Keywords = Copy(keywords, nameof(keywords));
         RegexPatterns = Copy(regexPatterns, nameof(regexPatterns));
@@ -150,14 +152,22 @@ public sealed record ClassifierDefinition
     /// <summary>Schema fields used as classification signals, with an enabled flag and a High/Medium/Low weight.</summary>
     public IReadOnlyList<ClassificationFieldDefinition> ClassificationFields { get; }
 
+    /// <summary>
+    /// Documents of this type are never sent to AI (requirements FR-7): not for extraction, and the type is left out of AI classification.
+    /// Written to classifier.json only when true, so existing packages are unchanged.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NeverSendToAi { get; }
+
     /// <summary>Copies the designer-level settings of <paramref name="source"/> onto this classifier (used when a keyword, pattern or rule edit rebuilds the classifier).</summary>
     public ClassifierDefinition CarrySettings(ClassifierDefinition source) =>
-        new(Keywords, RegexPatterns, ExamplePhrases, Threshold, ConfidenceRules, LlmEscalation, null, source.AutoAssignSchema, source.ClassificationFields);
+        new(Keywords, RegexPatterns, ExamplePhrases, Threshold, ConfidenceRules, LlmEscalation, null, source.AutoAssignSchema, source.ClassificationFields, source.NeverSendToAi);
 
     public bool Equals(ClassifierDefinition? other) =>
         other is not null
         && Threshold == other.Threshold
         && AutoAssignSchema == other.AutoAssignSchema
+        && NeverSendToAi == other.NeverSendToAi
         && SequenceEquality.Equal(ClassificationFields, other.ClassificationFields)
         && LlmEscalation == other.LlmEscalation
         && SequenceEquality.Equal(Keywords, other.Keywords)
@@ -166,7 +176,7 @@ public sealed record ClassifierDefinition
         && SequenceEquality.Equal(ConfidenceRules, other.ConfidenceRules);
 
     public override int GetHashCode() => HashCode.Combine(
-        HashCode.Combine(Threshold, AutoAssignSchema, SequenceEquality.Hash(ClassificationFields)),
+        HashCode.Combine(Threshold, AutoAssignSchema, NeverSendToAi, SequenceEquality.Hash(ClassificationFields)),
         LlmEscalation, SequenceEquality.Hash(Keywords), SequenceEquality.Hash(RegexPatterns),
         SequenceEquality.Hash(ExamplePhrases), SequenceEquality.Hash(ConfidenceRules));
 

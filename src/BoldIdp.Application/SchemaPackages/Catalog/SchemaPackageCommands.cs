@@ -138,7 +138,8 @@ public sealed record UpdateSchemaFieldRequest(
     IReadOnlyList<string>? Hints,
     int? DisplayOrder,
     string? DisplayName = null,
-    IReadOnlyList<FieldDefinition>? Children = null);
+    IReadOnlyList<FieldDefinition>? Children = null,
+    bool? Sensitive = null);
 
 public sealed record AddKeywordRequest(KeywordDefinition Keyword);
 public sealed record UpdateKeywordRequest(string? Term, double? Weight);
@@ -211,7 +212,7 @@ public sealed record SchemaArtifactChange(SchemaDefinition Schema) : PackageArti
         var classifier = new ClassifierDefinition(
             p.Classifier.Keywords, p.Classifier.RegexPatterns, p.Classifier.ExamplePhrases,
             p.Classifier.Threshold, p.Classifier.ConfidenceRules, p.Classifier.LlmEscalation,
-            autoAssignSchema: p.Classifier.AutoAssignSchema, classificationFields: syncedFields);
+            autoAssignSchema: p.Classifier.AutoAssignSchema, classificationFields: syncedFields, neverSendToAi: p.Classifier.NeverSendToAi);
         return new SchemaPackage(m, p.DocumentType, p.SchemaName, Schema, classifier, p.Documentation, p.Mappings, p.Tests, p.ValidationRules, p.TestAssetFiles, p.ReviewSettings);
     }
 }
@@ -390,7 +391,7 @@ public sealed record UpdateSchemaFieldArtifactChange(string FieldId, UpdateSchem
             Request.DisplayName ?? (existing.DisplayName == SchemaFieldMetadata.DisplayNameFrom(existing.Name) ? null : existing.DisplayName),
             Request.Children ?? existing.Children,
             existing.ConfidenceThreshold,
-            existing.Id);
+            existing.Id) { Sensitive = Request.Sensitive ?? existing.Sensitive };
 
         if (!string.Equals(existing.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)
             && fields.Where((_, i) => i != index).Any(x => string.Equals(x.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)))
