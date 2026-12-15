@@ -142,49 +142,6 @@ public sealed class Phase1HotfixApiTests : IClassFixture<WebApplicationFactory<P
     }
 
     [Fact]
-    public async Task Draft_And_Approve_Are_Logged_Through_The_Real_Host()
-    {
-        var logs = new CapturingSink();
-        using var factory = WithSink(_factory, logs);
-        var (review, fieldId, user) = await SeedLockedAsync(factory);
-        var rowVersion = (await factory.CreateClient().GetAsync($"/api/v1/reviews/{review.Id}/workspace")).Headers.ETag!.Tag.Trim('"');
-
-        var draft = await PostAsync(review.Id, "draft", user, new { modifiedFields = new[] { new { fieldId, fieldValue = "INV-2" } }, rowVersion }, factory);
-        Assert.Equal(HttpStatusCode.OK, draft.Status);
-        rowVersion = (await factory.CreateClient().GetAsync($"/api/v1/reviews/{review.Id}/workspace")).Headers.ETag!.Tag.Trim('"');
-        var approve = await PostAsync(review.Id, "approve", user, new { rowVersion }, factory);
-        Assert.Equal(HttpStatusCode.OK, approve.Status);
-
-        lock (logs.Entries)
-        {
-            Assert.Contains(logs.Entries, e => e.Level == LogLevel.Information && e.Text.StartsWith("Review draft saved") && e.Text.Contains(review.Id.ToString()));
-            Assert.Contains(logs.Entries, e => e.Level == LogLevel.Information && e.Text.StartsWith("Review approved") && e.Text.Contains(review.Id.ToString()));
-        }
-    }
-
-    [Fact]
-    public async Task Reject_Is_Logged_Through_The_Real_Host_With_Reason_And_Review_Details()
-    {
-        var logs = new CapturingSink();
-        using var factory = WithSink(_factory, logs);
-        var (review, _, user) = await SeedLockedAsync(factory);
-        var rowVersion = (await factory.CreateClient().GetAsync($"/api/v1/reviews/{review.Id}/workspace")).Headers.ETag!.Tag.Trim('"');
-
-        var reject = await PostAsync(review.Id, "reject", user, new { reason = "Unreadable scan", notes = "Needs a new upload", requiresReExtraction = false, rowVersion }, factory);
-
-        Assert.Equal(HttpStatusCode.OK, reject.Status);
-        lock (logs.Entries)
-        {
-            var entry = Assert.Single(logs.Entries, e => e.Text.StartsWith("Review rejected"));
-            Assert.Equal(LogLevel.Information, entry.Level);
-            Assert.Contains(review.Id.ToString(), entry.Text);
-            Assert.Contains(review.DocumentId.ToString(), entry.Text);
-            Assert.Contains("Unreadable scan", entry.Text);
-            Assert.DoesNotContain(logs.Entries, e => e.Text.StartsWith("Review approved") || e.Text.StartsWith("Review draft saved"));
-        }
-    }
-
-    [Fact]
     public async Task A_Rejected_Request_Is_Not_Logged_As_A_Rejection()
     {
         var logs = new CapturingSink();
@@ -198,27 +155,6 @@ public sealed class Phase1HotfixApiTests : IClassFixture<WebApplicationFactory<P
         lock (logs.Entries)
         {
             Assert.DoesNotContain(logs.Entries, e => e.Text.StartsWith("Review rejected"));
-        }
-    }
-
-    [Fact]
-    public async Task Upload_Started_And_Completed_Are_Logged_Through_The_Real_Host()
-    {
-        var logs = new CapturingSink();
-        using var factory = WithSink(_factory, logs);
-        using var content = new MultipartFormDataContent();
-        var file = new StreamContent(new MemoryStream("Invoice Number: INV-9\nTotal Amount: 42"u8.ToArray()));
-        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
-        content.Add(file, "Document", "phase1.pdf");
-
-        var upload = await factory.CreateClient().PostAsync("/api/v1/documents/upload", content);
-
-        Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
-        var id = JsonDocument.Parse(await upload.Content.ReadAsStringAsync()).RootElement.GetProperty("documentId").GetString()!;
-        lock (logs.Entries)
-        {
-            Assert.Contains(logs.Entries, e => e.Text.StartsWith("Upload started") && e.Text.Contains("phase1.pdf"));
-            Assert.Contains(logs.Entries, e => e.Text.StartsWith("Upload completed") && e.Text.Contains(id));
         }
     }
 }

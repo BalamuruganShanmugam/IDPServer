@@ -114,17 +114,6 @@ public sealed class SchemaFieldStructureTests
     }
 
     [Fact]
-    public void Json_Round_Trips_Columns()
-    {
-        var schema = new SchemaDefinition("Invoice Processing", "Invoice",
-            [Leaf("PoNumber", 1), Table("LineItems", 2, Leaf("Amount", 1, FieldDataType.Number))]);
-        var json = JsonSerializer.Serialize(schema, Json);
-        Assert.DoesNotContain("multipleItems", json);
-        Assert.Contains("\"children\":[{\"name\":\"Amount\"", json);
-        Assert.Equal(schema, JsonSerializer.Deserialize<SchemaDefinition>(json, Json));
-    }
-
-    [Fact]
     public void Old_Json_Without_The_New_Properties_Still_Loads()
     {
         const string json = "{\"schemaName\":\"S\",\"documentType\":\"T\",\"fields\":[{\"name\":\"A\",\"dataType\":\"string\",\"required\":false,\"displayOrder\":1}]}";

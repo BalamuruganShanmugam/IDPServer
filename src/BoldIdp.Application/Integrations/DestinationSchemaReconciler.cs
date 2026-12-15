@@ -125,95 +125,95 @@ public static partial class DestinationSchemaReconciler
             switch (change.Kind)
             {
                 case SchemaFieldChangeKind.Renamed when child is { } c:
-                {
-                    var setting = (JsonObject)children[c.Source]!;
-                    var newLeaf = Leaf(change.NewPath!);
-                    var map = setting["columnMap"] as JsonObject ?? new JsonObject();
-                    var oldKey = MatchKey(map, c.Column);
-                    var current = oldKey is not null && map[oldKey] is JsonValue cv && cv.TryGetValue<string>(out var cs) ? cs : null;
-                    if (oldKey is not null) map.Remove(oldKey);
-                    var childCreated = isCreate && !(setting["expectExisting"] is JsonValue xv && xv.TryGetValue<bool>(out var xe) && xe);
-                    var column = string.IsNullOrWhiteSpace(current) && childCreated ? DestinationOperationsService.UniqueColumnName(c.Column, new HashSet<string>()) : current ?? string.Empty;
-                    map[newLeaf] = column;
-                    setting["columnMap"] = map;
-                    RenameInArray(setting["excluded"] as JsonArray, c.Column, newLeaf);
-                    changed = true;
-                    notes.Add(column.Length > 0
-                        ? $"{change.Path} renamed to {change.NewPath}; still written to column {column} of {Str(setting, "table")}."
-                        : $"{change.Path} renamed to {change.NewPath}.");
-                    break;
-                }
-
-                case SchemaFieldChangeKind.Renamed:
-                {
-                    // A renamed table or group keeps its child table.
-                    var movedChildren = MoveKeys(children, change.Path, change.NewPath!);
-                    changed |= movedChildren;
-                    if (movedChildren)
                     {
-                        notes.Add($"{change.Path} renamed to {change.NewPath}; still written to the same table.");
+                        var setting = (JsonObject)children[c.Source]!;
+                        var newLeaf = Leaf(change.NewPath!);
+                        var map = setting["columnMap"] as JsonObject ?? new JsonObject();
+                        var oldKey = MatchKey(map, c.Column);
+                        var current = oldKey is not null && map[oldKey] is JsonValue cv && cv.TryGetValue<string>(out var cs) ? cs : null;
+                        if (oldKey is not null) map.Remove(oldKey);
+                        var childCreated = isCreate && !(setting["expectExisting"] is JsonValue xv && xv.TryGetValue<bool>(out var xe) && xe);
+                        var column = string.IsNullOrWhiteSpace(current) && childCreated ? DestinationOperationsService.UniqueColumnName(c.Column, new HashSet<string>()) : current ?? string.Empty;
+                        map[newLeaf] = column;
+                        setting["columnMap"] = map;
+                        RenameInArray(setting["excluded"] as JsonArray, c.Column, newLeaf);
+                        changed = true;
+                        notes.Add(column.Length > 0
+                            ? $"{change.Path} renamed to {change.NewPath}; still written to column {column} of {Str(setting, "table")}."
+                            : $"{change.Path} renamed to {change.NewPath}.");
                         break;
                     }
 
-                    if (change.Path.Contains('.')) break; // a member of a group: carried by the group
-                    var fromNames = TakeKey(columnNames, change.Path);
-                    var fromMap = TakeKey(columnMap, change.Path);
-                    TakeKey(columnFormats, change.Path);
-                    var store = legacyCreate ? columnNames : columnMap;
-                    var typed = legacyCreate ? fromNames : fromMap;
-                    // The column the field was written to before the rename; for a created table a blank name meant the field's own name.
-                    var column = !string.IsNullOrWhiteSpace(typed) ? typed!
-                        : isCreate ? DestinationOperationsService.UniqueColumnName(change.Path, new HashSet<string>()) : null;
-                    if (column is not null)
+                case SchemaFieldChangeKind.Renamed:
                     {
-                        store[change.NewPath!] = column;
-                        notes.Add($"{change.Path} renamed to {change.NewPath}; still written to column {column} of {table}.");
-                    }
-                    else
-                    {
-                        notes.Add($"{change.Path} renamed to {change.NewPath}.");
-                    }
+                        // A renamed table or group keeps its child table.
+                        var movedChildren = MoveKeys(children, change.Path, change.NewPath!);
+                        changed |= movedChildren;
+                        if (movedChildren)
+                        {
+                            notes.Add($"{change.Path} renamed to {change.NewPath}; still written to the same table.");
+                            break;
+                        }
 
-                    if (excluded.RemoveAll(e => Same(e, change.Path)) > 0) excluded.Add(change.NewPath!);
-                    if (Same(Str(entry, "linkField") ?? Str(config, "linkField") ?? string.Empty, change.Path)) entry["linkField"] = change.NewPath;
-                    changed = true;
-                    break;
-                }
+                        if (change.Path.Contains('.')) break; // a member of a group: carried by the group
+                        var fromNames = TakeKey(columnNames, change.Path);
+                        var fromMap = TakeKey(columnMap, change.Path);
+                        TakeKey(columnFormats, change.Path);
+                        var store = legacyCreate ? columnNames : columnMap;
+                        var typed = legacyCreate ? fromNames : fromMap;
+                        // The column the field was written to before the rename; for a created table a blank name meant the field's own name.
+                        var column = !string.IsNullOrWhiteSpace(typed) ? typed!
+                            : isCreate ? DestinationOperationsService.UniqueColumnName(change.Path, new HashSet<string>()) : null;
+                        if (column is not null)
+                        {
+                            store[change.NewPath!] = column;
+                            notes.Add($"{change.Path} renamed to {change.NewPath}; still written to column {column} of {table}.");
+                        }
+                        else
+                        {
+                            notes.Add($"{change.Path} renamed to {change.NewPath}.");
+                        }
+
+                        if (excluded.RemoveAll(e => Same(e, change.Path)) > 0) excluded.Add(change.NewPath!);
+                        if (Same(Str(entry, "linkField") ?? Str(config, "linkField") ?? string.Empty, change.Path)) entry["linkField"] = change.NewPath;
+                        changed = true;
+                        break;
+                    }
 
                 case SchemaFieldChangeKind.Removed when child is { } c:
-                {
-                    var setting = (JsonObject)children[c.Source]!;
-                    if (setting["columnMap"] is JsonObject map && MatchKey(map, c.Column) is { } k) { map.Remove(k); changed = true; }
-                    RenameInArray(setting["excluded"] as JsonArray, c.Column, null);
-                    notes.Add($"{change.Path} is no longer written; its column stays in {Str(setting, "table")}.");
-                    break;
-                }
-
-                case SchemaFieldChangeKind.Removed:
-                {
-                    var droppedTables = children.Where(x => Same(x.Key, change.Path) || x.Key.StartsWith(change.Path + ".", StringComparison.OrdinalIgnoreCase))
-                        .Select(x => (x.Key, Table: (x.Value as JsonObject) is { } s ? Str(s, "table") : null)).ToList();
-                    foreach (var (k, t) in droppedTables)
                     {
-                        children.Remove(k);
-                        if (!string.IsNullOrWhiteSpace(t)) notes.Add($"{k} is removed; table {t} is no longer written.");
+                        var setting = (JsonObject)children[c.Source]!;
+                        if (setting["columnMap"] is JsonObject map && MatchKey(map, c.Column) is { } k) { map.Remove(k); changed = true; }
+                        RenameInArray(setting["excluded"] as JsonArray, c.Column, null);
+                        notes.Add($"{change.Path} is no longer written; its column stays in {Str(setting, "table")}.");
+                        break;
                     }
 
-                    if (change.Path.Contains('.') && droppedTables.Count == 0) break;
-                    changed |= droppedTables.Count > 0;
-                    changed |= TakeKey(columnNames, change.Path) is not null;
-                    changed |= TakeKey(columnFormats, change.Path) is not null;
-                    var column = TakeKey(columnMap, change.Path);
-                    changed |= column is not null;
-                    changed |= excluded.RemoveAll(e => Same(e, change.Path)) > 0;
-                    if (droppedTables.Count == 0)
-                        notes.Add(isCreate || !string.IsNullOrWhiteSpace(column)
-                            ? $"{change.Path} is no longer written; its column stays in {table}."
-                            : $"{change.Path} is no longer written.");
-                    if (Same(Str(entry, "linkField") ?? Str(config, "linkField") ?? string.Empty, change.Path))
-                        notes.Add($"The key field {change.Path} is removed: choose another key field for child tables.");
-                    break;
-                }
+                case SchemaFieldChangeKind.Removed:
+                    {
+                        var droppedTables = children.Where(x => Same(x.Key, change.Path) || x.Key.StartsWith(change.Path + ".", StringComparison.OrdinalIgnoreCase))
+                            .Select(x => (x.Key, Table: (x.Value as JsonObject) is { } s ? Str(s, "table") : null)).ToList();
+                        foreach (var (k, t) in droppedTables)
+                        {
+                            children.Remove(k);
+                            if (!string.IsNullOrWhiteSpace(t)) notes.Add($"{k} is removed; table {t} is no longer written.");
+                        }
+
+                        if (change.Path.Contains('.') && droppedTables.Count == 0) break;
+                        changed |= droppedTables.Count > 0;
+                        changed |= TakeKey(columnNames, change.Path) is not null;
+                        changed |= TakeKey(columnFormats, change.Path) is not null;
+                        var column = TakeKey(columnMap, change.Path);
+                        changed |= column is not null;
+                        changed |= excluded.RemoveAll(e => Same(e, change.Path)) > 0;
+                        if (droppedTables.Count == 0)
+                            notes.Add(isCreate || !string.IsNullOrWhiteSpace(column)
+                                ? $"{change.Path} is no longer written; its column stays in {table}."
+                                : $"{change.Path} is no longer written.");
+                        if (Same(Str(entry, "linkField") ?? Str(config, "linkField") ?? string.Empty, change.Path))
+                            notes.Add($"The key field {change.Path} is removed: choose another key field for child tables.");
+                        break;
+                    }
 
                 case SchemaFieldChangeKind.TypeChanged when isCreate:
                     notes.Add($"{change.Path} is now {change.NewType}; a column already created keeps its type.");

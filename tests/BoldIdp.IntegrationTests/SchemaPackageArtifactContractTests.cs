@@ -75,8 +75,15 @@ public sealed class SchemaPackageArtifactContractTests : IClassFixture<WebApplic
         var id = d.GetProperty("summary").GetProperty("id").GetString()!;
         var version = d.GetProperty("summary").GetProperty("packageVersion").GetString()!;
 
-        var cls = new { keywords = new[] { new { term = "contract", weight = 0.9 } }, regexPatterns = new[] { @"CT-\d+" }, examplePhrases = new[] { "contract phrase" }, threshold = 0.6,
-            confidenceRules = Array.Empty<object>(), llmEscalation = new { enabled = false, threshold = 0.0, provider = (string?)null } };
+        var cls = new
+        {
+            keywords = new[] { new { term = "contract", weight = 0.9 } },
+            regexPatterns = new[] { @"CT-\d+" },
+            examplePhrases = new[] { "contract phrase" },
+            threshold = 0.6,
+            confidenceRules = Array.Empty<object>(),
+            llmEscalation = new { enabled = false, threshold = 0.0, provider = (string?)null }
+        };
         var res = await c.SendAsync(Put($"{Base}/{id}/classifier", cls, version));
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var saved = await JsonAsync(res);
@@ -232,7 +239,8 @@ public sealed class SchemaPackageArtifactContractTests : IClassFixture<WebApplic
                 if (e.FullName != "schema.json") { using var r = e.Open(); r.CopyTo(w); continue; }
                 var legacy = new
                 {
-                    schemaName = "Metadata Legacy", documentType = "Invoice",
+                    schemaName = "Metadata Legacy",
+                    documentType = "Invoice",
                     fields = new object[]
                     {
                         new { name = "InvoiceDate", displayName = "", dataType = "", required = true, displayOrder = 1 },

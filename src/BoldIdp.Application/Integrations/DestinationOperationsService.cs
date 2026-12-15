@@ -263,17 +263,17 @@ public sealed class DestinationOperationsService
                     Get(c, "authType", "None"), Get(c, "secret"), headers, mapped, Get(c, "tokenUrl"), Get(c, "clientId")), ct);
                 return new DestinationOperationResult(r.Success, r.Message);
             case IntegrationDestinationType.SqlDatabase:
-            {
-                // A database sample is a dry run of a real delivery: the same tables, checks and conversions, rolled back at the end,
-                // so it never leaves sample rows or tables behind.
-                var json = string.IsNullOrWhiteSpace(samplePayloadJson) ? JsonSerializer.Serialize(SampleDocument) : samplePayloadJson;
-                using var sampleDoc = JsonDocument.Parse(json);
-                var resolved = ResolveSchemaMapping(c, schemaName);
-                var types = string.IsNullOrWhiteSpace(samplePayloadJson) ? SampleTypes : await SchemaTypesAsync(schemaName, ct);
-                var sampleTables = string.IsNullOrWhiteSpace(samplePayloadJson) ? [] : await SchemaTablesAsync(schemaName, ct);
-                var d = await _db.WriteAsync(tenantId, DbTarget(resolved), BuildWrite(resolved, sampleDoc.RootElement.Clone(), types, null, dryRun: true, sampleTables), ct);
-                return new DestinationOperationResult(d.Success, d.Message);
-            }
+                {
+                    // A database sample is a dry run of a real delivery: the same tables, checks and conversions, rolled back at the end,
+                    // so it never leaves sample rows or tables behind.
+                    var json = string.IsNullOrWhiteSpace(samplePayloadJson) ? JsonSerializer.Serialize(SampleDocument) : samplePayloadJson;
+                    using var sampleDoc = JsonDocument.Parse(json);
+                    var resolved = ResolveSchemaMapping(c, schemaName);
+                    var types = string.IsNullOrWhiteSpace(samplePayloadJson) ? SampleTypes : await SchemaTypesAsync(schemaName, ct);
+                    var sampleTables = string.IsNullOrWhiteSpace(samplePayloadJson) ? [] : await SchemaTablesAsync(schemaName, ct);
+                    var d = await _db.WriteAsync(tenantId, DbTarget(resolved), BuildWrite(resolved, sampleDoc.RootElement.Clone(), types, null, dryRun: true, sampleTables), ct);
+                    return new DestinationOperationResult(d.Success, d.Message);
+                }
             case IntegrationDestinationType.SFTP:
                 var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
                     Get(c, "namingPattern", "{docType}_{id}_{date:yyyyMMdd_HHmmss}.{ext}"), "Invoice", "SAMPLE", false, mapped, null), ct);
@@ -317,15 +317,15 @@ public sealed class DestinationOperationsService
                     Get(c, "authType", "None"), Get(c, "secret"), headers, payload, Get(c, "tokenUrl"), Get(c, "clientId")), ct);
                 return new DestinationOperationResult(r.Success, r.Message);
             case IntegrationDestinationType.SqlDatabase:
-            {
-                // Values are written typed by the schema type of their field (numbers, dates, yes/no), text as reviewed. The document id
-                // lets a re-export replace the document's earlier rows in tables Bold IDP manages.
-                var types = await SchemaTypesAsync(schemaName, ct);
-                // Line items of a schema table nobody set up go to a table of their own rather than nowhere.
-                var tables = await SchemaTablesAsync(schemaName, ct);
-                var d = await _db.WriteAsync(tenantId, DbTarget(c), BuildWrite(c, root, types, documentId.ToString(), dryRun: false, tables), ct);
-                return new DestinationOperationResult(d.Success, d.Message);
-            }
+                {
+                    // Values are written typed by the schema type of their field (numbers, dates, yes/no), text as reviewed. The document id
+                    // lets a re-export replace the document's earlier rows in tables Bold IDP manages.
+                    var types = await SchemaTypesAsync(schemaName, ct);
+                    // Line items of a schema table nobody set up go to a table of their own rather than nowhere.
+                    var tables = await SchemaTablesAsync(schemaName, ct);
+                    var d = await _db.WriteAsync(tenantId, DbTarget(c), BuildWrite(c, root, types, documentId.ToString(), dryRun: false, tables), ct);
+                    return new DestinationOperationResult(d.Success, d.Message);
+                }
             case IntegrationDestinationType.SFTP:
                 var includePdf = string.Equals(Get(c, "includeOriginalPdf", "false"), "true", StringComparison.OrdinalIgnoreCase);
                 var originalPdf = includePdf ? await OriginalPdfAsync(documentId, ct) : null;

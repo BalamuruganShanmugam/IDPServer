@@ -1,3 +1,11 @@
+---
+id: feature
+kind: workflow
+version: 1
+appliesTo: [all]
+binding: [autonomy-boundary, context-before-source, spec-before-code, test-first, no-weakening, gate-failure-ask-user, spec-sync]
+---
+
 # FEATURE WORKFLOW
 ## Bold IDP Server Enterprise Feature Delivery Workflow
 
@@ -61,8 +69,29 @@ reviewer
 ↓
 security-auditor
 ↓
+spec update (automatic: openspec spec + Implementation Log row)
+↓
 Ready For Merge
 ```
+
+**Spec sync (mandatory):** after implementation, update the linked `openspec` spec automatically so it
+describes what was built, and add a row for the task under `# Implementation Log`. `task.py done`
+refuses otherwise. Policy: `.agent/policies/spec-sync.md`.
+
+## Spec selection
+
+At the SPEC step of the Context Gate:
+
+1. Open `openspec/specs/INDEX.md`.
+2. Pick the one `Citable specs` row whose Scope covers the work, and pass its path to `harness.py context pass SPEC`.
+3. Update that file in place. Never copy a task spec into `openspec/specs/`, and do not edit any other `spec.md` (`task.py done` refuses spec changes outside the linked spec).
+4. When no row fits, ask the person first. Only after they confirm in chat, create a new leaf from `.agent/templates/spec.md`, add its `Citable specs` row, and pass SPEC with `--user-confirmed "<their reply>"`.
+
+## Tests first
+
+1. At SCOPE, name the tests: `TESTS: <test path>[, <test path>…]` (policy: `.agent/policies/test-first.md`).
+2. Write those tests from the requirement and the spec before the implementation.
+3. `task.py done` refuses a change under `src/` with no test change; `--override` does not skip it.
 
 ---
 
@@ -321,6 +350,8 @@ Security Concern
 ✅ Code Implemented
 
 ✅ All Tests Passing
+
+✅ Inner-Lane Harness Passing (`python3 .agent/tools/harness.py gate run --lane inner` — mandatory before PR or task completion; report `BLOCKED` if environment prevents execution, never `PASS`)
 
 ✅ Code Review Approved
 

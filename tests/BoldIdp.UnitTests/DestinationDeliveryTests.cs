@@ -302,7 +302,11 @@ public sealed class DestinationDeliveryTests
     private static string NewCfg(System.Text.Json.Nodes.JsonObject entry) =>
         new System.Text.Json.Nodes.JsonObject
         {
-            ["dbType"] = "SQL Server", ["server"] = "s", ["database"] = "d", ["schema"] = "dbo", ["linkField"] = "InvoiceNumber",
+            ["dbType"] = "SQL Server",
+            ["server"] = "s",
+            ["database"] = "d",
+            ["schema"] = "dbo",
+            ["linkField"] = "InvoiceNumber",
             ["schemaMappings"] = new System.Text.Json.Nodes.JsonObject { ["Invoice"] = entry }.ToJsonString(),
         }.ToJsonString();
 
@@ -430,7 +434,10 @@ public sealed class DestinationDeliveryTests
     {
         static string Db(string server, string table, string? child = null) => new System.Text.Json.Nodes.JsonObject
         {
-            ["dbType"] = "PostgreSQL", ["server"] = server, ["database"] = "Destination", ["schema"] = "public",
+            ["dbType"] = "PostgreSQL",
+            ["server"] = server,
+            ["database"] = "Destination",
+            ["schema"] = "public",
             ["schemaMappings"] = new System.Text.Json.Nodes.JsonObject
             {
                 ["Invoice Processing"] = new System.Text.Json.Nodes.JsonObject

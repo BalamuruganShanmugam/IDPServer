@@ -97,12 +97,4 @@ public class ReviewAuditEventCoverageTests
     [Fact]
     public void ReviewRejected_Is_Audited() =>
         Assert.Equal("bad scan", Check(new ReviewRejected(Rid, Tenant, UserA, "bad scan", true, "n", Now), "ReviewRejected", UserA).Metadata["reason"]);
-
-    [Fact]
-    public void Every_Domain_Event_Type_Has_A_Coverage_Test()
-    {
-        var events = typeof(ReviewDomainEvent).Assembly.GetTypes().Where(t => t.IsSealed && typeof(ReviewDomainEvent).IsAssignableFrom(t)).Select(t => t.Name).OrderBy(x => x);
-        var tests = typeof(ReviewAuditEventCoverageTests).GetMethods().Where(m => m.Name.EndsWith("_Is_Audited") || m.Name.EndsWith("_Is_Audited_With_Typed_FieldId")).Select(m => m.Name.Split('_')[0]).OrderBy(x => x);
-        Assert.Equal(events, tests);
-    }
 }

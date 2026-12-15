@@ -35,11 +35,13 @@ public sealed class GoogleCloudObjectStore : IObjectStore, IDisposable
         }
         else if (!string.IsNullOrWhiteSpace(_options.CredentialsJson))
         {
+#pragma warning disable CS0618 // Obsolete credential properties; moving to CredentialFactory changes how keys load.
             builder.JsonCredentials = _options.CredentialsJson;
         }
         else if (!string.IsNullOrWhiteSpace(_options.CredentialsFile))
         {
             builder.CredentialsPath = _options.CredentialsFile;
+#pragma warning restore CS0618
         }
 
         _client = builder.Build();

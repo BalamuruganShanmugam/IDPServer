@@ -18,7 +18,10 @@ public sealed class OcrLineFieldsTests
 
     private static ExtractedField TableCell(string value, decimal x, decimal y, decimal w) => new()
     {
-        Name = "Claimed", Value = value, PageNumber = 1, TableId = "t1",
+        Name = "Claimed",
+        Value = value,
+        PageNumber = 1,
+        TableId = "t1",
         LocationMetadata = JsonSerializer.Serialize(new LocationMetadata { PageNumber = 1, X = x, Y = y, Width = w, Height = 34, PageWidth = 1860, PageHeight = 2475 }),
     };
 

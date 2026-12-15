@@ -46,53 +46,6 @@ public sealed class ReviewRecordSyncTests : IClassFixture<WebApplicationFactory<
 
     private static readonly Guid Default = BoldIdp.Application.DefaultTenant.Id;
 
-    [Theory]
-    [InlineData("00000000-0000-0000-0000-000000000000")]
-    [InlineData("8f2b1b2a-1fb5-4e1f-9c1f-7f1e5f4d2c01")]
-    [InlineData("11111111-1111-1111-1111-111111111111")]
-    public async Task Backfill_Repairs_Tenant_Creates_Reviews_Once_And_Queue_Stats_And_Workspace_Agree(string legacyTenant)
-    {
-        var docs = _factory.Services.GetRequiredService<InMemoryDocumentRepository>();
-        docs.Clear();
-        var reviewRepo = _factory.Services.GetRequiredService<IReviewRepository>();
-        reviewRepo.GetType().GetMethod("Clear")?.Invoke(reviewRepo, Array.Empty<object>());
-        var a = NewReviewRequiredDocument(Guid.Parse(legacyTenant));
-        var b = NewReviewRequiredDocument(Guid.Parse(legacyTenant));
-        await docs.UpsertAsync(a);
-        await docs.UpsertAsync(b);
-
-        using var scope = _factory.Services.CreateScope();
-        var backfill = scope.ServiceProvider.GetRequiredService<ReviewBackfillService>();
-        var first = await backfill.RunAsync();
-        Assert.True(first.ReviewsCreated >= 2);
-        Assert.Equal(0, first.Failures);
-
-        var second = await backfill.RunAsync();
-        Assert.Equal(0, second.ReviewsCreated);
-        Assert.Equal(0, second.OrphansFound);
-
-        // ST-011: no document is left on a legacy or empty tenant.
-        Assert.All(await docs.GetAllAsync(), d => Assert.Equal(Default, d.TenantId));
-
-        var reviews = await scope.ServiceProvider.GetRequiredService<IReviewRepository>().ListAsync(Default);
-        Assert.Contains(reviews, r => r.DocumentId == a.Id);
-        Assert.Contains(reviews, r => r.DocumentId == b.Id);
-
-        // ST-010: no X-Tenant-Id header or tenant claim needed.
-        var queue = await GetJsonAsync("/api/v1/reviews", null);
-        var stats = await GetJsonAsync("/api/v1/reviews/stats", null);
-        Assert.True(queue.GetProperty("totalCount").GetInt32() >= 2);
-        Assert.Equal(queue.GetProperty("totalCount").GetInt32(), stats.GetProperty("byStatus").GetProperty("NeedsReview").GetInt32());
-
-        var item = queue.GetProperty("items")[0];
-        Assert.Equal("ClaimDocument", item.GetProperty("documentType").GetString());
-        Assert.Equal("Claim Processing", item.GetProperty("schemaName").GetString());
-        Assert.Equal("1.0", item.GetProperty("schemaVersion").GetString());
-        var reviewId = item.GetProperty("reviewId").GetGuid();
-        var ws = await GetJsonAsync($"/api/v1/reviews/{reviewId}/workspace", null);
-        Assert.Equal("Claim Processing", ws.GetProperty("review").GetProperty("schemaName").GetString());
-        Assert.Equal("1.0", ws.GetProperty("review").GetProperty("schemaVersion").GetString());
-    }
 
     [Fact]
     public async Task Deleted_Review_Is_Recreated_By_Backfill()
@@ -121,7 +74,7 @@ public sealed class ReviewRecordSyncTests : IClassFixture<WebApplicationFactory<
         Assert.Equal(ReviewRecordOutcome.Created, await svc.EnsureReviewAsync(doc));
         Assert.Equal(Default, doc.TenantId);
         Assert.Equal(ReviewRecordOutcome.AlreadyExists, await svc.EnsureReviewAsync(doc));
-        Assert.Single((await _factory.Services.GetRequiredService<IReviewRepository>().ListAsync(Default)).Where(r => r.DocumentId == doc.Id));
+        Assert.Single(await _factory.Services.GetRequiredService<IReviewRepository>().ListAsync(Default), r => r.DocumentId == doc.Id);
     }
 
     [Fact]

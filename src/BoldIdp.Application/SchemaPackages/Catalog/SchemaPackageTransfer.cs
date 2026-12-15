@@ -147,12 +147,21 @@ public static class SchemaPackageFileSet
         {
             files.Add(new("package.json", J(new Dictionary<string, object?>
             {
-                ["packageId"] = p.PackageId.Value, ["packageVersion"] = p.PackageVersion.Value, ["schemaVersion"] = p.SchemaVersion.Value,
-                ["source"] = p.SchemaSource.ToString(), ["documentType"] = p.DocumentType, ["schemaName"] = p.SchemaName,
-                ["createdDate"] = p.CreatedDate, ["updatedDate"] = p.UpdatedDate, ["enabled"] = p.Enabled,
-                ["description"] = p.Metadata.Description, ["category"] = p.Metadata.Category,
-                ["businessArea"] = p.Metadata.BusinessArea, ["tags"] = p.Metadata.Tags,
-                ["createdBy"] = p.Metadata.CreatedBy, ["updatedBy"] = p.Metadata.UpdatedBy,
+                ["packageId"] = p.PackageId.Value,
+                ["packageVersion"] = p.PackageVersion.Value,
+                ["schemaVersion"] = p.SchemaVersion.Value,
+                ["source"] = p.SchemaSource.ToString(),
+                ["documentType"] = p.DocumentType,
+                ["schemaName"] = p.SchemaName,
+                ["createdDate"] = p.CreatedDate,
+                ["updatedDate"] = p.UpdatedDate,
+                ["enabled"] = p.Enabled,
+                ["description"] = p.Metadata.Description,
+                ["category"] = p.Metadata.Category,
+                ["businessArea"] = p.Metadata.BusinessArea,
+                ["tags"] = p.Metadata.Tags,
+                ["createdBy"] = p.Metadata.CreatedBy,
+                ["updatedBy"] = p.Metadata.UpdatedBy,
                 ["sourcePackageId"] = p.Metadata.SourcePackageId?.Value,
                 ["duplicationDate"] = p.Metadata.DuplicationDate
             })));

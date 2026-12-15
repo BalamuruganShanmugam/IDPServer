@@ -41,7 +41,7 @@ public sealed class AesGcmSecretProtector : ISecretProtector
     /// <summary>Creates a protector from configuration or falls back to a stable development key.</summary>
     public static AesGcmSecretProtector Create(Microsoft.Extensions.Configuration.IConfiguration configuration)
     {
-        var keyStr = configuration["Integrations:SecretEncryptionKey"] 
+        var keyStr = configuration["Integrations:SecretEncryptionKey"]
             ?? configuration["Security:EncryptionKey"];
         if (!string.IsNullOrWhiteSpace(keyStr))
         {

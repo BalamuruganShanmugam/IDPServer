@@ -33,8 +33,11 @@ public sealed class RuleBasedApprovalApiTests : IClassFixture<WebApplicationFact
         // A one-field schema, so the required-field gate and the package's own rules stay out of the way.
         var schema = new BoldIdp.Domain.SchemaPackages.SchemaDefinition(p.Schema.SchemaName, p.Schema.DocumentType,
             [new BoldIdp.Domain.SchemaPackages.FieldDefinition("AccountNumber", BoldIdp.Domain.SchemaPackages.FieldDataType.String, false, null, 1)]);
-        await packages.ReplaceAsync(record, record with { Package = new BoldIdp.Domain.SchemaPackages.SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, schema,
-            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true, true)) });
+        await packages.ReplaceAsync(record, record with
+        {
+            Package = new BoldIdp.Domain.SchemaPackages.SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, schema,
+            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true, true))
+        });
 
         var field = new DocumentExtractionField { Id = Guid.NewGuid(), FieldName = "AccountNumber", FieldValue = "ABC", Confidence = 0.99m, ValidationStatus = "Validated" };
         var review = Review.Create(Tenant, Guid.NewGuid(), Guid.NewGuid(), "rules.pdf", "Invoice", p.SchemaName, "1.0", new[] { ReviewReason.ValidationError }, new[] { field }, DateTime.UtcNow);

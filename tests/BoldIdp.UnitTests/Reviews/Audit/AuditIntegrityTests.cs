@@ -130,7 +130,8 @@ public class AuditIntegrityTests
         var t0 = DateTime.UtcNow.AddHours(-3);
         await audit.StoreAuditAsync(s.Sign(new ReviewAudit(Guid.NewGuid(), r.Id, tenant, "ReviewCreated", null, t0, new Dictionary<string, string>())));
         await audit.StoreAuditAsync(s.Sign(new ReviewAudit(Guid.NewGuid(), r.Id, tenant, "FieldModified", Guid.NewGuid(), t0.AddHours(1),
-            new Dictionary<string, string> { ["fieldId"] = f.Id.ToString(), ["fieldName"] = "A", ["beforeValue"] = "=cmd,\"x\"", ["afterValue"] = "n" }) { FieldId = f.Id }));
+            new Dictionary<string, string> { ["fieldId"] = f.Id.ToString(), ["fieldName"] = "A", ["beforeValue"] = "=cmd,\"x\"", ["afterValue"] = "n" })
+        { FieldId = f.Id }));
         await audit.StoreAuditAsync(s.Sign(new ReviewAudit(Guid.NewGuid(), r.Id, tenant, "ReviewApproved", Guid.NewGuid(), t0.AddHours(2), new Dictionary<string, string>())));
         var h = new ExportReviewAuditQueryHandler(new ReviewTenantGuard(reviews, new PlaceholderReviewerRoleLookup()), audit, s,
             new AuditRetentionPolicy(Options.Create(new AuditRetentionOptions())));
@@ -236,7 +237,10 @@ public class AuditIntegrityTests
     }
 
     [Theory]
-    [InlineData(0)] [InlineData(6)] [InlineData(-1)] [InlineData(101)]
+    [InlineData(0)]
+    [InlineData(6)]
+    [InlineData(-1)]
+    [InlineData(101)]
     public void Retention_Invalid_Values_Are_Rejected(int years)
     {
         var o = new AuditRetentionOptions { RetentionYears = years };

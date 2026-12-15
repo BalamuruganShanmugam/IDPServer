@@ -28,7 +28,7 @@ Load only `.agent/ONBOARDING.md` at start. `task-loop.md`, `PROJECT-STATE.md`, `
 ## Read these first, in order (on demand, after ONBOARDING)
 
 1. **[`.agent/ONBOARDING.md`](.agent/ONBOARDING.md)** — entry point: prime directives, source precedence, validation hierarchy, factory agents.
-2. **[`.agent/task-loop.md`](.agent/task-loop.md)** — the operating loop. Follow it rather than improvising a workflow.
+2. **[`.agent/workflows/task-loop.md`](.agent/workflows/task-loop.md)** — the operating loop. Follow it rather than improvising a workflow.
 3. **[`.agent/PROJECT-STATE.md`](.agent/PROJECT-STATE.md)** — where the project actually is.
 4. **[`docs/harness/Product-Vision-Harness.md`](docs/harness/Product-Vision-Harness.md)** — product vision and goals.
 5. **[`docs/hlr/Phase1-Core-IDP-HLR.md`](docs/hlr/Phase1-Core-IDP-HLR.md)** — high-level requirements.
@@ -43,7 +43,7 @@ python .agent/tools/harness.py gate run --lane inner
 ## The rules everything else rests on
 
 1. **Measure, do not assert.** Any claim a tool can measure is decided by that tool. Narration is not proof.
-2. **Never weaken a gate** to fit a change (policy: gate-integrity).
+2. **Never weaken a gate** to fit a change (policy: no-weakening).
 3. **`NOT RUN` is never `PASS`.** Missing dependencies, missing tool, or skipped suite → record `NOT RUN`.
 4. **One task in flight.** Adjacent work is emitted as a new task, not folded (policy: change-scope).
 5. **Test first** from requirement + openspec, not from reading the code (policy: test-first).
@@ -56,6 +56,8 @@ python .agent/tools/harness.py gate run --lane inner
 12. **Dispose sandbox branches.** When a temporary sandbox branch serves its purpose and work is committed to the working branch, delete it locally and on remote before session ends (policy: sandbox-branch-disposal).
 13. **Context before source.** Understand the complete goal: ORIENT → ROUTE → requirement → one spec → isolation/scope → Context Pack. No `src/**` read, `dotnet build`, or test before `GATE CONTEXT: LOCKED` (policy: context-before-source).
 14. **Live preview / publish is a separate workflow.** Only when user *explicitly* asks. Never start a tunnel on your own (policy: preview-deploy).
+15. **Spec sync.** Every feature or bug fix that changes `src/**` updates its `openspec` spec automatically, with an `# Implementation Log` row for the task; `task.py done` refuses otherwise (policy: spec-sync).
+16. **Mandatory inner-lane harness before PR / completion.** Before opening a pull request or marking any feature or bugfix task complete, run `python3 .agent/tools/harness.py gate run --lane inner` in `bold-idp-server` (and in `bold-idp` if client code changed). If any required gate fails, fix the issue and rerun before proceeding; if a gate cannot execute due to environment limitations, report it as `BLOCKED`, never `PASS`. Do not open a pull request until all required inner-lane gates pass.
 
 ---
 

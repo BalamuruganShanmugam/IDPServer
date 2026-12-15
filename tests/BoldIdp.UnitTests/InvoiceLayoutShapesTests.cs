@@ -121,7 +121,9 @@ public sealed class InvoiceLayoutShapesTests
 
     private static ExtractedField Field(string name, string value, decimal x, decimal y, decimal w, decimal h) => new()
     {
-        Name = name, Value = value, PageNumber = 1,
+        Name = name,
+        Value = value,
+        PageNumber = 1,
         LocationMetadata = JsonSerializer.Serialize(new LocationMetadata { PageNumber = 1, X = x, Y = y, Width = w, Height = h, PageWidth = 1860, PageHeight = 2325 }),
     };
 }

@@ -581,9 +581,13 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             var top = Math.Min(lb[1], vb[1]);
             var location = new LocationMetadata
             {
-                PageNumber = pageNumber, X = left, Y = top,
-                Width = Math.Max(lb[0] + lb[2], vb[0] + vb[2]) - left, Height = Math.Max(lb[1] + lb[3], vb[1] + vb[3]) - top,
-                PageWidth = pageWidth, PageHeight = pageHeight,
+                PageNumber = pageNumber,
+                X = left,
+                Y = top,
+                Width = Math.Max(lb[0] + lb[2], vb[0] + vb[2]) - left,
+                Height = Math.Max(lb[1] + lb[3], vb[1] + vb[3]) - top,
+                PageWidth = pageWidth,
+                PageHeight = pageHeight,
             };
             result.Add(new ExtractedField
             {

@@ -383,7 +383,7 @@ public sealed class SchemaPackagesController : ControllerBase
         var result = await _mediator.Send(new GetSchemaPackageQuery(packageId, CanManage), cancellationToken);
         if (result is null) return NotFound();
         SetETag(result);
-        return Ok(new DesignerValidationDto(result.ValidationRules, result.ReviewSettings));
+        return Ok(new DesignerValidationDto(result.ValidationRules, result.ReviewSettings!));
     }
 
     /// <summary>

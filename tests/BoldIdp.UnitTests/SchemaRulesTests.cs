@@ -67,7 +67,7 @@ public sealed class SchemaRulesTests
     public void Numeric_Rule(string value, bool valid) => Assert.Equal(valid, Run(R("n", "openingBalance >= 0"), ("openingBalance", value)).IsValid);
 
     [Fact]
-    public void Required_Rule_Fails_On_Missing_Or_Blank() 
+    public void Required_Rule_Fails_On_Missing_Or_Blank()
     {
         var rule = R("r", "code != null");
         Assert.False(Run(rule).IsValid);

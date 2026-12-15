@@ -5,6 +5,25 @@ overlays:
   - syncfusion
 tier: "L0"
 
+# Gate contract for the Bold IDP server (ASP.NET Core, .NET 10).
+# Of-record CLI: python3 .agent/tools/harness.py (engine shared with the client repo,
+# originally from bold-documents).
+#
+# Gates run sorted by lane (inner, then outer), then by id. The numeric id
+# prefix is the run order; the harness has no dependency field.
+#   inner: 00-restore, 01-build, 02-lint, 03-test, 04-harness-verify
+#   outer: 05-docker-build, 06-image-smoke
+#
+# Day-to-day:          python3 .agent/tools/harness.py gate run --lane inner --task T-xxx
+# Full verification:   python3 .agent/tools/harness.py gate run --lane all --scope full --task T-xxx
+#
+# Replaced in T-005 (ADO 273473): the ownership, dependency, roadmap,
+# architecture, duplication, layering, cqrs, efcore, openapi, documentation and
+# event-driven entries in .agent/control-plane/gates/ had no command, parser or
+# threshold, so no tool ran them. Those files stay as review checklists.
+# The architecture rules that can be measured already run as tests in
+# tests/BoldIdp.ArchitectureTests, which gate 03-test includes.
+
 loop:
   maxActive: 1
   maxVerifying: 2
@@ -14,22 +33,164 @@ loop:
 
 lanes:
   inner:
-    budgetSeconds: 120
+    budgetSeconds: 900
   outer:
     budgetSeconds: 7200
 
 gates:
-  - .agent/control-plane/gates/ownership-gate.yaml
-  - .agent/control-plane/gates/dependency-gate.yaml
-  - .agent/control-plane/gates/roadmap-gate.yaml
-  - .agent/control-plane/gates/architecture-gate.yaml
-  - .agent/control-plane/gates/duplication-gate.yaml
-  - .agent/control-plane/gates/layering-gate.yaml
-  - .agent/control-plane/gates/cqrs-gate.yaml
-  - .agent/control-plane/gates/efcore-gate.yaml
-  - .agent/control-plane/gates/openapi-gate.yaml
-  - .agent/control-plane/gates/documentation-gate.yaml
-  - .agent/control-plane/gates/event-driven-gate.yaml
+  - id: 00-restore
+    tier: L0
+    lane: inner
+    claim: "all NuGet packages of the solution restore"
+    tool: dotnet
+    license: "MIT (free, commercial use OK)"
+    command: dotnet restore BoldIdp.Server.sln --nologo
+    versionCommand: dotnet --version
+    parser: exitcode
+    threshold: exit == 0
+    blocking: true
+    timeoutSeconds: 600
+    installHint: "install the .NET SDK matching TargetFramework net10.0 (Directory.Build.props)"
+    docs: https://learn.microsoft.com/dotnet/core/tools/dotnet-restore
+    rationale: >
+      Every later gate uses --no-restore, so a restore failure (feed access,
+      version conflict) fails here and not as a confusing error in the build.
+
+  - id: 01-build
+    tier: L0
+    lane: inner
+    claim: "the solution builds with no errors and no warnings"
+    tool: dotnet
+    license: "MIT (free, commercial use OK)"
+    command: dotnet build BoldIdp.Server.sln --no-restore -warnaserror --nologo
+    versionCommand: dotnet --version
+    parser: msbuild
+    threshold: errors == 0
+    blocking: true
+    timeoutSeconds: 600
+    installHint: "run the 00-restore gate first"
+    docs: https://learn.microsoft.com/dotnet/core/tools/dotnet-build
+    rationale: >
+      -warnaserror turns every compiler and analyzer warning into an error, so
+      a new warning cannot enter the code base. The msbuild parser counts
+      errors per rule id. This builds the test projects too.
+
+  - id: 02-lint
+    tier: L0
+    lane: inner
+    claim: "the code follows the repository format and analyzer rules"
+    tool: dotnet
+    license: "MIT (free, commercial use OK)"
+    command: dotnet format BoldIdp.Server.sln --verify-no-changes --no-restore
+    versionCommand: dotnet format --version
+    parser: exitcode
+    threshold: exit == 0
+    blocking: true
+    timeoutSeconds: 600
+    installHint: "run the 00-restore gate first"
+    docs: https://learn.microsoft.com/dotnet/core/tools/dotnet-format
+    rationale: >
+      dotnet format exits non-zero when any file would change. The repository has
+      no .editorconfig, so the default whitespace rules apply.
+
+  - id: 03-test
+    tier: L0
+    lane: inner
+    claim: "the unit, architecture and integration tests pass"
+    tool: dotnet
+    license: "MIT (free, commercial use OK)"
+    command: rm -rf {EVIDENCE_DIR}/trx && dotnet test BoldIdp.Server.sln --no-build --nologo --logger "trx" --results-directory {EVIDENCE_DIR}/trx
+    versionCommand: dotnet --version
+    parser: trx
+    evidence: "{EVIDENCE_DIR}/trx/*.trx"
+    threshold: tests > 0 and failed == 0
+    blocking: true
+    timeoutSeconds: 900
+    installHint: "run the 01-build gate first, so the test assemblies exist"
+    docs: https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-intro
+    rationale: >
+      Runs the three test projects (unit, architecture, integration) and sums
+      their trx files. tests > 0 stops an empty run from passing. The gate uses
+      --no-build, so it tests what 01-build compiled. task.py done refuses
+      failing tests even with --override.
+
+  - id: 04-harness-verify
+    tier: L0
+    lane: inner
+    claim: "the control plane matches HARNESS-LOCK.json and every cross-reference resolves"
+    tool: harness
+    license: "n/a (repository script)"
+    command: python3 .agent/tools/harness.py verify
+    parser: exitcode
+    threshold: exit == 0
+    blocking: true
+    rationale: >
+      Without this gate the control plane is advisory: relaxing a policy file
+      is cheaper than satisfying it. verify fails on an unreviewed control-plane
+      change, a dangling reference, a task type with no workflow, or a gate
+      script that does not exist.
+
+  - id: 07-vulnerable-packages
+    tier: L0
+    lane: inner
+    claim: "no project uses a NuGet package, direct or transitive, with a known vulnerability"
+    tool: dotnet
+    license: "MIT (free, commercial use OK)"
+    command: bash scripts/check-vulnerable-packages.sh
+    versionCommand: dotnet --version
+    parser: regex
+    parserArgs:
+      pattern: 'vulnerable_projects=(?P<vulnerable>\d+)'
+    threshold: exit == 0 and vulnerable == 0
+    blocking: true
+    timeoutSeconds: 300
+    installHint: "needs network access to the NuGet vulnerability feed"
+    docs: https://learn.microsoft.com/dotnet/core/tools/dotnet-list-package
+    rationale: >
+      Runs dotnet list package --vulnerable --include-transitive over the
+      solution. That command exits 0 even when it finds a vulnerability, so the
+      script counts the findings and fails when the feed cannot be reached
+      (NU1900). The Application project already pins Kiota for GHSA-7j59-v9qr-6fq9;
+      this gate stops such packages from coming back. The id is 07 so the
+      docker gate ids stay stable.
+
+  - id: 05-docker-build
+    tier: L0
+    lane: outer
+    claim: "the server image builds from Dockerfile"
+    tool: docker
+    license: "Apache-2.0 (free, commercial use OK)"
+    command: docker build -f Dockerfile -t bold-idp-server:harness .
+    versionCommand: docker --version
+    parser: exitcode
+    threshold: exit == 0
+    blocking: true
+    timeoutSeconds: 1800
+    installHint: "install Docker Engine and start the daemon"
+    docs: https://docs.docker.com/reference/cli/docker/build/
+    rationale: >
+      The image restores, publishes and installs native OCR libraries, which
+      exceeds the inner-lane budget. It runs before 06-image-smoke (id order).
+      The inner lane never runs it; use gate run --lane all --scope full.
+      The tag is local and never pushed.
+
+  - id: 06-image-smoke
+    tier: L0
+    lane: outer
+    claim: "the built image starts and answers /health/live and /health/ready"
+    tool: docker
+    license: "Apache-2.0 (free, commercial use OK)"
+    command: bash scripts/check-image-smoke.sh
+    parser: exitcode
+    threshold: exit == 0
+    blocking: true
+    installHint: "run the 05-docker-build gate first so bold-idp-server:harness exists"
+    rationale: >
+      A successful build does not prove the entrypoint starts. This runs the
+      image with Database__Provider=InMemory, local storage and an ephemeral
+      audit key (Production does not start without an audit key), then requires
+      GET /health/live and GET /health/ready to return 200. No database or
+      cloud storage is needed.
 
 risk:
   requiresHumanApproval:
@@ -49,6 +210,9 @@ risk:
     - "**/Export/**"
     - "**/API/**"
     - "**/*.csproj"
+    - "Dockerfile"
+    - ".dockerignore"
+    - "Jenkinsfile"
 
 flaky:
   quarantine: []

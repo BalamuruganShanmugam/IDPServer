@@ -643,10 +643,12 @@ public abstract class BoldIdpDbContext : DbContext
                 .HasConversion(JsonColumn.Converter<List<ReviewReason>>(), JsonColumn.Comparer<List<ReviewReason>>());
             e.Property<List<DocumentExtractionField>>("_originalFields").HasField("_originalFields").HasColumnName("original_fields_json").IsRequired()
                 .HasConversion(JsonColumn.Converter<List<DocumentExtractionField>>(), JsonColumn.Comparer<List<DocumentExtractionField>>());
+#pragma warning disable CS8620 // EF converters for nullable properties are declared non-nullable.
             e.Property(x => x.DraftData).HasColumnName("draft_json")
                 .HasConversion(new ReviewDraftConverter(), new ReviewDraftComparer());
             e.Property(x => x.ApprovedData).HasColumnName("approved_json")
                 .HasConversion(new ReviewApprovedConverter(), new ReviewApprovedComparer());
+#pragma warning restore CS8620
 
             // Query helpers kept beside the domain values: set by the repository, never part of the domain object.
             e.Property<Guid?>("ActiveExtractionId").HasColumnName("active_extraction_id");
@@ -711,10 +713,12 @@ public abstract class BoldIdpDbContext : DbContext
             e.Property(x => x.ReviewSavedAtUtc).HasColumnName("review_saved_at_utc");
             e.Property(x => x.ReviewCompletedAtUtc).HasColumnName("review_completed_at_utc");
 
+#pragma warning disable CS8620 // EF converters for nullable properties are declared non-nullable.
             e.Property(x => x.OcrResult).HasColumnName("ocr_result_json").HasConversion(JsonColumn.Converter<OcrResult>(), JsonColumn.Comparer<OcrResult>());
             e.Property(x => x.ExtractionResult).HasColumnName("extraction_result_json").HasConversion(JsonColumn.Converter<ExtractionResult>(), JsonColumn.Comparer<ExtractionResult>());
             e.Property(x => x.ClassificationResult).HasColumnName("classification_result_json").HasConversion(JsonColumn.Converter<ClassificationResult>(), JsonColumn.Comparer<ClassificationResult>());
             e.Property(x => x.ReviewAssignment).HasColumnName("review_assignment_json").HasConversion(JsonColumn.Converter<DocumentReviewAssignment>(), JsonColumn.Comparer<DocumentReviewAssignment>());
+#pragma warning restore CS8620
             e.Property(x => x.ReviewFields).HasColumnName("review_fields_json").IsRequired().HasConversion(JsonColumn.Converter<List<ReviewField>>(), JsonColumn.Comparer<List<ReviewField>>());
             e.Property(x => x.AuditTrail).HasColumnName("audit_trail_json").IsRequired()
                 .HasConversion(JsonColumn.Converter<IReadOnlyCollection<AuditEntry>>(typeof(List<AuditEntry>)), JsonColumn.Comparer<IReadOnlyCollection<AuditEntry>>(typeof(List<AuditEntry>)));

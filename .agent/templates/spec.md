@@ -7,6 +7,13 @@ appliesTo: [all]
 
 # Specification Template — Bold IDP Server
 
+Spec format: leaf-v3
+Specification ID:
+Domain:
+Repository: client|server
+Status: DRAFT
+Work item:
+
 ## Purpose
 
 ## Background
@@ -24,3 +31,8 @@ If the specification adds or changes any public API surface, include XML documen
 ## Acceptance Criteria
 
 ## Traceability
+
+# Implementation Log
+
+| Date | Task | Work item | Type | What changed | Sections updated |
+|---|---|---|---|---|---|

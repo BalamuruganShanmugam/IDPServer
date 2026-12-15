@@ -72,7 +72,7 @@ public sealed class SmtpInvitationEmailSenderTests
                     else await writer.WriteLineAsync("250 OK");
                 }
             }
-            catch (Exception) when (true)
+            catch (Exception)
             {
                 // Test server: connection errors end the session.
             }

@@ -30,8 +30,13 @@ public sealed class ReviewAuthorizationTests
     public void Registry_Has_Exactly_The_Seven_Permissions() => Assert.Equal(Seven, ReviewPermissions.All);
 
     [Theory]
-    [InlineData("Review.Read")] [InlineData("Review.Work")] [InlineData("Review.Assign")]
-    [InlineData("Review.Manage")] [InlineData("Review.ForceUnlock")] [InlineData("Review.Audit.Read")] [InlineData("Review.Override")]
+    [InlineData("Review.Read")]
+    [InlineData("Review.Work")]
+    [InlineData("Review.Assign")]
+    [InlineData("Review.Manage")]
+    [InlineData("Review.ForceUnlock")]
+    [InlineData("Review.Audit.Read")]
+    [InlineData("Review.Override")]
     public async Task Policy_Registered_And_Requires_Its_Permission_Claim(string permission)
     {
         var services = new ServiceCollection().AddLogging().AddAuthorization(o => o.AddReviewPolicies()).BuildServiceProvider();
@@ -57,10 +62,17 @@ public sealed class ReviewAuthorizationTests
     }
 
     [Theory]
-    [InlineData("getReviewQueue", "Review.Read")] [InlineData("getReviewWorkspace", "Review.Read")] [InlineData("getReviewStats", "Review.Read")]
-    [InlineData("acquireReviewLock", "Review.Work")] [InlineData("releaseReviewLock", "Review.Work")] [InlineData("saveReviewDraft", "Review.Work")]
-    [InlineData("approveReview", "Review.Work")] [InlineData("rejectReview", "Review.Work")]
-    [InlineData("assignReview", "Review.Assign")] [InlineData("reassignReview", "Review.Assign")] [InlineData("getReviewAudit", "Review.Audit.Read")]
+    [InlineData("getReviewQueue", "Review.Read")]
+    [InlineData("getReviewWorkspace", "Review.Read")]
+    [InlineData("getReviewStats", "Review.Read")]
+    [InlineData("acquireReviewLock", "Review.Work")]
+    [InlineData("releaseReviewLock", "Review.Work")]
+    [InlineData("saveReviewDraft", "Review.Work")]
+    [InlineData("approveReview", "Review.Work")]
+    [InlineData("rejectReview", "Review.Work")]
+    [InlineData("assignReview", "Review.Assign")]
+    [InlineData("reassignReview", "Review.Assign")]
+    [InlineData("getReviewAudit", "Review.Audit.Read")]
     public void Matrix_Matches_Spec_Section_10(string operation, string permission) =>
         Assert.Equal(permission, ReviewEndpointPermissions.Required[operation]);
 }
@@ -290,8 +302,11 @@ public sealed class ReviewValidatorTests
     }
 
     [Theory]
-    [InlineData(1, 1, null, true)] [InlineData(0, 10, null, false)] [InlineData(1, 0, null, false)]
-    [InlineData(1, 100, null, true)] [InlineData(1, 101, null, false)]
+    [InlineData(1, 1, null, true)]
+    [InlineData(0, 10, null, false)]
+    [InlineData(1, 0, null, false)]
+    [InlineData(1, 100, null, true)]
+    [InlineData(1, 101, null, false)]
     public void Paging_Boundaries(int page, int size, string? search, bool valid) =>
         Assert.Equal(valid, new ReviewPagingParametersValidator().Validate(new ReviewPagingParameters(page, size, search)).IsValid);
 

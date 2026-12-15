@@ -43,6 +43,9 @@ public sealed class DocumentsController : ControllerBase
     /// <param name="source">Optional source filter.</param>
     /// <param name="search">Optional search term.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="schema">Optional schema filter.</param>
+    /// <param name="page">Optional page number.</param>
+    /// <param name="pageSize">Optional page size.</param>
     /// <param name="stage">Optional pipeline stage: Ingest, Classify, Extract, Validate or Review.</param>
     /// <param name="from">Optional earliest upload time.</param>
     /// <param name="to">Optional latest upload time.</param>

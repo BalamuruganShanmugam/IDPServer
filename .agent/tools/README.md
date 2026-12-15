@@ -16,7 +16,8 @@ Gate runner and verification system for quality gates and contract validation.
 - `tier list` - Show configured tiers
 - `explain` - Explain gate contracts and thresholds
 - `context` - Delegate to context_gate.py
-- `cp-lock` - Copy lock file between branches
+- `cp-lock` - Write `HARNESS-LOCK.json` from the current control plane
+- `verify` - Control-plane integrity, cross-references, routing and spec navigation
 
 **Features:**
 - Contract version enforcement (v1.0)
@@ -303,11 +304,49 @@ These tools integrate with Bold IDP Server harness:
 - Breaking migrations escalated pre-gate
 - Schema changes reviewed by domain modeler
 
+## Spec navigation, SPEC gate and done rules
+
+**`openspec/specs/INDEX.md`** is the one entry point to specs. It has three tables, in this order, with every path repo-relative and in backticks:
+
+| Heading | Columns |
+|---|---|
+| `## Citable specs` | `Domain`, `Spec id`, `Path`, `Scope`, `Repository` |
+| `## Not citable` | `Path`, `Reason`, `Use instead` |
+| `## Not specs` | `Path`, `What it is` (a path ending in `/` covers the whole folder) |
+
+**SPEC gate** (`context pass SPEC --evidence <path>`) checks, in order, and stops at the first failure:
+
+1. the path is an existing `openspec/specs/**/spec.md`;
+2. `INDEX.md` exists and has a `## Citable specs` table;
+3. no folder is a task-spec copy (`FEAT-`, `BUG-`, `TASK-<digits>`): use the parent leaf;
+4. the path is not covered by `Not specs`;
+5. the path is not a `Not citable` row: the refusal names what to use instead;
+6. the path is a `Citable specs` row: the refusal lists the domain's citable specs;
+7. the spec has a `Spec format: leaf-v3` line;
+8. a new (untracked) leaf needs `--user-confirmed "<reply>"`.
+
+The stored SPEC evidence is the repo-relative path. ISOLATION needs `REGRESSION: <test path>::<test name>`; SCOPE needs `TESTS: <test path>[, ...]` (`TESTS: existing` only for refactor, dependency-upgrade, escalation). Test paths: client `*.test.*` / `*.spec.*`, `/__tests__/`, `src/test/`, `/test-utils/`; server `tests/**/*.cs`; harness self-tests `.agent/tools/tests/test_*.py`.
+
+**`verify`** prints `-- spec navigation --` and fails on a missing INDEX, a dangling INDEX path, a non-leaf-v3 citable spec, a duplicate spec id, an unlisted `spec.md`, or a task-spec copy under `openspec/specs/`. The lock (`cp-lock`) also hashes `skills/<name>/SKILL.md`, `pr-templates/*.md` and `tools/*.py`.
+
+**`task.py done`** for a `feature`, `bugfix` or `incident` that changed a product file under `src/`:
+
+- refuses when no test file changed;
+- refuses when the linked spec was not updated, lost leaf-v3, or has no `# Implementation Log` row for the task;
+- refuses when another `openspec/specs/**/spec.md` changed, was added or was deleted (`INDEX.md` does not count);
+- refuses a new spec that is not the linked spec or has no `Citable specs` row.
+
+`--override` skips none of these; only `--approved-by "<name>"` does, and it is journalled. Test-only changes and changes outside `src/` are not checked.
+
+Self-tests: `python3 -m unittest discover -s .agent/tools/tests`.
+
 ## References
 
 - **[AGENTS.md](../../AGENTS.md)** - Prime directives and governance
 - **[.agent/AGENTS.md](.agent/AGENTS.md)** - Engineering rules
-- **[.agent/task-loop.md](.agent/task-loop.md)** - Operating loop
+- **[.agent/workflows/task-loop.md](../workflows/task-loop.md)** - Operating loop
+- **[openspec/specs/INDEX.md](../../openspec/specs/INDEX.md)** - Spec index
+- **[openspec/specs/harness/spec.md](../../openspec/specs/harness/spec.md)** - Harness spec
 - **[.agent/PROJECT-STATE.md](.agent/PROJECT-STATE.md)** - Project state
 - **[docs/harness/Product-Vision-Harness.md](../../docs/harness/Product-Vision-Harness.md)** - Vision
 - **[docs/hlr/Phase1-Core-IDP-HLR.md](../../docs/hlr/Phase1-Core-IDP-HLR.md)** - HLR

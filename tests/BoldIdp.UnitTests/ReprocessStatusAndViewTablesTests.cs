@@ -133,8 +133,13 @@ public sealed class ReprocessStatusAndViewTablesTests
         // Ready needs the classification result (type, confidence, schema version), as an auto-approved document has.
         var document = new DocumentContext
         {
-            Id = Guid.NewGuid(), TenantId = tenant, SchemaName = "Contract", DisplayFileName = "Contract.pdf",
-            DocumentType = "Other", ClassificationConfidence = 0.95m, SchemaVersion = "1.1"
+            Id = Guid.NewGuid(),
+            TenantId = tenant,
+            SchemaName = "Contract",
+            DisplayFileName = "Contract.pdf",
+            DocumentType = "Other",
+            ClassificationConfidence = 0.95m,
+            SchemaVersion = "1.1"
         };
         document.TransitionTo(DocumentStatus.Processing);
         document.TransitionTo(DocumentStatus.Ready);
@@ -172,8 +177,11 @@ public sealed class ReprocessStatusAndViewTablesTests
         document.TransitionTo(DocumentStatus.Processing);
         var documents = new Documents();
         await documents.UpsertAsync(document);
-        var extractions = new Extractions { Item = new DocumentExtraction(document.Id, "Other", "x", "1", 98m, DateTimeOffset.UtcNow,
-            [new DocumentExtractionField { FieldName = "Customer", FieldValue = "Acme Corporation", Confidence = 98m, Source = "x" }]) };
+        var extractions = new Extractions
+        {
+            Item = new DocumentExtraction(document.Id, "Other", "x", "1", 98m, DateTimeOffset.UtcNow,
+            [new DocumentExtractionField { FieldName = "Customer", FieldValue = "Acme Corporation", Confidence = 98m, Source = "x" }])
+        };
 
         var dto = (await new GetDocumentExtractionQueryHandler(documents, extractions, new InMemoryReviewRepository(), packages).Handle(new GetDocumentExtractionQuery(document.Id, "viewer", tenant), default))!;
 

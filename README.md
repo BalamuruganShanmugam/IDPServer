@@ -209,3 +209,45 @@ dotnet tool install --global dotnet-ef --version "10.*"      # once per machine
 
 Change the model, add a migration with a descriptive name (`add AddUserTables`), commit the generated files, and ship them in the
 next release. `PersistenceModelTests` fails when the model and the migrations disagree.
+
+## Tests and code coverage
+
+### Where the tests are
+
+All tests are in the `tests` folder, in three projects:
+
+| Project | What it tests |
+|---|---|
+| `tests/BoldIdp.UnitTests` | Single classes in isolation: extraction, classification, schema matching, reviews, intake, exports. Area subfolders: `Reviews/`, `Identity/`, `Exports/`, `Monitoring/`, `ApiIntake/`, `EmailIntake/`, `Persistence/`, `FolderIntake/`, `SftpIntake/`. |
+| `tests/BoldIdp.IntegrationTests` | Parts working together through the API (requests, database, processing). |
+| `tests/BoldIdp.ArchitectureTests` | Project rules, such as which layer may reference which. |
+
+Sample data extractor outputs used by the extraction tests are in `tests/BoldIdp.UnitTests/Fixtures/Extraction/`.
+
+### Run the tests
+
+```bash
+dotnet test                                  # all three projects
+dotnet test tests/BoldIdp.UnitTests          # unit tests only
+```
+
+### Code coverage
+
+No extra package is needed: `Microsoft.NET.Test.Sdk` includes Microsoft's coverage collector.
+
+```bash
+# 1. Run the tests and collect coverage (writes TestResults/**/*.cobertura.xml)
+dotnet test --collect:"Code Coverage;Format=cobertura" --results-directory ./TestResults
+
+# 2. Install the report tool (once per machine)
+dotnet tool install -g dotnet-reportgenerator-globaltool
+
+# 3. Build the HTML report, for BoldIdp code only (no test projects, third-party libraries or compiler-generated classes)
+reportgenerator -reports:"TestResults/**/*.cobertura.xml" -targetdir:"coverage-report" -reporttypes:"HtmlSummary;Html" -assemblyfilters:"+BoldIdp.*;-*Tests" -classfilters:"-*<*"
+```
+
+Open `coverage-report/summary.html` (one page, opens quickly) or `coverage-report/index.html` (line-by-line view) in a browser.
+
+- Without the filters the report holds thousands of classes and the browser may not finish loading it.
+- Messages that a `RegexGenerator.g.cs` file "does not exist (any more)" are harmless: these generated files are not kept on disk, so their source cannot be shown.
+- `TestResults/` and `coverage-report/` are generated output; do not commit them.

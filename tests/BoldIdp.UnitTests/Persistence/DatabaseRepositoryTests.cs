@@ -624,9 +624,22 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         var sources = _services.GetRequiredService<IIntegrationSourceRepository>();
         var source = new IntegrationSource
         {
-            TenantId = tenant, Name = "Mail ä ü", SourceType = IntegrationSourceType.Email, Status = IntegrationConfigStatus.Active, AuthMethod = AuthenticationMethod.OAuth2,
-            CredentialRef = CredentialReference.SecretStore, CredentialPath = "vault/path", ConfigurationJson = "{\"a\":[1,2]}", LastTestResult = ConnectionTestResult.Success,
-            LastTestedAtUtc = t, LastSyncAtUtc = t.AddHours(1), TotalDocumentsIngested = 5_000_000_000, Notes = "n", IsEnabled = false, CreatedBy = "c", UpdatedBy = "u"
+            TenantId = tenant,
+            Name = "Mail ä ü",
+            SourceType = IntegrationSourceType.Email,
+            Status = IntegrationConfigStatus.Active,
+            AuthMethod = AuthenticationMethod.OAuth2,
+            CredentialRef = CredentialReference.SecretStore,
+            CredentialPath = "vault/path",
+            ConfigurationJson = "{\"a\":[1,2]}",
+            LastTestResult = ConnectionTestResult.Success,
+            LastTestedAtUtc = t,
+            LastSyncAtUtc = t.AddHours(1),
+            TotalDocumentsIngested = 5_000_000_000,
+            Notes = "n",
+            IsEnabled = false,
+            CreatedBy = "c",
+            UpdatedBy = "u"
         };
         await sources.CreateAsync(source);
         var loadedSource = (await sources.GetByIdAsync(source.Id, tenant))!;
@@ -639,9 +652,24 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         var destinations = _services.GetRequiredService<IIntegrationDestinationRepository>();
         var destination = new IntegrationDestination
         {
-            TenantId = tenant, Name = "Hook", DestinationType = IntegrationDestinationType.RESTWebhook, Status = IntegrationConfigStatus.Active, AuthMethod = AuthenticationMethod.ApiKey,
-            CredentialRef = CredentialReference.SecretStore, CredentialPath = "p", ConfigurationJson = "{}", DeliveryMode = DeliveryMode.OnApproval, LastTestResult = ConnectionTestResult.FailedAuth,
-            LastTestedAtUtc = t, LastDeliveryAtUtc = t.AddHours(2), TotalDocumentsDelivered = 7_000_000_000, TotalDeliveryFailures = 9, Notes = "n2", IsEnabled = true, CreatedBy = "c2", UpdatedBy = "u2"
+            TenantId = tenant,
+            Name = "Hook",
+            DestinationType = IntegrationDestinationType.RESTWebhook,
+            Status = IntegrationConfigStatus.Active,
+            AuthMethod = AuthenticationMethod.ApiKey,
+            CredentialRef = CredentialReference.SecretStore,
+            CredentialPath = "p",
+            ConfigurationJson = "{}",
+            DeliveryMode = DeliveryMode.OnApproval,
+            LastTestResult = ConnectionTestResult.FailedAuth,
+            LastTestedAtUtc = t,
+            LastDeliveryAtUtc = t.AddHours(2),
+            TotalDocumentsDelivered = 7_000_000_000,
+            TotalDeliveryFailures = 9,
+            Notes = "n2",
+            IsEnabled = true,
+            CreatedBy = "c2",
+            UpdatedBy = "u2"
         };
         await destinations.CreateAsync(destination);
         var loadedDestination = (await destinations.GetByIdAsync(destination.Id, tenant))!;
@@ -710,8 +738,22 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         var runs = Instance((c, s, st) => new DatabaseEmailIntakeRunStore(c, st));
         var run = new IntegrationSyncJob
         {
-            TenantId = Guid.NewGuid(), IntegrationSourceId = Guid.NewGuid(), SyncTrigger = "Schedule", Status = "Completed", CreatedAtUtc = t, StartedAtUtc = t.AddSeconds(1), CompletedAtUtc = t.AddSeconds(9),
-            DocumentsProcessed = 5, DocumentsSucceeded = 3, DocumentsFailed = 1, DocumentsSkipped = 1, ErrorMessage = "e", ErrorStackTrace = "st", MetadataJson = "{\"m\":1}", ItemResultsJson = "[1]", Version = 4
+            TenantId = Guid.NewGuid(),
+            IntegrationSourceId = Guid.NewGuid(),
+            SyncTrigger = "Schedule",
+            Status = "Completed",
+            CreatedAtUtc = t,
+            StartedAtUtc = t.AddSeconds(1),
+            CompletedAtUtc = t.AddSeconds(9),
+            DocumentsProcessed = 5,
+            DocumentsSucceeded = 3,
+            DocumentsFailed = 1,
+            DocumentsSkipped = 1,
+            ErrorMessage = "e",
+            ErrorStackTrace = "st",
+            MetadataJson = "{\"m\":1}",
+            ItemResultsJson = "[1]",
+            Version = 4
         };
         await runs.SaveRunAsync(run);
         AssertSameValues(run, (await runs.GetRunsAsync(run.IntegrationSourceId, 5)).Single());
@@ -781,9 +823,27 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         var t = new DateTimeOffset(2026, 3, 4, 5, 6, 7, 123, TimeSpan.Zero);
         var document = new DocumentContext(DefaultTenant.Id, "orig ä.pdf", "application/pdf", 4321, "mail", "invoice", "creator", "shown.pdf", 3, ProcessingStage.ExtractionCompleted)
         {
-            UserId = Guid.NewGuid(), StoragePath = "2026/03/k.pdf", FileHash = "abc123", CorrelationId = "corr-1", Status = DocumentStatus.ReviewRequired, Progress = 75, UploadedAtUtc = t, UpdatedAtUtc = t.AddMinutes(4),
-            DocumentType = "Invoice", ClassificationConfidence = 0.875m, ClassificationSource = "Rules", ClassificationTimestamp = t.AddSeconds(30), MatchedSchema = "pkg-1", SchemaName = "Invoice Processing", SchemaVersion = "1.2", SchemaSource = "System",
-            ReviewComments = "rc", RejectionReason = "rr", ReviewStartedAtUtc = t.AddMinutes(1), ReviewSavedAtUtc = t.AddMinutes(2), ReviewCompletedAtUtc = t.AddMinutes(3),
+            UserId = Guid.NewGuid(),
+            StoragePath = "2026/03/k.pdf",
+            FileHash = "abc123",
+            CorrelationId = "corr-1",
+            Status = DocumentStatus.ReviewRequired,
+            Progress = 75,
+            UploadedAtUtc = t,
+            UpdatedAtUtc = t.AddMinutes(4),
+            DocumentType = "Invoice",
+            ClassificationConfidence = 0.875m,
+            ClassificationSource = "Rules",
+            ClassificationTimestamp = t.AddSeconds(30),
+            MatchedSchema = "pkg-1",
+            SchemaName = "Invoice Processing",
+            SchemaVersion = "1.2",
+            SchemaSource = "System",
+            ReviewComments = "rc",
+            RejectionReason = "rr",
+            ReviewStartedAtUtc = t.AddMinutes(1),
+            ReviewSavedAtUtc = t.AddMinutes(2),
+            ReviewCompletedAtUtc = t.AddMinutes(3),
             OcrResult = new BoldIdp.Domain.OcrResult { DocumentId = Guid.NewGuid(), ProviderName = "ocr", RawText = "text ä", ConfidenceScore = 0.7m, ProcessedAtUtc = t },
             ReviewAssignment = new BoldIdp.Domain.DocumentReviewAssignment { DocumentId = Guid.NewGuid(), AssignedUserId = "u1", AssignedDate = t, ReviewStatus = BoldIdp.Domain.ReviewStatus.Saved, DueDate = t.AddDays(2), Priority = 3 },
             ReviewFields = new List<BoldIdp.Domain.ReviewField> { new() { FieldName = "Total", OriginalValue = "1", CurrentValue = "2", Confidence = 0.4m, IsModified = true, ValidationStatus = "Modified", ValidationMessage = "m" } }

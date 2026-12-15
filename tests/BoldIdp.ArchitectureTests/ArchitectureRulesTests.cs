@@ -147,8 +147,8 @@ public sealed class ArchitectureRulesTests
     public void Processor_Owns_Single_Extraction_And_Classification_Call_And_Has_No_Extension_Classifier()
     {
         var src = File.ReadAllText(RepoFile("src/BoldIdp.Application/Processing/BackgroundDocumentProcessor.cs"));
-        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(src, @"_extractionProvider\.ProcessAsync\(").Count);
-        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(src, @"_classificationEngine\.Classify\(").Count);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(src, @"_extractionProvider\.ProcessAsync\("));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(src, @"_classificationEngine\.Classify\("));
         Assert.DoesNotContain("BuildClassificationResult", src);
         Assert.DoesNotContain("Path.GetExtension", src);
 
@@ -254,7 +254,7 @@ public sealed class ArchitectureRulesTests
         Assert.Empty(offenders);
         var domain = File.ReadAllText(RepoFile("src/BoldIdp.Domain/Domain.cs"));
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(domain, @"\bStatus = targetStatus;"));
-        Assert.Single(typeof(BoldIdp.Domain.DocumentContext).GetMethods().Where(m => m.Name == "TransitionTo"));
+        Assert.Single(typeof(BoldIdp.Domain.DocumentContext).GetMethods(), m => m.Name == "TransitionTo");
     }
 
     [Fact]
@@ -284,7 +284,7 @@ public sealed class ArchitectureRulesTests
         var types = typeof(BoldIdp.Domain.DocumentContext).Assembly.GetTypes()
             .Concat(typeof(BoldIdp.Application.AssemblyReference).Assembly.GetTypes());
         Assert.DoesNotContain(types, t => System.Text.RegularExpressions.Regex.IsMatch(t.Name, @"^(Lifecycle|DocumentLifecycle|DocumentStatus)(Manager|Service|Engine|Machine|Coordinator)|(Lifecycle|DocumentStatus)\w*V[0-9]+$"));
-        Assert.Single(typeof(BoldIdp.Domain.DocumentContext).GetMethods().Where(m => m.Name == "TransitionTo"));
+        Assert.Single(typeof(BoldIdp.Domain.DocumentContext).GetMethods(), m => m.Name == "TransitionTo");
     }
 
     [Fact]
@@ -293,7 +293,7 @@ public sealed class ArchitectureRulesTests
         var types = typeof(BoldIdp.Domain.DocumentContext).Assembly.GetTypes()
             .Concat(typeof(BoldIdp.Application.AssemblyReference).Assembly.GetTypes());
         Assert.DoesNotContain(types, t => System.Text.RegularExpressions.Regex.IsMatch(t.Name, @"^(Audit|History|LifecycleHistory)(Service|Manager|Pipeline|Bus)|EventBus|HistoryEventTypesV[0-9]+|AuditFramework"));
-        Assert.Single(typeof(BoldIdp.Domain.DocumentContext).GetMethods().Where(m => m.Name == "AddAudit"));
+        Assert.Single(typeof(BoldIdp.Domain.DocumentContext).GetMethods(), m => m.Name == "AddAudit");
 
         // The audit trail list is appended to only inside DocumentContext.AddAudit.
         var writer = new System.Text.RegularExpressions.Regex(@"AuditTrail\s*(as\s+List<AuditEntry>)?\)?\.(Add|Insert|AddRange)\(|new AuditEntry\(");

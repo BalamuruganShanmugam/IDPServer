@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
     <UserSecretsId>boldidp-api-9f67b8a9-5d8e-4c25-8de1-3c0f8dfe0001</UserSecretsId>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The XML file feeds Swagger. Public members without a comment do not fail the build (CS1591). -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

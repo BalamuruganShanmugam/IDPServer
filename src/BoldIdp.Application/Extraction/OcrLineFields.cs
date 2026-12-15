@@ -67,7 +67,13 @@ public static class OcrLineFields
                     Source = source,
                     LocationMetadata = JsonSerializer.Serialize(new LocationMetadata
                     {
-                        PageNumber = line.PageNumber, X = x, Y = y, Width = w, Height = h, PageWidth = page.Width, PageHeight = page.Height,
+                        PageNumber = line.PageNumber,
+                        X = x,
+                        Y = y,
+                        Width = w,
+                        Height = h,
+                        PageWidth = page.Width,
+                        PageHeight = page.Height,
                     }),
                 });
                 added++;
@@ -217,7 +223,10 @@ public static class OcrLineFields
 
         return lines.Select(l => l with
         {
-            X = l.X * rx, Y = l.Y * ry, Width = l.Width * rx, Height = l.Height * ry,
+            X = l.X * rx,
+            Y = l.Y * ry,
+            Width = l.Width * rx,
+            Height = l.Height * ry,
             Words = l.Words?.Select(w => w with { X = w.X * rx, Y = w.Y * ry, Width = w.Width * rx, Height = w.Height * ry }).ToList(),
         }).ToList();
 

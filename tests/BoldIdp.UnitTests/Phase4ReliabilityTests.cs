@@ -13,7 +13,8 @@ public sealed class Phase4ReliabilityTests
     // ---------- IDP-EX-004: latest extraction ----------
 
     private static DocumentExtraction Extraction(Guid documentId, DateTimeOffset at, Guid? id = null, string value = "v") => new(
-        documentId, "Invoice", "engine", "1", 90m, at, [new DocumentExtractionField { FieldName = "A", FieldValue = value }]) { Id = id ?? Guid.NewGuid() };
+        documentId, "Invoice", "engine", "1", 90m, at, [new DocumentExtractionField { FieldName = "A", FieldValue = value }])
+    { Id = id ?? Guid.NewGuid() };
 
     private static async Task<InMemoryDocumentExtractionRepository> RepositoryWith(params DocumentExtraction[] extractions)
     {

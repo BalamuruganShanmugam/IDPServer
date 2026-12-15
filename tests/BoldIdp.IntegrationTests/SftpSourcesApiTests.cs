@@ -15,9 +15,18 @@ public sealed class SftpSourcesApiTests : IClassFixture<WebApplicationFactory<Pr
 
     private static object Source(string name = "Vendor invoices", string host = "sftp.company.example", int port = 22) => new
     {
-        name, host, port, username = "vendor", authMethod = "Password", password = "s3cret-value",
-        sourceFolder = "/incoming", afterImport = "Move", processedFolder = "/processed", failedFolder = "/failed",
-        pollIntervalMinutes = 5, enabled = false
+        name,
+        host,
+        port,
+        username = "vendor",
+        authMethod = "Password",
+        password = "s3cret-value",
+        sourceFolder = "/incoming",
+        afterImport = "Move",
+        processedFolder = "/processed",
+        failedFolder = "/failed",
+        pollIntervalMinutes = 5,
+        enabled = false
     };
 
     private static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, string? permissions = null)

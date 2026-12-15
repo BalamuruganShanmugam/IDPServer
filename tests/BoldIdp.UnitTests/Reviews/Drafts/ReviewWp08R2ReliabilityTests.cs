@@ -220,8 +220,8 @@ public sealed class ReviewWp08R2ReliabilityTests
     public async Task DeadLetterQueryable_By_Review()
     {
         var dead = new InMemoryReviewDeadLetterStore();
-        var a = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", false, null, Now);
-        var b = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", false, null, Now);
+        var a = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", false, null!, Now);
+        var b = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", false, null!, Now);
         await dead.AddAsync(new ReviewDeadLetter { Event = a, Reason = "RetriesExhausted", ErrorType = "E", LastError = "e", Attempts = 3 });
         await dead.AddAsync(new ReviewDeadLetter { Event = b, Reason = "RetriesExhausted", ErrorType = "E", LastError = "e", Attempts = 3 });
         Assert.Equal(2, (await dead.GetDeadLettersAsync(Tenant)).Count);

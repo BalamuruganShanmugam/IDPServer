@@ -282,7 +282,8 @@ public sealed class Phase1ExtractionTests
     public void Outcome_Distinguishes_Real_Fallback_And_Empty()
     {
         ExtractionResult Build(ExtractionResultMetadata meta, params (string Name, string Value)[] fields) => new(Guid.NewGuid(), "p", new Dictionary<string, string>(),
-            fields.Select(f => new ExtractedField { Name = f.Name, Value = f.Value, Confidence = 1m }).ToList()) { Metadata = meta };
+            fields.Select(f => new ExtractedField { Name = f.Name, Value = f.Value, Confidence = 1m }).ToList())
+        { Metadata = meta };
 
         Assert.Equal(ExtractionOutcome.Real, Build(ExtractionResultMetadata.Real, ("Invoice Number", "INV-1")).Outcome);
         Assert.Equal(ExtractionOutcome.Fallback, Build(ExtractionResultMetadata.Fallback(ExtractionSource.OcrTextFallback, "x"), ("Invoice Number", "INV-1")).Outcome);

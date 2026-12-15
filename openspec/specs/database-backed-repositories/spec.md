@@ -1,5 +1,12 @@
 # ST-002 Database-Backed Repositories
 
+Spec format: leaf-v3
+Specification ID: ST-002
+Domain: database-backed-repositories
+Repository: server
+Work item: IDP-273473
+Status: IMPLEMENTED
+
 Repositories read and write the database directly. The in-memory copy restored from the generic `Entities`
 table at startup is removed as a read source.
 
@@ -49,3 +56,9 @@ table at startup is removed as a read source.
 - Connector credentials (`InMemoryConnectorCredentialProvider`): nothing stores credentials yet, so where they come from (environment, vault) is a security decision still to be made.
 - Per-review lock gates (`ReviewLockService.Gates`) and the review creation gate: they only reduce contention inside one process; correctness across instances comes from the review row version and the unique active-review index.
 - Caches and clients that hold no business data (viewer PDF cache, Gmail/Graph clients, worker health counters).
+
+# Implementation Log
+
+| Date | Task | Work item | Type | What changed | Sections updated |
+|---|---|---|---|---|---|
+| 2026-12-14 | TASK-0002 | ADO 273473 | feature | Migrated to leaf-v3 header and added implementation log | Header, Implementation Log |

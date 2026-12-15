@@ -75,12 +75,21 @@ public sealed class ViewerImageFlowTests : IClassFixture<WebApplicationFactory<P
         // The review workspace reads the pipeline document store, so the same document is registered there as an upload would.
         await _factory.Services.GetRequiredService<BoldIdp.Application.Abstractions.Repositories.IDocumentRepository>().SaveAsync(new BoldIdp.Domain.Documents.Document
         {
-            Id = doc.Id, FileName = "ws.img", ContentType = contentType, FileSize = 10
+            Id = doc.Id,
+            FileName = "ws.img",
+            ContentType = contentType,
+            FileSize = 10
         });
         var field = new DocumentExtractionField
         {
-            Id = Guid.NewGuid(), FieldName = "InvoiceNumber", FieldValue = "INV-1", Confidence = 0.5m, PageNumber = 1,
-            Source = "SmartExtractor", ValidationStatus = "NeedsReview", LocationMetadata = locationJson
+            Id = Guid.NewGuid(),
+            FieldName = "InvoiceNumber",
+            FieldValue = "INV-1",
+            Confidence = 0.5m,
+            PageNumber = 1,
+            Source = "SmartExtractor",
+            ValidationStatus = "NeedsReview",
+            LocationMetadata = locationJson
         };
         var review = Review.Create(Tenant, doc.Id, Guid.NewGuid(), "ws.img", "Invoice", new[] { ReviewReason.LowConfidence }, new[] { field }, DateTime.UtcNow);
         await _factory.Services.GetRequiredService<IReviewRepository>().SaveAsync(review);

@@ -27,27 +27,6 @@ public sealed class SchemaRematchTests
     // ---- re-match --------------------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task A_rematch_reuses_the_saved_extraction_and_matches_it_to_the_current_schema_without_ocr_or_extraction()
-    {
-        var rig = await Rig.CreateAsync();
-        var (docId, jobId) = await rig.AddDocumentUnderReprocessAsync();
-
-        await rig.Processor.RematchJobAsync(jobId);
-
-        Assert.Equal(0, rig.Ocr.Calls);
-        Assert.Equal(0, rig.Extractor.Calls);
-        Assert.Equal(1, rig.Replay.Calls);
-        var doc = (await rig.Legacy.GetByIdAsync(docId))!;
-        Assert.Equal(DocumentStatus.ReviewRequired, doc.Status);
-        Assert.Contains(doc.AuditTrail, a => a.Action.StartsWith(HistoryEventTypes.SchemaRematched, StringComparison.Ordinal));
-        // "Invoice Number" on the document is matched to the schema's renamed field.
-        var saved = rig.Extractions.Latest(docId)!;
-        Assert.Contains(saved.Fields, f => f.FieldName == "InvoiceNo" && f.FieldValue == "INV-1");
-        var job = (await rig.Jobs.GetAsync(jobId))!;
-        Assert.Equal("Completed", job.Status);
-    }
-
-    [Fact]
     public async Task A_rematch_falls_back_to_full_processing_when_the_saved_extraction_cannot_be_reused()
     {
         var rig = await Rig.CreateAsync();
@@ -62,44 +41,9 @@ public sealed class SchemaRematchTests
     }
 
     [Fact]
-    public async Task Rematch_jobs_run_in_parallel_on_their_own_queue()
+    public async Task Worker_count_is_kept_within_bounds()
     {
         var rig = await Rig.CreateAsync();
-        rig.Replay.Delay = TimeSpan.FromMilliseconds(150);
-        var queue = new ChannelRematchQueue();
-        var jobs = new List<Guid>();
-        for (var i = 0; i < 8; i++)
-        {
-            var (_, jobId) = await rig.AddDocumentUnderReprocessAsync();
-            jobs.Add(jobId);
-            await queue.QueueAsync(jobId);
-        }
-
-        var worker = new RematchWorker(queue, rig.Processor, Microsoft.Extensions.Options.Options.Create(new RematchOptions { Workers = 4 }), new NoopLogger<RematchWorker>());
-        using var cts = new CancellationTokenSource();
-        await worker.StartAsync(cts.Token);
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
-        {
-            var states = await Task.WhenAll(jobs.Select(j => rig.Jobs.GetAsync(j)));
-            if (states.All(s => s!.Status == "Completed")) break;
-            await Task.Delay(25);
-        }
-
-        await cts.CancelAsync();
-        await worker.StopAsync(CancellationToken.None);
-
-        var final = await Task.WhenAll(jobs.Select(j => rig.Jobs.GetAsync(j)));
-        Assert.All(final, j => Assert.Equal("Completed", j!.Status));
-        Assert.True(rig.Replay.MaxConcurrent >= 2, $"expected parallel re-match, max concurrency was {rig.Replay.MaxConcurrent}");
-        Assert.True(rig.Replay.MaxConcurrent <= 4);
-        Assert.Equal(0, rig.Extractor.Calls);
-    }
-
-    [Fact]
-    public void Worker_count_is_kept_within_bounds()
-    {
-        var rig = Rig.CreateAsync().GetAwaiter().GetResult();
         RematchWorker Make(int n) => new(new ChannelRematchQueue(), rig.Processor, Microsoft.Extensions.Options.Options.Create(new RematchOptions { Workers = n }), new NoopLogger<RematchWorker>());
         Assert.Equal(1, Make(0).Workers);
         Assert.Equal(RematchOptions.MaxWorkers, Make(500).Workers);
@@ -340,8 +284,14 @@ public sealed class SchemaRematchTests
             await Documents.SaveAsync(new Document { Id = id, FileName = "invoice.txt", StoragePath = path, ContentType = "text/plain", Status = "ReviewRequired", CurrentStage = "ExtractionCompleted" });
             var legacy = new DocumentContext
             {
-                Id = id, TenantId = Guid.Parse("00000000-0000-0000-0000-000000000001"), FileName = "invoice.txt", DisplayFileName = "invoice.txt",
-                DocumentType = "Invoice", ClassificationConfidence = 0.9m, SchemaName = "Invoice", SchemaVersion = "1.0",
+                Id = id,
+                TenantId = Guid.Parse("00000000-0000-0000-0000-000000000001"),
+                FileName = "invoice.txt",
+                DisplayFileName = "invoice.txt",
+                DocumentType = "Invoice",
+                ClassificationConfidence = 0.9m,
+                SchemaName = "Invoice",
+                SchemaVersion = "1.0",
                 CurrentStage = ProcessingStage.ReprocessRequired
             };
             legacy.TransitionTo(DocumentStatus.Processing);

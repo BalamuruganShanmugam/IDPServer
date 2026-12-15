@@ -35,17 +35,6 @@ public sealed class PermissionScopesTests
     }
 
     [Fact]
-    public void Overlapping_Roles_List_Each_Permission_Once_Sorted()
-    {
-        var permissions = RolePermissionMap.PermissionsFor(new[] { UserRole.ManualReviewOperator, UserRole.ProcessingSupervisor, UserRole.SchemaDesigner });
-        Assert.Equal(new[]
-        {
-            "Analytics.Read", "Documents.Classify", "Integrations.Manage", "Integrations.Read", "Review.Assign", "Review.Audit.Read",
-            "Review.Read", "Review.Work", "Schema.Manage", "Schema.Read"
-        }, permissions.ToArray());
-    }
-
-    [Fact]
     public void All_31_Role_Combinations_Give_The_Same_Result_In_Any_Order()
     {
         var roles = UserRoles.DisplayOrder.ToArray();

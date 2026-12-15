@@ -45,30 +45,30 @@ public static class StructuredPayload
         switch (field.DataType)
         {
             case FieldDataType.Table:
-            {
-                var cells = field.Children.SelectMany(c => At($"{path}.{c.Name}").Select(e => (Column: c.Name, e)));
-                var rows = new JsonArray();
-                foreach (var row in cells.GroupBy(x => x.e.Row).OrderBy(g => g.Key))
+                {
+                    var cells = field.Children.SelectMany(c => At($"{path}.{c.Name}").Select(e => (Column: c.Name, e)));
+                    var rows = new JsonArray();
+                    foreach (var row in cells.GroupBy(x => x.e.Row).OrderBy(g => g.Key))
+                    {
+                        var obj = new JsonObject();
+                        foreach (var column in field.Children)
+                            obj[column.Name] = row.FirstOrDefault(x => x.Column == column.Name).e?.Value is { } v ? JsonValue.Create(v) : null;
+                        rows.Add(obj);
+                    }
+
+                    return rows;
+                }
+            case FieldDataType.Object:
                 {
                     var obj = new JsonObject();
-                    foreach (var column in field.Children)
-                        obj[column.Name] = row.FirstOrDefault(x => x.Column == column.Name).e?.Value is { } v ? JsonValue.Create(v) : null;
-                    rows.Add(obj);
+                    foreach (var child in field.Children) obj[child.Name] = Node(child, $"{path}.{child.Name}", byPath);
+                    return obj;
                 }
-
-                return rows;
-            }
-            case FieldDataType.Object:
-            {
-                var obj = new JsonObject();
-                foreach (var child in field.Children) obj[child.Name] = Node(child, $"{path}.{child.Name}", byPath);
-                return obj;
-            }
             default:
-            {
-                var entry = At(path).OrderBy(e => e.Row).FirstOrDefault();
-                return entry?.Value is { } value ? JsonValue.Create(value) : null;
-            }
+                {
+                    var entry = At(path).OrderBy(e => e.Row).FirstOrDefault();
+                    return entry?.Value is { } value ? JsonValue.Create(value) : null;
+                }
         }
     }
 

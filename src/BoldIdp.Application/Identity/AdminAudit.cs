@@ -49,7 +49,8 @@ public static class AdminAuditActions
         LoginSuccess or LoginFailure or PasswordResetRequested or PasswordResetByAdmin or PasswordResetCompleted
             or AiSettingsUpdated or AiConnectionTested => AdminAuditCategories.Security,
         SchemaCreated or SchemaUpdated or SchemaDeleted or SchemaCloned or SchemaPublished => AdminAuditCategories.Schema,
-        _ when action.StartsWith(BoldIdp.Application.ApiIntake.ApiIntakeAudit.Prefix, StringComparison.Ordinal) => AdminAuditCategories.Security,        _ => AdminAuditCategories.User
+        _ when action.StartsWith(BoldIdp.Application.ApiIntake.ApiIntakeAudit.Prefix, StringComparison.Ordinal) => AdminAuditCategories.Security,
+        _ => AdminAuditCategories.User
     };
 }
 

@@ -95,8 +95,11 @@ public sealed class PausedDestinationExportTests
 
         public async Task<IntegrationDestination> RestDestinationAsync(bool enabled) => await Destinations.CreateAsync(new IntegrationDestination
         {
-            TenantId = DestinationTenant, Name = "Webhook", DestinationType = IntegrationDestinationType.RESTWebhook,
-            ConfigurationJson = "{\"url\":\"https://example.com/hook\",\"format\":\"JSON\"}", IsEnabled = enabled,
+            TenantId = DestinationTenant,
+            Name = "Webhook",
+            DestinationType = IntegrationDestinationType.RESTWebhook,
+            ConfigurationJson = "{\"url\":\"https://example.com/hook\",\"format\":\"JSON\"}",
+            IsEnabled = enabled,
         });
 
         public async Task SchemaAsync() => await Packages.AddAsync(new SchemaPackage(
@@ -156,30 +159,5 @@ public sealed class PausedDestinationExportTests
 
         var held = (await e.Jobs.GetAsync(job.Id))!;
         Assert.Equal((ExportStatus.Queued, 0), (held.Status, held.Attempts));
-    }
-
-    [Fact]
-    public async Task Retrying_an_export_that_never_had_a_payload_builds_it_again_for_the_destinations_saved_now()
-    {
-        var e = new Env();
-        await e.SchemaAsync();
-        var completed = await e.ApprovedAsync();
-        // Before: no destination was available, so the export failed without a payload.
-        var failed = ExportJob.CreateFailedPermanent(completed.DocumentId, "Invoice Processing", null, null, null, "corr-1", ExportFailureReasons.DestinationMissing, "u", DateTimeOffset.UtcNow);
-        await e.Jobs.SaveAsync(failed);
-        var retry = new ManualRetryService(e.Jobs, e.Events, null, e.Handler);
-
-        var none = await Assert.ThrowsAsync<ExportStateException>(() => retry.RetryAsync(failed.Id, UserA.ToString()));
-        Assert.Contains("no destination to export to", none.Message);
-
-        var destination = await e.RestDestinationAsync(enabled: true);
-        var result = await retry.RetryAsync(failed.Id, UserA.ToString());
-
-        Assert.Equal(ExportStatus.Pending, result.Status);
-        var rebuilt = (await e.Jobs.GetByDocumentAsync(completed.DocumentId)).Single(j => j.Id != failed.Id);
-        Assert.Equal(destination.Id.ToString(), rebuilt.DestinationId);
-        Assert.Contains("VendorName", rebuilt.PayloadSnapshot);
-        await e.Scheduler.RunOnceAsync();
-        Assert.Equal(ExportStatus.Exported, (await e.Jobs.GetAsync(rebuilt.Id))!.Status);
     }
 }

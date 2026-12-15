@@ -45,8 +45,14 @@ public sealed class ReviewCompletionWorkflowTests
             await Reviews.SaveAsync(review);
             await Docs.UpsertAsync(new DocumentContext
             {
-                Id = review.DocumentId, TenantId = review.TenantId, Status = DocumentStatus.ReviewRequired, DocumentType = "Invoice",
-                ClassificationConfidence = 0.9m, SchemaName = "Invoice Processing", SchemaVersion = "1.0", CurrentStage = ProcessingStage.ExtractionCompleted
+                Id = review.DocumentId,
+                TenantId = review.TenantId,
+                Status = DocumentStatus.ReviewRequired,
+                DocumentType = "Invoice",
+                ClassificationConfidence = 0.9m,
+                SchemaName = "Invoice Processing",
+                SchemaVersion = "1.0",
+                CurrentStage = ProcessingStage.ExtractionCompleted
             });
             await Locks.AcquireAsync(review.TenantId, review.Id, UserA, false, default);
             return review;

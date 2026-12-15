@@ -290,7 +290,11 @@ public sealed class FolderIntakeTests : IDisposable
     {
         var error = await Assert.ThrowsAsync<FolderSourceValidationException>(() => Service().CreateAsync(new FolderSourceRequest
         {
-            Name = "Scanner", Path = _inbox, FileTypes = new[] { "TIFF" }, ProcessedFolder = "a\\b", FailedFolder = "Failed"
+            Name = "Scanner",
+            Path = _inbox,
+            FileTypes = new[] { "TIFF" },
+            ProcessedFolder = "a\\b",
+            FailedFolder = "Failed"
         }));
         Assert.Contains(error.Errors, e => e.Field == "fileTypes");
         Assert.Contains(error.Errors, e => e.Field == "processedFolder");

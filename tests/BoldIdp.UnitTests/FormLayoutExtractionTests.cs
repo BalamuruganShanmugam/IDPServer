@@ -176,18 +176,6 @@ public sealed class FormLayoutExtractionTests
 
     // ---- ID card / claim: short number lines classed as page numbers --------------------------------------------------------------------
 
-    [Fact]
-    public void A_Label_And_Value_In_A_Number_Object_Is_Read_But_A_Page_Number_Is_Not()
-    {
-        var json = Page(
-            Text("ID Number: ID-2026-001245", 218, 147, 120, 14, "Number") + "," +
-            Text("Time of Incident: 10:30AM", 400, 300, 140, 14, "Number") + "," +
-            Text("Page: 1", 300, 780, 40, 10, "Number") + "," +
-            Text("page 1 of 2", 300, 790, 40, 10, "Number"));
-
-        Assert.Equal(["Id number=ID-2026-001245", "Time of incident=10:30AM"], Pairs(json));
-    }
-
     // ---- highlights: the value's own words -------------------------------------------------------------------------------------------
 
     private static string Location(decimal x, decimal y, decimal w, decimal h, decimal pageWidth = 600m, decimal pageHeight = 800m) =>

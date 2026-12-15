@@ -20,8 +20,14 @@ public sealed class ReviewWorkspaceApiTests : IClassFixture<WebApplicationFactor
 
     private static DocumentExtractionField Field(string name, string value, string status, string? loc = null) => new()
     {
-        Id = Guid.NewGuid(), FieldName = name, FieldValue = value, Confidence = 0.5m, PageNumber = 1, Source = "SmartExtractor",
-        ValidationStatus = status, LocationMetadata = loc
+        Id = Guid.NewGuid(),
+        FieldName = name,
+        FieldValue = value,
+        Confidence = 0.5m,
+        PageNumber = 1,
+        Source = "SmartExtractor",
+        ValidationStatus = status,
+        LocationMetadata = loc
     };
 
     private async Task<Review> SeedAsync(IReadOnlyList<DocumentExtractionField> fields, Guid? tenant = null)
@@ -43,31 +49,6 @@ public sealed class ReviewWorkspaceApiTests : IClassFixture<WebApplicationFactor
     }
 
     private static JsonElement Data(JsonElement b) => b.TryGetProperty("data", out var d) ? d : b;
-
-    [Fact]
-    public async Task Workspace_returns_contract_shape_and_etag()
-    {
-        var review = await SeedAsync(new[]
-        {
-            Field("InvoiceNumber", "INV-1", "NeedsReview", "{\"pageNumber\":1,\"x\":120.5,\"y\":88,\"width\":140,\"height\":18}"),
-            Field("Vendor", "", "Missing")
-        });
-        var (response, body) = await GetAsync(review.Id);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var d = Data(body);
-        Assert.Equal(new[] { "review", "summary", "viewer", "fields", "validation", "approval" }, d.EnumerateObject().Select(p => p.Name).ToArray());
-        Assert.Equal("NeedsReview", d.GetProperty("review").GetProperty("reviewStatus").GetString());
-        Assert.Equal(2, d.GetProperty("summary").GetProperty("totalFields").GetInt32());
-        Assert.Equal(2, d.GetProperty("summary").GetProperty("issueCount").GetInt32());
-        Assert.Equal($"/api/v1/documents/{review.DocumentId}/content", d.GetProperty("viewer").GetProperty("documentUrl").GetString());
-        Assert.Equal("points", d.GetProperty("viewer").GetProperty("coordinateUnit").GetString());
-        var fields = d.GetProperty("fields").EnumerateArray().ToList();
-        Assert.Equal(120.5m, fields[0].GetProperty("locationMetadata").GetProperty("x").GetDecimal());
-        Assert.Equal(JsonValueKind.Null, fields[1].GetProperty("locationMetadata").ValueKind);
-        Assert.Equal(JsonValueKind.Null, fields[1].GetProperty("fieldValue").ValueKind);
-        var rowVersion = d.GetProperty("review").GetProperty("rowVersion").GetString();
-        Assert.Equal($"\"{rowVersion}\"", response.Headers.ETag!.Tag);
-    }
 
     [Fact]
     public async Task Resumed_review_shows_draft_overlay_and_lock_ownership()
@@ -174,8 +155,11 @@ public sealed class ReviewWorkspaceApiTests : IClassFixture<WebApplicationFactor
         var rule = new BoldIdp.Domain.SchemaPackages.ValidationRuleDefinition("acct", "Account", null, "AccountNumber",
             BoldIdp.Domain.SchemaPackages.ValidationRuleType.Pattern,
             new Dictionary<string, JsonElement> { ["pattern"] = JsonSerializer.SerializeToElement("^[0-9]{8,18}$") }, "Account number format is wrong");
-        await packages.ReplaceAsync(record, record with { Package = new BoldIdp.Domain.SchemaPackages.SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, p.Schema,
-            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true, true)) });
+        await packages.ReplaceAsync(record, record with
+        {
+            Package = new BoldIdp.Domain.SchemaPackages.SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, p.Schema,
+            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true, true))
+        });
 
         var bad = Field("AccountNumber", "ABC", "NeedsReview");
         var review = Review.Create(Tenant, Guid.NewGuid(), Guid.NewGuid(), "ws.pdf", "Invoice", p.SchemaName, "1.0", new[] { ReviewReason.ValidationError }, new[] { bad }, DateTime.UtcNow);

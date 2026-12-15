@@ -64,11 +64,18 @@ public sealed class SchemaPackageTests
     }
 
     [Theory]
-    [InlineData("1")] [InlineData("1.0.0")] [InlineData("a.b")] [InlineData("")] [InlineData("01.0")]
+    [InlineData("1")]
+    [InlineData("1.0.0")]
+    [InlineData("a.b")]
+    [InlineData("")]
+    [InlineData("01.0")]
     public void InvalidSchemaVersion_Rejected(string v) => Assert.Throws<ArgumentException>(() => new SchemaVersion(v));
 
     [Theory]
-    [InlineData("1.0")] [InlineData("1.0.0.0")] [InlineData("x")] [InlineData("1.0.01")]
+    [InlineData("1.0")]
+    [InlineData("1.0.0.0")]
+    [InlineData("x")]
+    [InlineData("1.0.01")]
     public void InvalidPackageVersion_Rejected(string v) => Assert.Throws<ArgumentException>(() => new PackageVersion(v));
 
     [Fact]

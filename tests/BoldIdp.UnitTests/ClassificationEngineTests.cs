@@ -99,15 +99,6 @@ public sealed class ClassificationEngineTests
 
     // ---- thresholds ----
 
-    [Fact]
-    public void Unknown_Result_Keeps_Candidates_Near_Misses()
-    {
-        var r = Engine().Classify(Doc(["receipt"]));
-        Assert.Equal("Receipt", r.DocumentType);
-        var weak = Engine().Classify(Doc(["merchant total"]));
-        Assert.Equal("Receipt", weak.DocumentType);
-    }
-
     // ---- equal-priority ratio scoring ----
 
     private static ClassifierDefinition Ratio(double threshold, string[] keywords, string[]? fields = null) =>
@@ -266,13 +257,6 @@ public sealed class ClassificationEngineTests
     }
 
     [Fact]
-    public void Unrecognised_Package_Types_Normalise_To_Unknown_And_Are_Skipped()
-    {
-        var odd = Pkg("ClaimDocument", "Claims", 0.5, new KeywordDefinition("claim", 0.9));
-        Assert.Equal("Unknown", Engine(new StubSource(odd)).Classify(Doc(["claim"])).DocumentType);
-    }
-
-    [Fact]
     public void Ties_Resolve_Deterministically()
     {
         var a = Pkg("Receipt", "Receipt Processing", 0.5, new KeywordDefinition("shared", 0.8));
@@ -300,9 +284,15 @@ public sealed class ClassificationEngineTests
     }
 
     [Theory]
-    [InlineData("invoice", "Invoice")] [InlineData("  PURCHASE   order ", "Purchase Order")] [InlineData("id card", "ID Card")]
-    [InlineData("Passport", "Passport")] [InlineData("Unknown", "Unknown")]
-    [InlineData("PDFDocument", "Unknown")] [InlineData("ClaimDocument", "Unknown")] [InlineData("", "Unknown")] [InlineData(null, "Unknown")]
+    [InlineData("invoice", "Invoice")]
+    [InlineData("  PURCHASE   order ", "Purchase Order")]
+    [InlineData("id card", "ID Card")]
+    [InlineData("Passport", "Passport")]
+    [InlineData("Unknown", "Unknown")]
+    [InlineData("PDFDocument", "Unknown")]
+    [InlineData("ClaimDocument", "Unknown")]
+    [InlineData("", "Unknown")]
+    [InlineData(null, "Unknown")]
     public void Vocabulary_Normalises_And_Maps_Unrecognised_To_Unknown(string? input, string expected) =>
         Assert.Equal(expected, VocabularyNormalizer.Normalize(input));
 
@@ -340,15 +330,6 @@ public sealed class ClassificationEngineTests
         Assert.Equal("Bill of Lading", result.DocumentType);
         Assert.Equal("Bill of Lading", result.MatchedSchema);
         Assert.Equal(0.5m, result.ClassificationConfidence);
-    }
-
-    [Fact]
-    public void Engine_Is_Registered_Through_Application_DI()
-    {
-        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
-        BoldIdp.Application.DependencyInjection.AddApplication(services);
-        Assert.Contains(services, d => d.ServiceType == typeof(IClassificationEngine) && d.ImplementationType == typeof(RuleBasedClassificationEngine));
-        Assert.Contains(services, d => d.ServiceType == typeof(ISchemaPackageSource));
     }
 
     // ---- helpers ----

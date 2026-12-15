@@ -98,6 +98,6 @@ public sealed class ReviewRepositoryTests
         {
             try { await _repo.SaveAsync(review); return true; } catch (InvalidOperationException) { return false; }
         }));
-        Assert.Single(results.Where(x => x));
+        Assert.Single(results, x => x);
     }
 }

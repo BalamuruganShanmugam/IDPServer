@@ -67,7 +67,13 @@ public sealed class MonitoringSeed
     {
         var originals = fields.Select(f => new DocumentExtractionField
         {
-            Id = Guid.NewGuid(), FieldName = f, FieldValue = "v-" + f, Confidence = 0.95m, PageNumber = 1, Source = "S", ValidationStatus = "Validated"
+            Id = Guid.NewGuid(),
+            FieldName = f,
+            FieldValue = "v-" + f,
+            Confidence = 0.95m,
+            PageNumber = 1,
+            Source = "S",
+            ValidationStatus = "Validated"
         }).ToArray();
         var review = Review.Create(document.TenantId, document.Id, Guid.NewGuid(), document.DisplayFileName, "Invoice", document.SchemaName, "1.0",
             new[] { ReviewReason.ManualReviewRequired }, originals, started.UtcDateTime);

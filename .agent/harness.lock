@@ -1,0 +1,78 @@
+{
+  "lockVersion": 1,
+  "harnessVersion": "1.0",
+  "contractVersion": "1.0",
+  "generatedAt": "2026-12-11T15:50:53+00:00",
+  "profile": "dotnet-common",
+  "overlays": [
+    "syncfusion"
+  ],
+  "tier": "L0",
+  "fingerprint": "0a342cefa85efac6f409d0bd257de100",
+  "manifests": [
+    "BoldIdp.Server.sln",
+    "src/BoldIdp.Api/BoldIdp.Api.csproj",
+    "src/BoldIdp.Application/BoldIdp.Application.csproj",
+    "src/BoldIdp.BackgroundJobs/BoldIdp.BackgroundJobs.csproj",
+    "src/BoldIdp.Contracts/BoldIdp.Contracts.csproj",
+    "src/BoldIdp.Domain/BoldIdp.Domain.csproj",
+    "src/BoldIdp.Infrastructure/BoldIdp.Infrastructure.csproj",
+    "src/BoldIdp.SharedKernel/BoldIdp.SharedKernel.csproj",
+    "tests/BoldIdp.ArchitectureTests/BoldIdp.ArchitectureTests.csproj",
+    "tests/BoldIdp.IntegrationTests/BoldIdp.IntegrationTests.csproj",
+    "tests/BoldIdp.UnitTests/BoldIdp.UnitTests.csproj"
+  ],
+  "configSha256": "90ad39738c4d05f2bab53c972ddb71998f1a75f7e5f24c9daff62d3cedd61682",
+  "gateIds": [
+    "00-restore",
+    "01-build",
+    "02-lint",
+    "03-test",
+    "04-harness-verify",
+    "07-vulnerable-packages",
+    "05-docker-build",
+    "06-image-smoke"
+  ],
+  "tools": {
+    "dotnet": {
+      "status": "ok",
+      "version": "10.0.405"
+    },
+    "docker": {
+      "status": "error",
+      "detail": "/bin/sh: 1: docker: not found"
+    }
+  },
+  "ratchetFloors": {},
+  "knowledge": {
+    "knowledge/business-requirements.md": {
+      "sha256": "59158dab9e395f479e64d33d8035b3ac9a1d0df95970248bb67b920daa62ec43",
+      "sources": [
+        {
+          "url": "docs/brd/Business-Requirements.md",
+          "retrieved": null
+        }
+      ]
+    },
+    "knowledge/phase0-hlr.md": {
+      "sha256": "e8e94c457bc2dc9ad43e9a231e2986154e60f361e461a7c73c02333d385d7323",
+      "sources": [
+        {
+          "url": "docs/hlr/Phase0-Platform-Foundation-HLR.md",
+          "retrieved": null
+        }
+      ]
+    },
+    "knowledge/phase1-hlr.md": {
+      "sha256": "db8cdf4383c6ab45f95f51b0960a4fe512a6a19ec321848c3368b33f34c9609a",
+      "sources": [
+        {
+          "url": "docs/hlr/Phase1-Core-IDP-HLR.md",
+          "retrieved": null
+        }
+      ]
+    }
+  },
+  "python": "3.10.12",
+  "git": "691a190b6b1ea16549aed687a0056a515642b868"
+}

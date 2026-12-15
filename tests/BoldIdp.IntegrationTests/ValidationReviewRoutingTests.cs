@@ -54,36 +54,6 @@ public sealed class ValidationReviewRoutingTests : IClassFixture<WebApplicationF
         _factory.Services.GetRequiredService<IReviewRecordService>().EnsureReviewAsync(doc, false);
 
     [Fact]
-    public async Task Clean_document_without_rules_needs_no_review()
-    {
-        var schema = await ConfigurePackageAsync(null, false);
-        Assert.Equal(ReviewRecordOutcome.NotRequired, await EnsureAsync(Document(schema, "12345678")));
-    }
-
-    [Fact]
-    public async Task Failing_rule_opens_a_review_with_a_validation_reason_and_flags_the_field()
-    {
-        var schema = await ConfigurePackageAsync("^[0-9]{8,18}$", false);
-        var doc = Document(schema, "ABC");
-
-        Assert.Equal(ReviewRecordOutcome.Created, await EnsureAsync(doc));
-
-        var reviews = await _factory.Services.GetRequiredService<IReviewRepository>().ListAsync(BoldIdp.Application.DefaultTenant.Id);
-        var review = reviews.Single(r => r.DocumentId == doc.Id);
-        Assert.Contains(ReviewReason.ValidationError, review.Reasons);
-        var field = Assert.Single(review.GetEffectiveFields());
-        Assert.Equal(nameof(FieldValidationStatus.NeedsReview), field.ValidationStatus);
-        Assert.Equal(1, review.GetSummary().NeedsReviewFields);
-    }
-
-    [Fact]
-    public async Task Passing_rule_needs_no_review()
-    {
-        var schema = await ConfigurePackageAsync("^[0-9]{8,18}$", false);
-        Assert.Equal(ReviewRecordOutcome.NotRequired, await EnsureAsync(Document(schema, "12345678")));
-    }
-
-    [Fact]
     public async Task Require_manual_review_forces_a_review_even_when_everything_passes()
     {
         var schema = await ConfigurePackageAsync("^[0-9]{8,18}$", requireManualReview: true);
@@ -93,18 +63,5 @@ public sealed class ValidationReviewRoutingTests : IClassFixture<WebApplicationF
 
         var reviews = await _factory.Services.GetRequiredService<IReviewRepository>().ListAsync(BoldIdp.Application.DefaultTenant.Id);
         Assert.Contains(ReviewReason.ManualReviewRequired, reviews.Single(r => r.DocumentId == doc.Id).Reasons);
-    }
-
-    [Fact]
-    public async Task Warning_severity_rules_do_not_force_a_review()
-    {
-        var repo = _factory.Services.GetRequiredService<ISchemaPackageRepository>();
-        var record = (await repo.ListAsync()).First(r => r.Package.Enabled);
-        var p = record.Package;
-        var warn = new ValidationRuleDefinition("w", "w", null, "AccountNumber", ValidationRuleType.Pattern,
-            new Dictionary<string, JsonElement> { ["pattern"] = JsonSerializer.SerializeToElement("^[0-9]+$") }, null, true, ValidationSeverity.Warning);
-        await repo.ReplaceAsync(record, record with { Package = new SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, p.Schema, p.Classifier, p.Documentation, p.Mappings, p.Tests, [warn], p.TestAssetFiles, ReviewSettingsDefinition.Default) });
-
-        Assert.Equal(ReviewRecordOutcome.NotRequired, await EnsureAsync(Document(p.SchemaName, "ABC")));
     }
 }

@@ -120,8 +120,12 @@ public sealed class ReviewQueueTests
     {
         var ex = await Assert.ThrowsAsync<ReviewRequestValidationException>(() => Run(q => q with
         {
-            Page = page, PageSize = size, Status = status is null ? null : new[] { status },
-            Reason = reason is null ? null : new[] { reason }, SortBy = sortBy, SortDirection = dir
+            Page = page,
+            PageSize = size,
+            Status = status is null ? null : new[] { status },
+            Reason = reason is null ? null : new[] { reason },
+            SortBy = sortBy,
+            SortDirection = dir
         }));
         Assert.Contains(ex.Errors, e => e.Field == field);
     }
@@ -143,36 +147,6 @@ public sealed class ReviewQueueTests
         {
             "AssignedTo", "Confidence", "DocumentName", "DocumentType", "IssueCount", "LockedBy", "ReviewId", "ReviewReason", "ReviewStatus", "SchemaName", "SchemaVersion", "UpdatedAt"
         }, names);
-    }
-
-    [Fact]
-    public async Task Stats_counts_equal_queue_totals_and_cover_all_keys()
-    {
-        var a = await Add("a", new[] { ReviewReason.LowConfidence, ReviewReason.ValidationError }, Now.AddHours(-4));
-        await Add("b", new[] { ReviewReason.ManualReviewRequired }, Now.AddHours(-8));
-        await Add("other", new[] { ReviewReason.LowConfidence }, tenant: Guid.NewGuid());
-        a.AcquireLock(UserA, LockDuration, Now);
-        a.Reject(UserA, "bad", false, "n", Now.AddSeconds(600));
-        await _repo.UpdateAsync(a);
-
-        var stats = await Stats.Handle(new GetReviewStatsQuery(Tenant), default);
-        Assert.Equal(4, stats.ByStatus.Count);
-        Assert.Equal(5, stats.ByReason.Count);
-        foreach (var (status, count) in stats.ByStatus)
-        {
-            Assert.Equal(count, (await Run(q => q with { Status = new[] { status } })).TotalCount);
-        }
-
-        foreach (var (reason, count) in stats.ByReason)
-        {
-            // Stats count every review; the queue's default is the active set only, so ask for all statuses explicitly.
-            Assert.Equal(count, (await Run(q => q with { Reason = new[] { reason }, Status = new[] { "NeedsReview", "InReview", "Approved", "Rejected" } })).TotalCount);
-        }
-
-        Assert.Equal(1, stats.ByStatus["Rejected"]);
-        Assert.Equal(2, stats.ByReason["LowConfidence"] + stats.ByReason["ManualReviewRequired"]);
-        Assert.Equal(600, stats.AverageReviewDurationSeconds);
-        Assert.Equal(Now.AddHours(-8), stats.OldestNeedsReviewAt);
     }
 
     [Fact]

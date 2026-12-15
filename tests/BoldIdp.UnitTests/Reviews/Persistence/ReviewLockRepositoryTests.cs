@@ -120,6 +120,6 @@ public sealed class ReviewLockRepositoryTests
         await _locks.AcquireLockAsync(_review, UserA, LockDuration, Now);
         var later = Now.AddHours(1);
         var results = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(() => _locks.AcquireLockAsync(_review, Guid.NewGuid(), LockDuration, later))));
-        Assert.Single(results.Where(r => r is not null));
+        Assert.Single(results, r => r is not null);
     }
 }

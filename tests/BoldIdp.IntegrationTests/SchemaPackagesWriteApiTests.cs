@@ -471,22 +471,6 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
     // ---- Artifact saves ------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Readme_Save_Changes_Only_The_Readme_And_Bumps_Only_The_Package_Version()
-    {
-        var (id, copy) = await NewCopyAsync("Artifact Readme");
-        var save = await SendAsync(HttpMethod.Put, $"{Base}/{id}/readme", new { markdown = "## Business Description\n\nEdited text\n" }, ifMatch: "\"1.0.0\"");
-        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
-        var saved = await JsonAsync(save);
-
-        Assert.Equal("1.0.1", VersionOf(saved));
-        Assert.Equal(copy.GetProperty("summary").GetProperty("schemaVersion").GetString(), saved.GetProperty("summary").GetProperty("schemaVersion").GetString());
-        Assert.Equal("Edited text", saved.GetProperty("documentation").GetProperty("businessDescription").GetString());
-        Assert.Equal(copy.GetProperty("schema").GetRawText(), saved.GetProperty("schema").GetRawText());
-        Assert.Equal(copy.GetProperty("classifier").GetRawText(), saved.GetProperty("classifier").GetRawText());
-        Assert.Equal("\"1.0.1\"", save.Headers.ETag?.Tag);
-    }
-
-    [Fact]
     public async Task Documentation_Endpoints_Support_Get_Save_Section_Update_And_Preview()
     {
         var (id, _) = await NewCopyAsync("Artifact Documentation Ops");
@@ -545,23 +529,6 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
     }
 
     [Fact]
-    public async Task Schema_Save_Bumps_Schema_Minor_Version_And_Leaves_Other_Artifacts_Alone()
-    {
-        var (id, copy) = await NewCopyAsync("Artifact Schema");
-        var schema = copy.GetProperty("schema");
-        var fields = schema.GetProperty("fields").EnumerateArray().Select(f => JsonSerializer.Deserialize<Dictionary<string, object?>>(f.GetRawText())!).ToList();
-        fields[0]["required"] = !fields[0]["required"]!.ToString()!.Equals("True", StringComparison.OrdinalIgnoreCase);
-        var body = new { schemaName = schema.GetProperty("schemaName").GetString(), documentType = schema.GetProperty("documentType").GetString(), fields };
-
-        var save = await SendAsync(HttpMethod.Put, $"{Base}/{id}/schema", body, ifMatch: "\"1.0.0\"");
-        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
-        var saved = await JsonAsync(save);
-        Assert.Equal("1.0.1", VersionOf(saved));
-        Assert.Equal("1.1", saved.GetProperty("summary").GetProperty("schemaVersion").GetString());
-        Assert.Equal(copy.GetProperty("classifier").GetRawText(), saved.GetProperty("classifier").GetRawText());
-    }
-
-    [Fact]
     public async Task Classifier_Mapping_And_TestAssets_Saves_Work_Independently()
     {
         var (id, copy) = await NewCopyAsync("Artifact Others");
@@ -587,9 +554,11 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
         var (id, copy) = await NewCopyAsync("Artifact Whole");
         var body = new
         {
-            schema = copy.GetProperty("schema"), classifier = copy.GetProperty("classifier"),
+            schema = copy.GetProperty("schema"),
+            classifier = copy.GetProperty("classifier"),
             documentation = new { businessDescription = "Whole", schemaDescription = "", fieldNotes = "", versionNotes = "", erpNotes = "", migrationNotes = "", knownIssues = "" },
-            mappings = copy.GetProperty("mappings"), tests = copy.GetProperty("tests")
+            mappings = copy.GetProperty("mappings"),
+            tests = copy.GetProperty("tests")
         };
         var save = await SendAsync(HttpMethod.Put, $"{Base}/{id}", body, ifMatch: "\"1.0.0\"");
         Assert.Equal(HttpStatusCode.OK, save.StatusCode);

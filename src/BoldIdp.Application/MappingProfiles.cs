@@ -62,7 +62,7 @@ public static class DocumentMappingProfile
     {
         DocumentId = document.Id,
         DocumentName = document.DisplayFileName,
-        DocumentType = PersistedText(document.DocumentType),
+        DocumentType = PersistedText(document.DocumentType)!,
         DocumentStatus = ResolveStatusLabel(document.Status),
         CurrentStage = document.CurrentStage.ToString(),
         Progress = document.Progress,
@@ -438,7 +438,7 @@ public static class DocumentMappingProfile
         {
             DocumentId = document.Id.ToString(),
             DocumentName = document.DisplayFileName,
-            DocumentType = PersistedText(document.DocumentType),
+            DocumentType = PersistedText(document.DocumentType)!,
             SchemaName = PersistedText(document.SchemaName),
             SchemaVersion = PersistedText(document.SchemaVersion),
             DocumentStatus = ResolveStatusLabel(document.Status),

@@ -106,7 +106,7 @@ public sealed class MetadataBackfillTests
 
         Assert.Equal(0, report.DocumentsScanned);
         Assert.Equal(0, report.DocumentsUpdated);
-        Assert.Equal(1, (await repo.GetAllAsync()).Count);
+        Assert.Single(await repo.GetAllAsync());
     }
 
     [Fact]

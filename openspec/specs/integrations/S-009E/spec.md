@@ -1,3 +1,12 @@
+# S-009E REST API Sources (server)
+
+Spec format: leaf-v3
+Specification ID: S-009E
+Domain: integrations
+Repository: server (client counterpart: bold-idp `openspec/specs/integrations/S-009E/spec.md`)
+Work item: IDP-273473
+Status: IMPLEMENTED
+
 ## 1. What to build
 
 A tenant admin creates a **REST API source**. Bold IDP gives it an HTTPS endpoint and an API key (and an HMAC secret when signing is on). An external system then `POST`s one PDF, JPG or PNG file per request to the endpoint. Bold IDP checks the caller, stores the file through the **existing upload pipeline** (`UploadDocumentCommand`), and returns `202 Accepted` with a document id. The caller can poll a status endpoint for the result.
@@ -185,3 +194,4 @@ A replayed idempotent request returns the **same body** as the first time, statu
 | Task | Date | Change | Gates |
 | --- | --- | --- | --- |
 | S009E | 2026-11-27 | S-009E SRV-01..SRV-12 applied (migrations not generated) | build NOT RUN (no .NET SDK), unit NOT RUN, integration NOT RUN, lint NOT RUN |
+| TASK-0002 | 2026-12-14 | Migrated to leaf-v3 header (ADO 273473) | Header, Implementation Log |

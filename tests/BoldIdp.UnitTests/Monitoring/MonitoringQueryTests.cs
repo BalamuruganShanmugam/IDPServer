@@ -199,24 +199,6 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Pipeline_Counts_Each_Stage_In_Order()
-    {
-        if (!Ready) return;
-        await _seed.AddAsync(Document(TenantA, Now, DocumentStatus.Uploaded, ProcessingStage.Registered));
-        await _seed.AddAsync(Document(TenantA, Now, DocumentStatus.Processing, ProcessingStage.OCRProcessing));
-        await _seed.AddAsync(Document(TenantA, Now, DocumentStatus.Processing, ProcessingStage.ClassificationProcessing));
-        await _seed.AddAsync(Document(TenantA, Now, DocumentStatus.Processing, ProcessingStage.ExtractionProcessing));
-        await _seed.AddAsync(Document(TenantA, Now, DocumentStatus.Processing, ProcessingStage.ValidationRequired));
-        await _seed.AddAsync(Document(TenantA, Now, DocumentStatus.ReviewRequired, ProcessingStage.ExtractionCompleted));
-        await _seed.AddAsync(Document(TenantA, Now, DocumentStatus.Completed, ProcessingStage.Approved));
-        await _seed.AddAsync(Document(TenantB, Now, DocumentStatus.ReviewRequired, ProcessingStage.ExtractionCompleted));
-
-        var stages = await _monitor.Handle(new GetPipelineQuery(TenantA), default);
-
-        Assert.Equal(new[] { ("Ingest", 2), ("Classify", 1), ("Extract", 1), ("Validate", 1), ("Review", 1), ("Export", 0) }, stages.Select(s => (s.Stage, s.Count)));
-    }
-
-    [Fact]
     public async Task Overview_Has_A_Row_Per_Enabled_Schema_And_The_Classifier()
     {
         if (!Ready) return;

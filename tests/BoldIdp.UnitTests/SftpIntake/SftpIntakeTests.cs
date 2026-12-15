@@ -1,4 +1,5 @@
 using BoldIdp.Application;
+using BoldIdp.Application.Abstractions;
 using BoldIdp.Application.SftpIntake;
 using BoldIdp.Domain.SftpIntake;
 using BoldIdp.Infrastructure.EmailIntake;
@@ -28,6 +29,12 @@ public sealed class SftpIntakeTests
         public DateTimeOffset Now { get; set; } = new(2026, 11, 29, 10, 0, 0, TimeSpan.Zero);
 
         public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class NoSecrets : ISecretResolver
+    {
+        public Task<string> ResolveSecretAsync(Guid tenantId, string secretReference, CancellationToken cancellationToken = default) =>
+            Task.FromResult(secretReference);
     }
 
     private sealed class Tenancy : ITenantProvider
@@ -136,16 +143,26 @@ public sealed class SftpIntakeTests
         Microsoft.Extensions.Options.Options.Create(new SftpIntakeOptions { StabilitySeconds = 30, MaxFileSizeMb = 1 });
 
     private SftpIntakeProcessor Processor() =>
-        new(_sources, _ledger, _activity, _server, _protector, _ingestor, Options(), _clock, NullLogger<SftpIntakeProcessor>.Instance);
+        new(_sources, _ledger, _activity, _server, _protector, new NoSecrets(), _ingestor, Options(), _clock, NullLogger<SftpIntakeProcessor>.Instance);
 
     private SftpSourceService Service() =>
-        new(_sources, _ledger, _activity, _server, _protector, new Tenancy(), Options(), _clock, NullLogger<SftpSourceService>.Instance);
+        new(_sources, _ledger, _activity, _server, _protector, new NoSecrets(), new Tenancy(), Options(), _clock, NullLogger<SftpSourceService>.Instance);
 
     private static SftpSourceRequest Request(string afterImport = "Move", string? fingerprint = Fingerprint, string? failed = "/failed") => new()
     {
-        Name = "Vendor invoices", Host = "sftp.company.com", Port = 22, Username = "vendor", AuthMethod = "Password", Password = "pw",
-        HostKeyFingerprint = fingerprint, SourceFolder = "/incoming", AfterImport = afterImport, ProcessedFolder = "/processed", FailedFolder = failed,
-        PollIntervalMinutes = 5, Enabled = true
+        Name = "Vendor invoices",
+        Host = "sftp.company.com",
+        Port = 22,
+        Username = "vendor",
+        AuthMethod = "Password",
+        Password = "pw",
+        HostKeyFingerprint = fingerprint,
+        SourceFolder = "/incoming",
+        AfterImport = afterImport,
+        ProcessedFolder = "/processed",
+        FailedFolder = failed,
+        PollIntervalMinutes = 5,
+        Enabled = true
     };
 
     private async Task<SftpSource> CreateAsync(SftpSourceRequest request)
@@ -182,7 +199,11 @@ public sealed class SftpIntakeTests
     {
         var ex = await Assert.ThrowsAsync<SftpSourceValidationException>(() => Service().CreateAsync(Request() with
         {
-            Host = "sftp://x", Port = 70000, Password = null, ProcessedFolder = "/incoming", Name = "ab"
+            Host = "sftp://x",
+            Port = 70000,
+            Password = null,
+            ProcessedFolder = "/incoming",
+            Name = "ab"
         }));
         var fields = ex.Errors.Select(e => e.Field).ToArray();
         Assert.Contains("host", fields);

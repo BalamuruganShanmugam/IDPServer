@@ -21,10 +21,22 @@ public static class SchemaFieldMatcher
     /// <summary>Default abbreviations, applied per word after lower-casing. "#" is its own word.</summary>
     public static readonly IReadOnlyDictionary<string, string> DefaultAbbreviations = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["no"] = "number", ["num"] = "number", ["nbr"] = "number", ["#"] = "number",
-        ["amt"] = "amount", ["qty"] = "quantity", ["dt"] = "date",
-        ["inv"] = "invoice", ["ref"] = "reference", ["po"] = "purchaseorder", ["addr"] = "address", ["desc"] = "description",
-        ["tot"] = "total", ["bal"] = "balance", ["acct"] = "account", ["ph"] = "phone",
+        ["no"] = "number",
+        ["num"] = "number",
+        ["nbr"] = "number",
+        ["#"] = "number",
+        ["amt"] = "amount",
+        ["qty"] = "quantity",
+        ["dt"] = "date",
+        ["inv"] = "invoice",
+        ["ref"] = "reference",
+        ["po"] = "purchaseorder",
+        ["addr"] = "address",
+        ["desc"] = "description",
+        ["tot"] = "total",
+        ["bal"] = "balance",
+        ["acct"] = "account",
+        ["ph"] = "phone",
     };
 
     private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);

@@ -1,7 +1,6 @@
 using BoldIdp.UnitTests.Reviews.Audit;
 using BoldIdp.Application.Reviews.Assignment;
 using BoldIdp.Application.Reviews.Audit;
-using BoldIdp.Application.Reviews.Contracts;
 using BoldIdp.Application.Reviews.Authorization;
 using BoldIdp.Application.Reviews.Contracts;
 using BoldIdp.Application.Reviews.Creation;
@@ -142,7 +141,7 @@ public sealed class ReviewAssignmentRemediationTests
         public Task<ExtractionSchema?> GetSchemaAsync(string documentType, CancellationToken ct)
         {
             Calls++;
-            return Task.FromResult(Current ?? new ExtractionSchema { DocumentType = documentType, Fields = Required.Select(n => new FieldDefinition { Name = n, Required = true }).ToList() });
+            return Task.FromResult<ExtractionSchema?>(Current ?? new ExtractionSchema { DocumentType = documentType, Fields = Required.Select(n => new FieldDefinition { Name = n, Required = true }).ToList() });
         }
     }
 
@@ -204,7 +203,7 @@ public sealed class ReviewAssignmentRemediationTests
         Assert.Equal(first.AssignedTo, second.AssignedTo);
         Assert.Equal(first.AssignedAt, second.AssignedAt);
         Assert.Equal(rvAfter, await Rv(r));
-        Assert.Single((await _audit.GetAuditHistoryAsync(r.TenantId, r.Id)).Where(a => a.EventType == nameof(ReviewAssigned)));
+        Assert.Single(await _audit.GetAuditHistoryAsync(r.TenantId, r.Id), a => a.EventType == nameof(ReviewAssigned));
     }
 
     [Fact]
@@ -218,7 +217,7 @@ public sealed class ReviewAssignmentRemediationTests
         var second = await Reassign(r, UserB, rv, corr: corr);
         Assert.Equal(first.PreviousReviewer, second.PreviousReviewer);
         Assert.Equal(first.NewReviewer, second.NewReviewer);
-        Assert.Single((await _audit.GetAuditHistoryAsync(r.TenantId, r.Id)).Where(a => a.EventType == nameof(ReviewReassigned)));
+        Assert.Single(await _audit.GetAuditHistoryAsync(r.TenantId, r.Id), a => a.EventType == nameof(ReviewReassigned));
     }
 
     [Fact]
@@ -230,8 +229,8 @@ public sealed class ReviewAssignmentRemediationTests
         {
             try { await Assign(r, u, rv); return true; } catch (ReviewConcurrencyException) { return false; }
         }));
-        Assert.Single(results.Where(x => x));
-        Assert.Single((await _audit.GetAuditHistoryAsync(r.TenantId, r.Id)).Where(a => a.EventType == nameof(ReviewAssigned)));
+        Assert.Single(results, x => x);
+        Assert.Single(await _audit.GetAuditHistoryAsync(r.TenantId, r.Id), a => a.EventType == nameof(ReviewAssigned));
     }
 
     [Fact]
@@ -245,8 +244,8 @@ public sealed class ReviewAssignmentRemediationTests
         {
             try { await Reassign(r, u, rv); return true; } catch (ReviewConcurrencyException) { return false; }
         }));
-        Assert.Single(results.Where(x => x));
-        Assert.Single((await _audit.GetAuditHistoryAsync(r.TenantId, r.Id)).Where(a => a.EventType == nameof(ReviewReassigned)));
+        Assert.Single(results, x => x);
+        Assert.Single(await _audit.GetAuditHistoryAsync(r.TenantId, r.Id), a => a.EventType == nameof(ReviewReassigned));
     }
 
     // ---- R2 assignment rules ----

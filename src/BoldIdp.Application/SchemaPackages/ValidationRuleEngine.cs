@@ -250,7 +250,8 @@ public static class ValidationRuleEngine
 
             if (calculated == decimal.MaxValue || Math.Abs(calculated - expected) > tolerance)
                 yield return Violation(rule, resultCell.FieldName, "rowFormula",
-                    $"{tablePath} (row {row}): {string.Join($" {op} ", leftNames)} should equal {result}.") with { SchemaPath = $"{tablePath}.{columns.First(c => string.Equals(c, result, StringComparison.OrdinalIgnoreCase))}", RowIndex = row };
+                    $"{tablePath} (row {row}): {string.Join($" {op} ", leftNames)} should equal {result}.") with
+                { SchemaPath = $"{tablePath}.{columns.First(c => string.Equals(c, result, StringComparison.OrdinalIgnoreCase))}", RowIndex = row };
         }
     }
 

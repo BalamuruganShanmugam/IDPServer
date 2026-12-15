@@ -438,7 +438,13 @@ public sealed class BackgroundDocumentProcessorTests
         await jobRepository.SaveAsync(new DocumentProcessingJob { JobId = jobId, DocumentId = id, Status = "Queued", CurrentStage = "Queued", CreatedAtUtc = DateTimeOffset.UtcNow });
         await legacyRepository.UpsertAsync(new DocumentContext(Guid.NewGuid(), fileName, contentType, content.Length, sourceSystem: "Capture", sourceDocumentType: hint, createdBy: "tester", displayFileName: fileName, version: 1, currentStage: ProcessingStage.Queued)
         {
-            Id = id, StoragePath = path, ContentBytes = Encoding.UTF8.GetBytes(content), Status = DocumentStatus.Processing, CurrentStage = ProcessingStage.Queued, UploadedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+            Id = id,
+            StoragePath = path,
+            ContentBytes = Encoding.UTF8.GetBytes(content),
+            Status = DocumentStatus.Processing,
+            CurrentStage = ProcessingStage.Queued,
+            UploadedAtUtc = DateTimeOffset.UtcNow,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
         });
         await processor.ProcessJobAsync(jobId, CancellationToken.None);
         return ((await legacyRepository.GetByIdAsync(id))!, spy, engine);
@@ -628,7 +634,13 @@ public sealed class BackgroundDocumentProcessorTests
             await Jobs.SaveAsync(new DocumentProcessingJob { JobId = jobId, DocumentId = documentId, Status = status, CurrentStage = status, CreatedAtUtc = DateTimeOffset.UtcNow });
             await Legacy.UpsertAsync(new DocumentContext(Guid.NewGuid(), "a.pdf", "application/pdf", content.Length, sourceSystem: "Capture", sourceDocumentType: "Invoice", createdBy: "tester", displayFileName: "a.pdf", version: 1, currentStage: ProcessingStage.Queued)
             {
-                Id = documentId, StoragePath = path, ContentBytes = Encoding.UTF8.GetBytes(content), Status = DocumentStatus.Processing, CurrentStage = ProcessingStage.Queued, UploadedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+                Id = documentId,
+                StoragePath = path,
+                ContentBytes = Encoding.UTF8.GetBytes(content),
+                Status = DocumentStatus.Processing,
+                CurrentStage = ProcessingStage.Queued,
+                UploadedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow
             });
             return (jobId, documentId);
         }
@@ -734,7 +746,13 @@ public sealed class BackgroundDocumentProcessorTests
         await jobs.SaveAsync(new DocumentProcessingJob { JobId = jobId, DocumentId = documentId, Status = "Queued", CurrentStage = "Queued", CreatedAtUtc = DateTimeOffset.UtcNow });
         await rig.Legacy.UpsertAsync(new DocumentContext(Guid.NewGuid(), "a.pdf", "application/pdf", content.Length, sourceSystem: "Capture", sourceDocumentType: "Invoice", createdBy: "tester", displayFileName: "a.pdf", version: 1, currentStage: ProcessingStage.Queued)
         {
-            Id = documentId, StoragePath = path, ContentBytes = Encoding.UTF8.GetBytes(content), Status = DocumentStatus.Processing, CurrentStage = ProcessingStage.Queued, UploadedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+            Id = documentId,
+            StoragePath = path,
+            ContentBytes = Encoding.UTF8.GetBytes(content),
+            Status = DocumentStatus.Processing,
+            CurrentStage = ProcessingStage.Queued,
+            UploadedAtUtc = DateTimeOffset.UtcNow,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
         });
         return (jobId, documentId);
     }

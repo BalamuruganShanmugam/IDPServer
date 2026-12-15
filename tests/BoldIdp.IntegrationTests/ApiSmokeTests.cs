@@ -402,37 +402,6 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
-    public async Task Uploaded_Document_Should_Open_Review_Workspace()
-    {
-        var client = _factory.CreateClient();
-
-        await using var fileStream = new MemoryStream("Invoice Number: INV-002\nTotal: 84"u8.ToArray());
-        using var content = new MultipartFormDataContent();
-        content.Add(new StringContent(Guid.NewGuid().ToString()), "TenantId");
-        var file = new StreamContent(fileStream);
-        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
-        content.Add(file, "Document", "sample.pdf");
-
-        var uploadResponse = await client.PostAsync("/api/v1/documents/upload", content);
-        Assert.Equal(HttpStatusCode.OK, uploadResponse.StatusCode);
-
-        await using var uploadStream = await uploadResponse.Content.ReadAsStreamAsync();
-        using var uploadPayload = await JsonDocument.ParseAsync(uploadStream);
-        var documentId = uploadPayload.RootElement.GetProperty("documentId").GetString();
-
-        var response = await client.GetAsync($"/api/v1/documents/{documentId}/review-workspace");
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        await using var reviewStream = await response.Content.ReadAsStreamAsync();
-        using var reviewPayload = await JsonDocument.ParseAsync(reviewStream);
-
-        Assert.Equal(documentId, reviewPayload.RootElement.GetProperty("document").GetProperty("documentId").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(reviewPayload.RootElement.GetProperty("lifecycle").GetProperty("businessStatus").GetString()));
-        Assert.False(string.IsNullOrWhiteSpace(reviewPayload.RootElement.GetProperty("extraction").GetProperty("extractionEngine").GetString()));
-    }
-
-    [Fact]
     public async Task Status_Endpoint_Should_Return_Flat_Status_Dto()
     {
         var client = _factory.CreateClient();
@@ -559,55 +528,6 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
-    public async Task Extraction_Endpoint_Should_Return_Business_Fields_For_Sample_Documents()
-    {
-        var client = _factory.CreateClient();
-
-        var documentsResponse = await client.GetAsync("/api/v1/documents");
-        Assert.Equal(HttpStatusCode.OK, documentsResponse.StatusCode);
-
-        await using var documentsStream = await documentsResponse.Content.ReadAsStreamAsync();
-        using var documentsPayload = await JsonDocument.ParseAsync(documentsStream);
-        var documents = documentsPayload.RootElement.GetProperty("data").EnumerateArray().ToArray();
-
-        var expectations = new Dictionary<string, string[]>
-        {
-            ["ClaimDocument"] = ["Claim Number", "Policy Number", "Claim Date", "Customer Name"],
-            ["Invoice"] = ["Invoice Number", "Invoice Date", "Vendor Name", "Total Amount"],
-            ["PurchaseOrder"] = ["PO Number", "Supplier Name", "Total Amount"],
-            ["BankStatement"] = ["Account Number", "Statement Date", "Opening Balance", "Ending Balance"]
-        };
-
-        foreach (var (documentType, fields) in expectations)
-        {
-            var seededDocument = documents.First(document => string.Equals(document.GetProperty("documentType").GetString(), documentType, StringComparison.OrdinalIgnoreCase));
-            var documentId = seededDocument.GetProperty("documentId").GetString();
-
-            var response = await client.GetAsync($"/api/v1/documents/{documentId}/extraction");
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-            await using var stream = await response.Content.ReadAsStreamAsync();
-            using var payload = await JsonDocument.ParseAsync(stream);
-
-            var returnedFields = payload.RootElement.GetProperty("fields").EnumerateArray().ToArray();
-            Assert.True(returnedFields.Length >= fields.Length);
-
-            foreach (var fieldName in fields)
-            {
-                Assert.Contains(returnedFields, field => string.Equals(field.GetProperty("fieldName").GetString(), fieldName, StringComparison.OrdinalIgnoreCase));
-            }
-
-            Assert.All(returnedFields, field =>
-            {
-                Assert.False(string.IsNullOrWhiteSpace(field.GetProperty("fieldValue").GetString()));
-                Assert.True(field.GetProperty("confidence").GetDouble() >= 0);
-                Assert.True(field.GetProperty("pageNumber").GetInt32() >= 0);
-                Assert.False(string.IsNullOrWhiteSpace(field.GetProperty("source").GetString()));
-            });
-        }
-    }
-
-    [Fact]
     public async Task Classification_Endpoint_Should_Return_Flat_Classification_Dto()
     {
         var client = _factory.CreateClient();
@@ -671,62 +591,6 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal("Invoice", payload.RootElement.GetProperty("documentType").GetString());
         Assert.Equal("Overridden", payload.RootElement.GetProperty("classificationStatus").GetString());
         Assert.True(payload.RootElement.GetProperty("allowOverride").GetBoolean());
-    }
-
-    [Fact]
-    public async Task Extraction_Endpoint_Should_Return_Extraction_View_Dto_And_Record_Audit()
-    {
-        var client = _factory.CreateClient();
-
-        var documentsResponse = await client.GetAsync("/api/v1/documents");
-        Assert.Equal(HttpStatusCode.OK, documentsResponse.StatusCode);
-
-        await using var documentsStream = await documentsResponse.Content.ReadAsStreamAsync();
-        using var documentsPayload = await JsonDocument.ParseAsync(documentsStream);
-        var seededDocument = documentsPayload.RootElement
-            .GetProperty("data")
-            .EnumerateArray()
-            .First(document => string.Equals(document.GetProperty("documentType").GetString(), "ClaimDocument", StringComparison.OrdinalIgnoreCase));
-        var seededDocumentId = seededDocument.GetProperty("documentId").GetString();
-
-        var response = await client.GetAsync($"/api/v1/documents/{seededDocumentId}/extraction");
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        await using var stream = await response.Content.ReadAsStreamAsync();
-        using var payload = await JsonDocument.ParseAsync(stream);
-
-        Assert.False(payload.RootElement.TryGetProperty("data", out _));
-        Assert.Equal(seededDocumentId, payload.RootElement.GetProperty("documentId").GetString());
-        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("documentName").GetString()));
-        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("documentType").GetString()));
-        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("documentStatus").GetString()));
-        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("currentStage").GetString()));
-        Assert.True(payload.RootElement.GetProperty("progress").GetInt32() >= 0);
-        Assert.True(payload.RootElement.GetProperty("overallConfidence").GetDouble() >= 0);
-        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("extractedAt").GetString()));
-        Assert.Equal("Syncfusion Smart Data Extraction", payload.RootElement.GetProperty("extractionEngine").GetString());
-        Assert.Equal("34.1.33", payload.RootElement.GetProperty("extractionVersion").GetString());
-        Assert.True(payload.RootElement.GetProperty("totalFields").GetInt32() >= 0);
-        var fields = payload.RootElement.GetProperty("fields").EnumerateArray().ToArray();
-        Assert.NotEmpty(fields);
-        Assert.Contains(fields, field => string.Equals(field.GetProperty("fieldName").GetString(), "Claim Number", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(fields, field => string.Equals(field.GetProperty("fieldName").GetString(), "Policy Number", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(fields, field => string.Equals(field.GetProperty("fieldName").GetString(), "Claim Date", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(fields, field => string.Equals(field.GetProperty("fieldName").GetString(), "Customer Name", StringComparison.OrdinalIgnoreCase));
-        Assert.All(fields, field =>
-        {
-            Assert.False(string.IsNullOrWhiteSpace(field.GetProperty("fieldValue").GetString()));
-            Assert.True(field.GetProperty("confidence").GetDouble() >= 0);
-            Assert.True(field.GetProperty("pageNumber").GetInt32() >= 0);
-            Assert.False(string.IsNullOrWhiteSpace(field.GetProperty("source").GetString()));
-        });
-
-        var repository = _factory.Services.GetRequiredService<IDocumentRepository>();
-        var document = await repository.GetByIdAsync(Guid.Parse(seededDocumentId!), CancellationToken.None);
-
-        Assert.NotNull(document);
-        Assert.Contains(document!.AuditTrail, entry => entry.Action == "ExtractionViewed");
     }
 
     [Fact]

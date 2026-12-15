@@ -160,7 +160,7 @@ public sealed class OneDriveService : IOneDriveService
         {
             await using var sourceStream = await client.Drives[options.DriveId].Items[item.Id!].Content.GetAsync(cancellationToken: cancellationToken);
             await using var targetStream = File.Create(localFile);
-            await sourceStream.CopyToAsync(targetStream, cancellationToken);
+            await sourceStream!.CopyToAsync(targetStream, cancellationToken);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
         {

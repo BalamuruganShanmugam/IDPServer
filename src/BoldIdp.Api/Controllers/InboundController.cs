@@ -95,13 +95,14 @@ public sealed class InboundController : ControllerBase
         return Write(result);
     }
 
-    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)] 
-    public sealed class EnableRequestBufferingAttribute : Attribute, IAsyncResourceFilter 
-    { 
-        public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next) 
-        { context.HttpContext.Request.EnableBuffering(); 
-            await next(); 
-        } 
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+    public sealed class EnableRequestBufferingAttribute : Attribute, IAsyncResourceFilter
+    {
+        public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
+        {
+            context.HttpContext.Request.EnableBuffering();
+            await next();
+        }
     }
 
     [HttpGet("{sourceId}/documents/{documentId:guid}", Name = "InboundDocumentStatus")]

@@ -15,6 +15,24 @@ python .agent/tools/harness.py gate run --lane inner    # gated evidence
 python .agent/tools/task.py status | pick | done
 ```
 
+### Gates (`.agent/harness.yaml`)
+
+Gates run in id order. A run stops at the first failing blocking gate unless you pass `--keep-going`.
+
+| Lane | Gate | Command | Passes when |
+|---|---|---|---|
+| inner | `00-restore` | `dotnet restore BoldIdp.Server.sln` | exit 0 |
+| inner | `01-build` | `dotnet build ... --no-restore -warnaserror` | 0 errors |
+| inner | `02-lint` | `dotnet format ... --verify-no-changes` | exit 0 |
+| inner | `03-test` | `dotnet test ... --logger trx` | tests > 0, failed 0 |
+| inner | `04-harness-verify` | `harness.py verify` | exit 0 |
+| inner | `07-vulnerable-packages` | `scripts/check-vulnerable-packages.sh` | no vulnerable package, direct or transitive |
+| outer | `05-docker-build` | `docker build -t bold-idp-server:harness .` | exit 0 |
+| outer | `06-image-smoke` | `scripts/check-image-smoke.sh` | `/health/live` and `/health/ready` return 200 |
+
+Full verification: `python3 .agent/tools/harness.py gate run --lane all --scope full --task T-xxx`.
+A gate that cannot run is `NOT RUN`, never PASS. When a gate fails, stop and ask the user (policy: gate-failure-ask-user).
+
 ## 2. The 4 source-of-truth files (open only when needed)
 
 | When | File |
@@ -54,3 +72,14 @@ If a task touches one or two projects (e.g. `BoldIdp.Api`), list impacted files 
 ## 7. Never invent scope
 
 Same rule as before. If the task is bigger than you thought, emit a new task and stop.
+
+## Naming & PR Standard
+
+Restates `AGENTS.md` rule 10 (policy: `.agent/policies/branch-and-pr.md`). No new rules.
+
+- Branch `IDP-<ID>`. In a Bold Create workspace the preset branch is used instead; see the policy.
+- Commit `<ID>: <summary>`.
+- PR title `Bug(<ID>):` / `Feature(<ID>):`.
+- PR body = `.agent/pr-templates/bug.md` or `.agent/pr-templates/feature.md`, as-is.
+- `<ID>` = ADO work item id or tracking issue (digits).
+- Create PRs with the cloud agent's built-in integration.

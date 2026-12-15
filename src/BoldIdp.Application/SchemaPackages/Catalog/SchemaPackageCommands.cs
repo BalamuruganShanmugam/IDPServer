@@ -1380,7 +1380,7 @@ public sealed class DuplicatePackageAdvancedCommandHandler : IRequestHandler<Dup
         try { await _packages.AddAsync(copy, ct); }
         catch (DuplicatePackageNameException) { return SchemaPackageResult.Fail(SchemaPackageOutcome.Conflict, $"A package named '{name}' already exists."); }
         PackageRules.AuditDuplicated(_logger, _context, source.PackageId.Value, copy.PackageId.Value, name, now);
-            PackageRules.AuditClassifier(_logger, _context, copy.PackageId.Value, "Duplicated", now);
+        PackageRules.AuditClassifier(_logger, _context, copy.PackageId.Value, "Duplicated", now);
         return SchemaPackageResult.Ok(SchemaPackageMapper.ToDetail(new SchemaPackageRecord(copy), request.CanManage));
     }
 }

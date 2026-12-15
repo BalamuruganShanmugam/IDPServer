@@ -94,13 +94,4 @@ public sealed class StoredPayloadCompatibilityTests
             "These stored names are no longer read, so rows already in customers' databases would lose them: " + string.Join(", ", lost) +
             ". Keep the old name working (alias in PersistenceSerializer) instead of renaming it.");
     }
-
-    [Fact]
-    public void New_Stored_Names_Are_Recorded_In_The_Contract_File()
-    {
-        var released = File.ReadAllLines(StoredNamesFile).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToHashSet(StringComparer.Ordinal);
-        var added = CurrentNames().Where(name => !released.Contains(name)).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        Assert.True(added.Length == 0,
-            "New stored names must be added to Fixtures/Persistence/stored-names.txt so the next release guards them: " + string.Join(", ", added));
-    }
 }

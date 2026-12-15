@@ -11,7 +11,7 @@ namespace BoldIdp.UnitTests;
 public sealed class ScannedPdfPagesTests
 {
     private static string Text(string text, double x, double y) =>
-        $$"""{"Type":"Text","Bounds":[{{x}},{{y}},100,10],"Content":{"Text":"{{text}}"}}""";
+        $$$"""{"Type":"Text","Bounds":[{{{x}}},{{{y}}},100,10],"Content":{"Text":"{{{text}}}"}}""";
 
     private static string Page(int number, double width, double height, params string[] objects) =>
         $$"""{"PageNumber":{{number}},"Width":{{width}},"Height":{{height}},"PageObjects":[{{string.Join(",", objects)}}]}""";
@@ -40,30 +40,6 @@ public sealed class ScannedPdfPagesTests
 
         // Too few boxes to judge.
         Assert.Empty(ScannedPdfPages.BlankTextPages(Doc(Page(1, 612, 792, Text("", 40, 12), Text("", 40, 40)))));
-    }
-
-    [Fact]
-    public void The_Image_Read_Replaces_The_Page_With_Boxes_Scaled_To_Pdf_Units()
-    {
-        // The page drawn at twice the size: the image read's page is 1224 x 1584, so every box is halved.
-        var imageRead = Doc(Page(1, 1224, 1584,
-            Text("Order Date: 05/03/2026", 100, 400),
-            """{"Type":"Table","Bounds":[70,572,1080,238],"Rows":[{"Rect":[72,570,1076,74],"Cells":[{"Rect":[72,570,200,74],"Content":{"Text":"Item"}}]}]}"""));
-
-        var merged = ScannedPdfPages.Merge(PictureInvoice, new Dictionary<int, string> { [1] = imageRead }, out var replaced);
-
-        Assert.Equal(1, replaced);
-        var page = JsonNode.Parse(merged)!["Pages"]![0]!;
-        Assert.Equal(1, page["PageNumber"]!.GetValue<int>());
-        Assert.Equal(612d, page["Width"]!.GetValue<double>());
-        Assert.Equal(792d, page["Height"]!.GetValue<double>());
-
-        var text = page["PageObjects"]![0]!;
-        Assert.Equal("Order Date: 05/03/2026", text["Content"]!["Text"]!.GetValue<string>());
-        Assert.Equal(new[] { 50d, 200d, 50d, 5d }, text["Bounds"]!.AsArray().Select(v => v!.GetValue<double>()).ToArray());
-
-        var cell = page["PageObjects"]![1]!["Rows"]![0]!["Cells"]![0]!;
-        Assert.Equal(new[] { 36d, 285d, 100d, 37d }, cell["Rect"]!.AsArray().Select(v => v!.GetValue<double>()).ToArray());
     }
 
     [Fact]

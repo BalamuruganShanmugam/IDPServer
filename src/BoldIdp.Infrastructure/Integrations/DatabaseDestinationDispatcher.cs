@@ -209,47 +209,47 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
                 switch (c.Kind)
                 {
                     case "manage":
-                    {
-                        var info = await InspectAsync(connection, tx, target, c.Table, ct);
-                        if (!info.Exists) return Fail($"Table {target.Schema}.{c.Table} does not exist.");
-                        if (!info.Managed) await MarkManagedAsync(connection, tx, target, c.Table, ct);
-                        done.Add($"Bold IDP now manages {target.Schema}.{c.Table}");
-                        break;
-                    }
+                        {
+                            var info = await InspectAsync(connection, tx, target, c.Table, ct);
+                            if (!info.Exists) return Fail($"Table {target.Schema}.{c.Table} does not exist.");
+                            if (!info.Managed) await MarkManagedAsync(connection, tx, target, c.Table, ct);
+                            done.Add($"Bold IDP now manages {target.Schema}.{c.Table}");
+                            break;
+                        }
 
                     case "renameTable":
-                    {
-                        var from = await InspectAsync(connection, tx, target, c.From!, ct);
-                        var to = await InspectAsync(connection, tx, target, c.To!, ct);
-                        if (!from.Exists && to.Exists) break; // already renamed by an earlier attempt of this save
-                        if (!from.Exists) return Fail($"Table {target.Schema}.{c.From} does not exist.");
-                        if (!from.Managed) return Fail($"Table {target.Schema}.{c.From} was not created by Bold IDP, so it is not renamed.");
-                        if (to.Exists) return Fail($"Table {target.Schema}.{c.To} already exists.");
-                        await ExecuteAsync(connection, tx, IsPostgres(target.DbType)
-                            ? $"ALTER TABLE {Qualify(target, c.From!)} RENAME TO {Quote(target.DbType, c.To!)}"
-                            : $"EXEC sp_rename N'{target.Schema}.{c.From}', N'{c.To}'", null, ct);
-                        done.Add($"renamed table {c.From} to {c.To}");
-                        break;
-                    }
+                        {
+                            var from = await InspectAsync(connection, tx, target, c.From!, ct);
+                            var to = await InspectAsync(connection, tx, target, c.To!, ct);
+                            if (!from.Exists && to.Exists) break; // already renamed by an earlier attempt of this save
+                            if (!from.Exists) return Fail($"Table {target.Schema}.{c.From} does not exist.");
+                            if (!from.Managed) return Fail($"Table {target.Schema}.{c.From} was not created by Bold IDP, so it is not renamed.");
+                            if (to.Exists) return Fail($"Table {target.Schema}.{c.To} already exists.");
+                            await ExecuteAsync(connection, tx, IsPostgres(target.DbType)
+                                ? $"ALTER TABLE {Qualify(target, c.From!)} RENAME TO {Quote(target.DbType, c.To!)}"
+                                : $"EXEC sp_rename N'{target.Schema}.{c.From}', N'{c.To}'", null, ct);
+                            done.Add($"renamed table {c.From} to {c.To}");
+                            break;
+                        }
 
                     case "renameColumn":
-                    {
-                        var info = await InspectAsync(connection, tx, target, c.Table, ct);
-                        if (!info.Exists) return Fail($"Table {target.Schema}.{c.Table} does not exist.");
-                        if (!info.Managed) return Fail($"Table {target.Schema}.{c.Table} was not created by Bold IDP, so its columns are not renamed.");
-                        var hasFrom = info.Columns.Any(x => x.Name.Equals(c.From, StringComparison.OrdinalIgnoreCase));
-                        var hasTo = info.Columns.Any(x => x.Name.Equals(c.To, StringComparison.OrdinalIgnoreCase));
-                        if (!hasFrom && hasTo) break; // already renamed
-                        if (!hasFrom) return Fail($"Column {c.From} is not in {target.Schema}.{c.Table}.");
-                        if (hasTo && !c.From!.Equals(c.To, StringComparison.OrdinalIgnoreCase)) return Fail($"Column {c.To} already exists in {target.Schema}.{c.Table}.");
-                        // The column as the table spells it (PostgreSQL names are case-sensitive).
-                        var actual = info.Columns.First(x => x.Name.Equals(c.From, StringComparison.OrdinalIgnoreCase)).Name;
-                        await ExecuteAsync(connection, tx, IsPostgres(target.DbType)
-                            ? $"ALTER TABLE {Qualify(target, c.Table)} RENAME COLUMN {Quote(target.DbType, actual)} TO {Quote(target.DbType, c.To!)}"
-                            : $"EXEC sp_rename N'{target.Schema}.{c.Table}.{actual}', N'{c.To}', N'COLUMN'", null, ct);
-                        done.Add($"renamed column {c.Table}.{c.From} to {c.To}");
-                        break;
-                    }
+                        {
+                            var info = await InspectAsync(connection, tx, target, c.Table, ct);
+                            if (!info.Exists) return Fail($"Table {target.Schema}.{c.Table} does not exist.");
+                            if (!info.Managed) return Fail($"Table {target.Schema}.{c.Table} was not created by Bold IDP, so its columns are not renamed.");
+                            var hasFrom = info.Columns.Any(x => x.Name.Equals(c.From, StringComparison.OrdinalIgnoreCase));
+                            var hasTo = info.Columns.Any(x => x.Name.Equals(c.To, StringComparison.OrdinalIgnoreCase));
+                            if (!hasFrom && hasTo) break; // already renamed
+                            if (!hasFrom) return Fail($"Column {c.From} is not in {target.Schema}.{c.Table}.");
+                            if (hasTo && !c.From!.Equals(c.To, StringComparison.OrdinalIgnoreCase)) return Fail($"Column {c.To} already exists in {target.Schema}.{c.Table}.");
+                            // The column as the table spells it (PostgreSQL names are case-sensitive).
+                            var actual = info.Columns.First(x => x.Name.Equals(c.From, StringComparison.OrdinalIgnoreCase)).Name;
+                            await ExecuteAsync(connection, tx, IsPostgres(target.DbType)
+                                ? $"ALTER TABLE {Qualify(target, c.Table)} RENAME COLUMN {Quote(target.DbType, actual)} TO {Quote(target.DbType, c.To!)}"
+                                : $"EXEC sp_rename N'{target.Schema}.{c.Table}.{actual}', N'{c.To}', N'COLUMN'", null, ct);
+                            done.Add($"renamed column {c.Table}.{c.From} to {c.To}");
+                            break;
+                        }
                 }
             }
 
@@ -585,14 +585,23 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
             if (idx > 0 && int.TryParse(host[(idx + 1)..], out var parsed)) { port = parsed; host = host[..idx]; }
             connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder
             {
-                Host = host, Port = port, Database = target.Database, Username = target.User, Password = password, Timeout = 10,
+                Host = host,
+                Port = port,
+                Database = target.Database,
+                Username = target.User,
+                Password = password,
+                Timeout = 10,
             }.ConnectionString);
         }
         else
         {
             var builder = new SqlConnectionStringBuilder
             {
-                DataSource = target.Server, InitialCatalog = target.Database, ConnectTimeout = 10, Encrypt = true, TrustServerCertificate = target.TrustServerCertificate,
+                DataSource = target.Server,
+                InitialCatalog = target.Database,
+                ConnectTimeout = 10,
+                Encrypt = true,
+                TrustServerCertificate = target.TrustServerCertificate,
             };
             if (target.IntegratedSecurity)
             {

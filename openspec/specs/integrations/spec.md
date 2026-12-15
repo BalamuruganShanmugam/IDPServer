@@ -1,5 +1,12 @@
 # Integrations (REQ-INTEGRATIONS-001)
 
+Spec format: leaf-v3
+Specification ID: S-009
+Domain: integrations
+Repository: server
+Work item: IDP-273473
+Status: IMPLEMENTED
+
 Source and destination connectors for Bold IDP. Authored against the requirement document at `docs/requirements/Integrations-Requirements.md`.
 
 ## Scope
@@ -73,3 +80,9 @@ Source and destination connectors for Bold IDP. Authored against the requirement
 - Customer-specific connector forks
 - Replacing the OCR or extraction engines
 - A generic ETL or arbitrary data-movement engine
+
+# Implementation Log
+
+| Date | Task | Work item | Type | What changed | Sections updated |
+|---|---|---|---|---|---|
+| 2026-12-14 | TASK-0002 | ADO 273473 | feature | Migrated to leaf-v3 header and added implementation log | Header, Implementation Log |
