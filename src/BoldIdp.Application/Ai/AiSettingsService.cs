@@ -75,14 +75,12 @@ public sealed class AiSettingsService
             throw new AiSettingsValidationException(new[] { new AiSettingsError("enabled", AiSettingsMessages.TestBeforeTurningOn) });
         }
 
-        var (maskingMode, maskingCategories, keepLastFour, maskingErrors) = ReadMasking(request, existing);
+        var (maskingMode, maskingErrors) = ReadMasking(request, existing);
         if (maskingErrors.Count > 0) throw new AiSettingsValidationException(maskingErrors);
 
         var keyChange = request.ClearApiKey ? "removed" : string.IsNullOrWhiteSpace(request.ApiKey) ? "unchanged" : "changed";
         var saved = candidate.Settings;
         saved.MaskingMode = maskingMode;
-        saved.MaskingCategories = maskingCategories;
-        saved.KeepLastFourDigits = keepLastFour;
         saved.Enabled = request.Enabled;
         saved.LastTestedAtUtc = existing.LastTestedAtUtc;
         saved.LastTestSucceeded = existing.LastTestSucceeded;
@@ -121,6 +119,40 @@ public sealed class AiSettingsService
         return response;
     }
 
+    /// <summary>
+    /// The models the provider offers, for the model dropdown, using the values in the request (saved or not) and the saved key when no
+    /// new key is given. The model itself is not checked, and nothing is saved or audited: the list is read-only.
+    /// </summary>
+    public async Task<AiModelListResult> ListModelsAsync(SaveAiSettingsRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var existing = await LoadAsync(cancellationToken);
+        var candidate = await BuildAsync(request, existing, requireComplete: true, cancellationToken);
+        var errors = candidate.Errors.Where(e => e.Field != "model").ToList();
+        if (errors.Count > 0)
+        {
+            throw new AiSettingsValidationException(errors);
+        }
+
+        if (candidate.Settings.Provider == AiProvider.AzureOpenAI)
+        {
+            return AiModelListResult.Fail("Azure uses your deployment name. Type it in Deployment; the model name is optional.");
+        }
+
+        var (connection, error) = await ResolveConnectionAsync(candidate.Settings, cancellationToken);
+        if (connection is null)
+        {
+            return AiModelListResult.Fail(error!);
+        }
+
+        if (candidate.NewPlainKey is { } plain)
+        {
+            connection = connection with { ApiKey = plain };
+        }
+
+        return await _client.ListModelsAsync(connection, cancellationToken);
+    }
+
     /// <summary>The connection to use for the tenant's saved settings, or null with the reason when the key cannot be read.</summary>
     public async Task<(AiConnection? Connection, string? Error)> ResolveConnectionAsync(TenantAiSettings settings, CancellationToken cancellationToken = default)
     {
@@ -146,36 +178,20 @@ public sealed class AiSettingsService
 
     private static AuditTarget AiAuditTarget { get; } = new("AI Settings", null, "AI");
 
-    /// <summary>The masking settings to save: the request's where given, otherwise the saved ones, checked.</summary>
-    private static (AiMaskingMode Mode, List<string> Categories, bool KeepLastFour, List<AiSettingsError> Errors) ReadMasking(SaveAiSettingsRequest request, TenantAiSettings existing)
+    /// <summary>The masking setting to save: the request's when given (On or Off), otherwise the saved one.</summary>
+    private static (AiMaskingMode Mode, List<AiSettingsError> Errors) ReadMasking(SaveAiSettingsRequest request, TenantAiSettings existing)
     {
-        var errors = new List<AiSettingsError>();
-        var mode = existing.MaskingMode;
-        if (request.Masking is not null
-            && (!Enum.TryParse(request.Masking.Trim(), ignoreCase: true, out mode) || !Enum.IsDefined(mode) || int.TryParse(request.Masking, out _)))
+        var saved = existing.MaskingMode == AiMaskingMode.Off ? AiMaskingMode.Off : AiMaskingMode.On;
+        if (request.Masking is null) return (saved, []);
+        return request.Masking.Trim().ToLowerInvariant() switch
         {
-            errors.Add(new("masking", AiSettingsMessages.InvalidMaskingMode));
-            mode = existing.MaskingMode;
-        }
-
-        var categories = new List<string>();
-        foreach (var name in request.MaskingCategories ?? existing.MaskingCategories)
-        {
-            var known = AiMaskingCategories.All.FirstOrDefault(c => string.Equals(c, name?.Trim(), StringComparison.OrdinalIgnoreCase));
-            if (known is null) errors.Add(new("maskingCategories", AiSettingsMessages.UnknownMaskingCategory(name ?? string.Empty)));
-            else if (!categories.Contains(known)) categories.Add(known);
-        }
-
-        if (mode == AiMaskingMode.Selected && categories.Count == 0) errors.Add(new("maskingCategories", AiSettingsMessages.ChooseMaskingCategory));
-        return (mode, categories, request.KeepLastFourDigits ?? existing.KeepLastFourDigits, errors);
+            "on" => (AiMaskingMode.On, []),
+            "off" => (AiMaskingMode.Off, []),
+            _ => (saved, [new AiSettingsError("masking", AiSettingsMessages.InvalidMaskingMode)]),
+        };
     }
 
-    private static string MaskingText(TenantAiSettings s) => s.MaskingMode switch
-    {
-        AiMaskingMode.Off => "Off",
-        AiMaskingMode.All => "All",
-        _ => $"Selected ({string.Join(", ", s.MaskingCategories)})",
-    } + (s.MaskingMode != AiMaskingMode.Off && s.KeepLastFourDigits ? ", last four digits kept" : string.Empty);
+    private static string MaskingText(TenantAiSettings s) => s.MaskingMode == AiMaskingMode.Off ? "Off" : "On (Sensitive fields)";
 
     private async Task<TenantAiSettings> LoadAsync(CancellationToken cancellationToken) =>
         await _settings.GetAsync(TenantId, cancellationToken) ?? TenantAiSettings.CreateDefault(TenantId);
@@ -375,8 +391,5 @@ public sealed class AiSettingsService
             ? new AiTestStatusDto(tested, s.LastTestSucceeded, s.LastTestMessage, currentFingerprint is not null && currentFingerprint == s.LastTestFingerprint)
             : null,
         AiProviderPresets.All.Select(AiProviderDto.From).ToArray(),
-        s.MaskingMode.ToString(),
-        s.MaskingCategories.ToArray(),
-        s.KeepLastFourDigits,
-        AiMaskingCategories.All);
+        s.MaskingMode == AiMaskingMode.Off ? "Off" : "On");
 }

@@ -19,110 +19,85 @@ namespace BoldIdp.UnitTests.Ai;
 
 public sealed class AiMaskingTests
 {
-    private static readonly AiMaskingPolicy All = new(AiMaskingMode.All, new HashSet<string>(), false);
+    private static AiSensitiveValue V(string field, string value) => new(field, value);
 
-    private static string Masked(string text, AiMaskingPolicy? policy = null, params string[] sensitive) =>
-        AiMasking.MaskText(text, policy ?? All, sensitive, new AiMask());
+    private static string Masked(string text, params AiSensitiveValue[] values) =>
+        AiMasking.MaskText(text, values.OrderByDescending(v => v.Value.Length).ToList(), new AiMask());
 
-    [Theory]
-    [InlineData("Card 4111 1111 1111 1111 expires", "Card [CARD_NUMBER#1: 16 digits] expires")]
-    [InlineData("IBAN GB82 WEST 1234 5698 7654 32", "IBAN [IBAN#1: 22 characters]")]
-    [InlineData("Aadhaar 2345 6789 0124", "Aadhaar [AADHAAR#1: 12 digits]")]
-    [InlineData("PAN ABCPE1234F", "PAN [PAN#1: 10 characters]")]
-    [InlineData("IFSC SBIN0001234", "IFSC [IFSC#1: 11 characters]")]
-    [InlineData("SWIFT/BIC: SBININBB", "SWIFT/BIC: [SWIFT_BIC#1: 8 characters]")]
-    [InlineData("SSN 123-45-6789", "SSN [SSN#1: 9 digits]")]
-    [InlineData("A/c No 123456789012", "A/c No [ACCOUNT_NUMBER#1: 12 digits]")]
-    [InlineData("Mail ravi.kumar@example.com today", "Mail [EMAIL#1: email address] today")]
-    [InlineData("Call +91 98765 43210", "Call [PHONE#1: 12 digits]")]
-    [InlineData("Phone: 044 2345 6789", "Phone: [PHONE#1: 11 digits]")]
-    [InlineData("Mobile 9876543210", "Mobile [PHONE#1: 10 digits]")]
-    public void Finds_each_kind_of_sensitive_value(string text, string expected) => Assert.Equal(expected, Masked(text));
+    [Fact]
+    public void Only_values_of_sensitive_fields_are_masked_named_after_their_field()
+    {
+        var text = "Holder Ravi Kumar A/c 1234-5678-9012 IFSC SBIN0001234 Invoice INV234 Total 2,750.00";
 
-    [Theory]
-    [InlineData("Invoice No INV234 Date 14/12/2026 Total 2,750.00")]
-    [InlineData("Order 4111111111111112")]           // fails the Luhn check
-    [InlineData("Ref 2345 6789 0125")]                // fails the Verhoeff check
-    [InlineData("IBAN GB82 WEST 1234 5698 7654 33")]  // fails mod 97
-    [InlineData("Order number 123456789012")]         // a long number without an account label
-    [InlineData("CUSTOMER SERVICE")]                  // eight capitals, but no SWIFT or BIC label
-    [InlineData("Quantity 1234567890")]               // ten digits, not a mobile number, no phone label
-    public void Leaves_ordinary_document_values_alone(string text) => Assert.Equal(text, Masked(text));
+        var masked = Masked(text, V("AccountHolder", "Ravi Kumar"), V("LineItems[2].Account No", "1234-5678-9012"));
+
+        Assert.Equal("Holder [ACCOUNT_HOLDER#1: 10 characters] A/c [ACCOUNT_NO#1: 12 digits] IFSC SBIN0001234 Invoice INV234 Total 2,750.00", masked);
+    }
 
     [Fact]
     public void The_same_value_gets_the_same_placeholder_and_answers_are_restored()
     {
         var mask = new AiMask();
-        var first = AiMasking.MaskText("A/c 123456789012 and 987654321098", All, [], mask);
-        var again = AiMasking.MaskText("Account 123456789012", All, [], mask);
+        var values = new[] { V("Pan", "ABCDE1234F") };
 
-        Assert.Equal("A/c [ACCOUNT_NUMBER#1: 12 digits] and [ACCOUNT_NUMBER#2: 12 digits]", first);
-        Assert.Equal("Account [ACCOUNT_NUMBER#1: 12 digits]", again);
-        Assert.Equal(2, mask.Count);
-        Assert.Equal("123456789012", mask.Unmask("[ACCOUNT_NUMBER#1: 12 digits]"));
-        Assert.Equal("123456789012", mask.Unmask("[ACCOUNT_NUMBER#1]"));
-        Assert.Equal("No 987654321098 here", mask.Unmask("No [ACCOUNT_NUMBER#2] here"));
-        Assert.Equal("[ACCOUNT_NUMBER#9]", mask.Unmask("[ACCOUNT_NUMBER#9]"));
-        Assert.Null(mask.Unmask(null));
+        var first = AiMasking.MaskText("PAN ABCDE1234F", values, mask);
+        var second = AiMasking.MaskText("again abcde1234f", values, mask);
+
+        Assert.Equal("PAN [PAN#1: 10 characters]", first);
+        Assert.Equal("again [PAN#2: 10 characters]", second);
+        Assert.Equal("ABCDE1234F", mask.Unmask("[PAN#1]"));
+        Assert.Equal("abcde1234f and ABCDE1234F", mask.Unmask("[PAN#2: 10 characters] and [PAN#1]"));
+        Assert.Equal("[OTHER#9]", mask.Unmask("[OTHER#9]"));
     }
 
     [Fact]
-    public void Last_four_digits_are_shown_only_when_allowed()
+    public void Off_or_no_sensitive_values_masks_nothing_and_short_values_are_left_alone()
     {
-        var keep = All with { KeepLastFour = true };
-        Assert.Equal("A/c [ACCOUNT_NUMBER#1: 12 digits, ends 9012]", Masked("A/c 123456789012", keep));
-        Assert.Equal("PAN [PAN#1: 10 characters]", Masked("PAN ABCPE1234F", keep));
-    }
+        AiTextEntry[] entries = [new("L1", 1, "Holder Ravi Kumar No 12", new AiBox(1, 0, 0, 10, 10, null, null), [])];
 
-    [Fact]
-    public void Selected_masks_only_the_chosen_kinds_and_off_masks_nothing()
-    {
-        var emailOnly = new AiMaskingPolicy(AiMaskingMode.Selected, new HashSet<string> { AiMaskingCategories.Email }, false);
-        Assert.Equal("[EMAIL#1: email address] PAN ABCPE1234F", Masked("a@b.com PAN ABCPE1234F", emailOnly));
-        Assert.Equal("a@b.com", Masked("a@b.com", AiMaskingPolicy.Off));
-    }
+        var (off, offMask) = AiMasking.Apply(entries, AiMaskingPolicy.Off, [V("AccountHolder", "Ravi Kumar")]);
+        var (none, _) = AiMasking.Apply(entries, AiMaskingPolicy.On, []);
+        var (on, onMask) = AiMasking.Apply(entries, AiMaskingPolicy.On, [V("AccountHolder", "Ravi Kumar"), V("Code", "12")]);
 
-    [Fact]
-    public void Values_of_sensitive_fields_are_masked_wherever_they_appear()
-    {
-        // Each spelling gets its own placeholder, so each is restored exactly as written.
-        Assert.Equal("Holder [SENSITIVE#1: 9 characters], to [SENSITIVE#2: 9 characters]", Masked("Holder Ravi Kumar, to RAVI KUMAR", null, "Ravi Kumar"));
-        Assert.Equal("Holder Ravi Kumar", Masked("Holder Ravi Kumar", new AiMaskingPolicy(AiMaskingMode.Selected, new HashSet<string> { AiMaskingCategories.Pan }, false), "Ravi Kumar"));
+        Assert.Same(entries, off);
+        Assert.Equal(0, offMask.Count);
+        Assert.Same(entries, none);
+        Assert.Equal("Holder [ACCOUNT_HOLDER#1: 10 characters] No 12", on.Single().Text);
+        Assert.Equal(1, onMask.Count);
     }
 
     [Fact]
     public void Masked_entries_keep_ids_and_boxes()
     {
-        var box = new AiBox(1, 1, 2, 3, 4, null, null);
-        var entries = new[] { new AiTextEntry("L1", 1, "PAN ABCPE1234F", box, [new AiWord(0, 3, box)]) };
+        var box = new AiBox(1, 10, 20, 30, 40, null, null);
+        AiTextEntry[] entries = [new("T1.R2.C3", 1, "Ravi Kumar", box, [new AiWord(0, 4, box)])];
 
-        var (masked, mask) = AiMasking.Apply(entries, All);
+        var (masked, _) = AiMasking.Apply(entries, AiMaskingPolicy.On, [V("Name", "Ravi Kumar")]);
 
-        Assert.Equal(("L1", "PAN [PAN#1: 10 characters]"), (masked[0].Id, masked[0].Text));
-        Assert.Same(box, masked[0].Box);
-        Assert.Empty(masked[0].Words);
-        Assert.Equal(1, mask.Count);
-        Assert.Same(entries, AiMasking.Apply(entries, AiMaskingPolicy.Off).Entries);
+        var entry = Assert.Single(masked);
+        Assert.Equal("T1.R2.C3", entry.Id);
+        Assert.Same(box, entry.Box);
+        Assert.Empty(entry.Words);
     }
 
     [Theory]
-    [InlineData("4111111111111111", true)]
-    [InlineData("4111111111111112", false)]
-    public void Luhn(string digits, bool valid) => Assert.Equal(valid, AiMasking.Luhn(digits));
+    [InlineData("AccountNumber", "ACCOUNT_NUMBER")]
+    [InlineData("Vendor.TaxId", "TAX_ID")]
+    [InlineData("LineItems[3].IBAN", "IBAN")]
+    [InlineData("Amount (2)", "AMOUNT")]
+    [InlineData("—", "SENSITIVE")]
+    public void Labels_come_from_the_field_name(string field, string label) => Assert.Equal(label, AiMasking.Label(field));
 
-    [Theory]
-    [InlineData("GB82WEST12345698765432", true)]
-    [InlineData("DE89370400440532013000", true)]
-    [InlineData("GB82WEST12345698765433", false)]
-    public void Iban(string iban, bool valid) => Assert.Equal(valid, AiMasking.IbanValid(iban));
-
-    [Theory]
-    [InlineData("234567890124", true)]
-    [InlineData("234567890125", false)]
-    public void Verhoeff(string digits, bool valid) => Assert.Equal(valid, AiMasking.Verhoeff(digits));
+    [Fact]
+    public void Saved_modes_other_than_off_read_as_on()
+    {
+        Assert.False(AiMaskingPolicy.From(null).IsOn);
+        Assert.False(AiMaskingPolicy.From(new TenantAiSettings { MaskingMode = AiMaskingMode.Off }).IsOn);
+        Assert.True(AiMaskingPolicy.From(new TenantAiSettings { MaskingMode = AiMaskingMode.On }).IsOn);
+        Assert.True(AiMaskingPolicy.From(new TenantAiSettings { MaskingMode = (AiMaskingMode)2 }).IsOn);
+    }
 }
 
-/// <summary>Masking and "Never send to AI" inside the extraction and classification calls.</summary>
 public sealed class AiMaskingFlowTests
 {
     private static readonly IReadOnlyList<OcrTextLine> Lines =
@@ -134,7 +109,7 @@ public sealed class AiMaskingFlowTests
 
     private static readonly SchemaDefinition Schema = new("Bank", "Bank Statement",
     [
-        new FieldDefinition("AccountNumber", FieldDataType.String, false, ["A/c No"], 1),
+        new FieldDefinition("AccountNumber", FieldDataType.String, false, ["A/c No"], 1) { Sensitive = true },
         new FieldDefinition("AccountHolder", FieldDataType.String, false, null, 2) { Sensitive = true },
     ]);
 
@@ -167,25 +142,26 @@ public sealed class AiMaskingFlowTests
     [Fact]
     public async Task Extraction_sends_placeholders_and_restores_the_real_value_before_grounding()
     {
-        await TurnOnAsync(AiMaskingMode.All);
-        var document = Document(new ExtractedField { Name = "AccountHolder", Value = "Ravi Kumar", Confidence = 0.95m });
+        await TurnOnAsync(AiMaskingMode.On);
+        var document = Document(new ExtractedField { Name = "AccountHolder", Value = "Ravi Kumar", Confidence = 0.95m },
+            new ExtractedField { Name = "AccountNumber", Value = "123456789012", Confidence = 0.40m });
         _client.Returns(AiCompletionResult.Ok("""{"f1":{"value":"[ACCOUNT_NUMBER#1]","source":"L2"}}""", 1, 1));
 
         var outcome = await new AiFieldExtractionService(_invoker).RunAsync(document, Schema, null, _ => Task.FromResult(Lines));
 
         var input = Assert.Single(_client.Calls).Request.Input;
         Assert.DoesNotContain("123456789012", input);
-        Assert.DoesNotContain("SBIN0001234", input);
         Assert.DoesNotContain("Ravi Kumar", input);
-        Assert.Contains("[L2] A/c No [ACCOUNT_NUMBER#1: 12 digits] IFSC [IFSC#1: 11 characters]", input);
-        Assert.Contains("[L3] Holder [SENSITIVE#1: 9 characters]", input);
+        // Only fields marked Sensitive are masked; the IFSC code is not a Sensitive field here.
+        Assert.Contains("[L2] A/c No [ACCOUNT_NUMBER#1: 12 digits] IFSC SBIN0001234", input);
+        Assert.Contains("[L3] Holder [ACCOUNT_HOLDER#1: 10 characters]", input);
         Assert.Equal(1, outcome.Filled);
         var field = Assert.Single(document.ExtractionResult!.DetailedFields, f => f.Name == "AccountNumber");
         Assert.Equal("123456789012", field.Value);
         Assert.Equal(0.95m, field.Confidence);
         var entry = Assert.Single(document.AuditTrail);
         Assert.Equal("on", entry.Metadata["masking"]);
-        Assert.Equal("3", entry.Metadata["maskedValues"]);
+        Assert.Equal("2", entry.Metadata["maskedValues"]);
     }
 
     [Fact]
@@ -212,9 +188,9 @@ public sealed class AiMaskingFlowTests
     }
 
     [Fact]
-    public async Task Classification_masks_the_text_and_leaves_never_send_types_out()
+    public async Task Classification_leaves_never_send_types_out()
     {
-        await TurnOnAsync(AiMaskingMode.All);
+        await TurnOnAsync(AiMaskingMode.On);
         _client.Returns(AiCompletionResult.Ok("""{"documentType":"Invoice"}""", 1, 1));
         var source = new NeverSendSource("Bank Statement");
         var text = new NormalizedExtractionResult("A/c No 123456789012\nTAX INVOICE", null, null, null, null);
@@ -223,7 +199,6 @@ public sealed class AiMaskingFlowTests
         await new AiDocumentClassifier(_invoker, source).ClassifyAsync(new DocumentContext(), rules, text);
 
         var request = Assert.Single(_client.Calls).Request;
-        Assert.DoesNotContain("123456789012", request.Input);
         Assert.DoesNotContain("- Bank Statement", request.Input);
         Assert.Contains("- Invoice", request.Input);
     }

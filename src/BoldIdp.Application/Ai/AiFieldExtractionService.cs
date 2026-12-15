@@ -429,13 +429,13 @@ public sealed class AiFieldExtractionService
     }
 
     /// <summary>Values the rules found for schema fields marked Sensitive (masked wherever they appear in the text).</summary>
-    public static IReadOnlyList<string> SensitiveValues(SchemaDefinition schema, IEnumerable<ExtractedField> fields)
+    public static IReadOnlyList<AiSensitiveValue> SensitiveValues(SchemaDefinition schema, IEnumerable<ExtractedField> fields)
     {
         var sensitive = SchemaFieldStructure.Flatten(schema.Fields).Where(f => f.Field.Sensitive).Select(f => f.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Table cells are stored per row ("LineItems[2].AccountNumber"); their schema path has no row mark.
         return sensitive.Count == 0 ? [] : fields
             .Where(f => !string.IsNullOrWhiteSpace(f.Value) && (sensitive.Contains(f.Name) || sensitive.Contains(AiTableExtraction.WithoutRowMarks(f.Name))))
-            .Select(f => f.Value).ToList();
+            .Select(f => new AiSensitiveValue(f.Name, f.Value)).ToList();
     }
 
     private static Dictionary<string, string> Metadata(string provider, string model, int requested, int filled, int rejected, string? message,

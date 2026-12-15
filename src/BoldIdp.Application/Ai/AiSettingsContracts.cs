@@ -7,7 +7,7 @@ namespace BoldIdp.Application.Ai;
 /// <see cref="ApiKey"/>: null or empty keeps the saved key; <c>env:NAME</c> points at a tenant Environment Variable; any other
 /// text is the key itself and is stored encrypted. <see cref="ClearApiKey"/> removes the saved key.
 /// <see cref="Enabled"/> is ignored by the test endpoint, and so are the masking settings: they do not change the connection.
-/// Masking: <see cref="Masking"/> is Off, All or Selected; null keeps the saved settings (as do null categories and keep-last-four).
+/// Masking: <see cref="Masking"/> is On or Off (On masks the values of fields marked Sensitive); null keeps the saved setting.
 /// </summary>
 public sealed record SaveAiSettingsRequest(
     bool Enabled,
@@ -17,9 +17,7 @@ public sealed record SaveAiSettingsRequest(
     string? Model,
     string? ApiKey,
     bool ClearApiKey = false,
-    string? Masking = null,
-    IReadOnlyList<string>? MaskingCategories = null,
-    bool? KeepLastFourDigits = null);
+    string? Masking = null);
 
 /// <summary>What the AI tab shows. The key itself is never returned; <see cref="ApiKeyReference"/> is the <c>env:NAME</c> text when one is used.</summary>
 public sealed record AiSettingsDto(
@@ -32,10 +30,7 @@ public sealed record AiSettingsDto(
     string? ApiKeyReference,
     AiTestStatusDto? LastTest,
     IReadOnlyList<AiProviderDto> Providers,
-    string Masking,
-    IReadOnlyList<string> MaskingCategories,
-    bool KeepLastFourDigits,
-    IReadOnlyList<string> AvailableMaskingCategories);
+    string Masking);
 
 /// <param name="MatchesCurrentSettings">True when the last test was for exactly the saved provider, URL, deployment, model and key.</param>
 public sealed record AiTestStatusDto(DateTimeOffset TestedAtUtc, bool Success, string Message, bool MatchesCurrentSettings);
@@ -85,10 +80,8 @@ public static class AiSettingsMessages
     public const string TestBeforeTurningOn = "Test the connection before turning AI on.";
     public const string KeyNotReadable = "The saved API key could not be read. Enter it again.";
     public const string AiOff = "AI is off.";
-    public const string InvalidMaskingMode = "Masking must be Off, All or Selected.";
-    public const string ChooseMaskingCategory = "Choose at least one kind of value to mask.";
+    public const string InvalidMaskingMode = "Masking must be On or Off.";
 
-    public static string UnknownMaskingCategory(string name) => $"Unknown kind of value to mask: {name}.";
 
     public static string VariableNotFound(string name) => $"Environment variable {name} was not found.";
 

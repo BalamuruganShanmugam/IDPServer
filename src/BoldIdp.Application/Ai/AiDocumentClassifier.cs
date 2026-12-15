@@ -63,7 +63,8 @@ public sealed class AiDocumentClassifier
         if (!NeedsAi(rules, options)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "The rules were confident.");
         if (!await _invoker.IsEnabledAsync(cancellationToken)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "AI is off.");
 
-        // FR-7: sensitive values are replaced before the text is sent (the answer is a type name, so nothing needs restoring).
+        // FR-7: masking covers fields marked Sensitive in a schema. The type, and so the schema, is what is being decided here, so no
+        // Sensitive values are known yet and the classification text is sent unmasked; a type marked "Never send to AI" is left out above.
         var policy = await _invoker.MaskingPolicyAsync(cancellationToken);
         var (masked, mask) = AiMasking.Apply(AiDocumentText.Build(null, normalized, document.OcrResult?.RawText), policy);
         var text = AiDocumentText.Render(masked);

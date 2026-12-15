@@ -300,46 +300,71 @@ public sealed class AiSettingsServiceTests
     }
 
     [Fact]
-    public async Task Masking_is_off_by_default_and_saved_without_a_new_test()
+    public async Task Masking_is_off_by_default_and_turned_on_without_a_new_test()
     {
         var initial = await _service.GetAsync();
         Assert.Equal("Off", initial.Masking);
-        Assert.Contains("Aadhaar", initial.AvailableMaskingCategories);
 
         await _service.TestAsync(OpenRouter(), Admin);
         await _service.SaveAsync(OpenRouter(enabled: true), Admin);
-        var dto = await _service.SaveAsync(OpenRouter(enabled: true, key: null) with { Masking = "Selected", MaskingCategories = ["pan", "Email"], KeepLastFourDigits = true }, Admin);
+        var dto = await _service.SaveAsync(OpenRouter(enabled: true, key: null) with { Masking = "on" }, Admin);
 
         Assert.True(dto.Enabled);
-        Assert.Equal("Selected", dto.Masking);
-        Assert.Equal(new[] { "Pan", "Email" }, dto.MaskingCategories);
-        Assert.True(dto.KeepLastFourDigits);
+        Assert.Equal("On", dto.Masking);
         var stored = await _repository.GetAsync(DefaultTenant.Id);
-        Assert.Equal(AiMaskingMode.Selected, stored!.MaskingMode);
-        Assert.Contains((await AuditAsync()), e => e.Details!.EndsWith("Masking: Selected (Pan, Email), last four digits kept", StringComparison.Ordinal));
+        Assert.Equal(AiMaskingMode.On, stored!.MaskingMode);
+        Assert.Contains((await AuditAsync()), e => e.Details!.EndsWith("Masking: On (Sensitive fields)", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task Masking_settings_are_kept_when_not_sent()
+    public async Task Masking_is_kept_when_not_sent()
     {
-        await _service.SaveAsync(OpenRouter() with { Masking = "All" }, Admin);
+        await _service.SaveAsync(OpenRouter() with { Masking = "On" }, Admin);
 
         var dto = await _service.SaveAsync(OpenRouter(), Admin);
 
-        Assert.Equal("All", dto.Masking);
+        Assert.Equal("On", dto.Masking);
     }
 
     [Theory]
-    [InlineData("Sometimes", null, AiSettingsMessages.InvalidMaskingMode)]
-    [InlineData("1", null, AiSettingsMessages.InvalidMaskingMode)]
-    [InlineData("Selected", null, AiSettingsMessages.ChooseMaskingCategory)]
-    [InlineData("Selected", "Passport", "Unknown kind of value to mask: Passport.")]
-    public async Task Bad_masking_settings_are_refused(string mode, string? category, string message)
+    [InlineData("Sometimes")]
+    [InlineData("1")]
+    [InlineData("All")]
+    [InlineData("Selected")]
+    public async Task Masking_other_than_on_or_off_is_refused(string mode)
     {
-        var ex = await Assert.ThrowsAsync<AiSettingsValidationException>(() =>
-            _service.SaveAsync(OpenRouter() with { Masking = mode, MaskingCategories = category is null ? [] : [category] }, Admin));
+        var ex = await Assert.ThrowsAsync<AiSettingsValidationException>(() => _service.SaveAsync(OpenRouter() with { Masking = mode }, Admin));
 
-        Assert.Contains(ex.Errors, e => e.Message == message);
+        Assert.Contains(ex.Errors, e => e.Field == "masking" && e.Message == AiSettingsMessages.InvalidMaskingMode);
+    }
+
+    [Fact]
+    public async Task Models_are_listed_with_the_new_key_without_saving_anything()
+    {
+        _client.ModelsReturn(AiModelListResult.Ok([new AiModelOption("openai/gpt-4o-mini", "GPT-4o mini")]));
+
+        var result = await _service.ListModelsAsync(OpenRouter(model: ""));
+
+        Assert.True(result.Success);
+        Assert.Equal("openai/gpt-4o-mini", Assert.Single(result.Models).Id);
+        var connection = Assert.Single(_client.ModelCalls);
+        Assert.Equal(Key, connection.ApiKey);
+        Assert.Null(await _repository.GetAsync(DefaultTenant.Id));
+        Assert.Empty(await AuditAsync());
+    }
+
+    [Fact]
+    public async Task Models_need_a_provider_and_url_but_not_a_model_and_azure_is_typed()
+    {
+        var ex = await Assert.ThrowsAsync<AiSettingsValidationException>(() => _service.ListModelsAsync(new SaveAiSettingsRequest(false, "Custom", null, null, null, null)));
+        Assert.Contains(ex.Errors, e => e.Field == "baseUrl");
+        Assert.DoesNotContain(ex.Errors, e => e.Field == "model");
+
+        var azure = await _service.ListModelsAsync(new SaveAiSettingsRequest(false, "AzureOpenAI", "https://contoso.openai.azure.com", "dep", null, Key));
+
+        Assert.False(azure.Success);
+        Assert.Contains("deployment", azure.Message);
+        Assert.Empty(_client.ModelCalls);
     }
 
     [Fact]

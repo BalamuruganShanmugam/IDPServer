@@ -255,6 +255,95 @@ public sealed class OpenAiCompatibleClient : IAiClient
         }
     }
 
+    /// <summary>Most a dropdown shows; OpenRouter alone lists several hundred.</summary>
+    public const int MaxModels = 1000;
+
+    // Model ids that are not chat models (embeddings, speech, images, moderation, legacy completions).
+    private static readonly string[] NotChat =
+        ["embed", "whisper", "tts", "dall-e", "moderation", "davinci", "babbage", "imagen", "image", "transcribe", "audio", "aqa", "veo"];
+
+    /// <summary>
+    /// GET <c>{base}/models</c>, OpenAI shape <c>{ data: [ { id, name? } ] }</c>. OpenRouter is asked only for models that support
+    /// structured outputs, which extraction needs. Gemini's <c>models/</c> prefix is removed. Non-chat models are left out; sorted by id.
+    /// </summary>
+    public async Task<AiModelListResult> ListModelsAsync(AiConnection connection, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (connection.Provider == AiProvider.AzureOpenAI)
+        {
+            return AiModelListResult.Fail("Azure uses your deployment name. Type it in Deployment; the model name is optional.");
+        }
+
+        var query = connection.Provider == AiProvider.OpenRouter ? "?supported_parameters=structured_outputs" : string.Empty;
+        if (!Uri.TryCreate(connection.BaseUrl.TrimEnd('/') + "/models" + query, UriKind.Absolute, out var url))
+        {
+            return AiModelListResult.Fail(AiSettingsMessages.InvalidServerUrl);
+        }
+
+        var client = _http.CreateClient(HttpClientName);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(_timeout);
+        using var message = new HttpRequestMessage(HttpMethod.Get, url);
+        if (connection.ApiKey.Length > 0)
+        {
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", connection.ApiKey);
+        }
+
+        HttpStatusCode status;
+        string text;
+        try
+        {
+            using var response = await client.SendAsync(message, timeout.Token);
+            status = response.StatusCode;
+            text = await response.Content.ReadAsStringAsync(timeout.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return AiModelListResult.Fail("Timed out.");
+        }
+        catch (HttpRequestException)
+        {
+            return AiModelListResult.Fail("Could not reach the AI service. Check the server URL.");
+        }
+
+        if ((int)status is < 200 or >= 300)
+        {
+            return status == HttpStatusCode.NotFound
+                ? AiModelListResult.Fail("This server cannot list its models. Type the model name.")
+                : AiModelListResult.Fail(ClientError(status, ProviderMessage(text, connection.ApiKey)).Message);
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            {
+                return AiModelListResult.Fail("The model list could not be read. Type the model name.");
+            }
+
+            var models = new Dictionary<string, AiModelOption>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in data.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.String) continue;
+                var id = idElement.GetString()!.Trim();
+                if (id.StartsWith("models/", StringComparison.Ordinal)) id = id["models/".Length..];
+                if (id.Length == 0 || id.Length > TenantAiSettings.MaxModelLength || id.Any(char.IsWhiteSpace)) continue;
+                var lower = id.ToLowerInvariant();
+                if (NotChat.Any(lower.Contains)) continue;
+                var name = item.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(n.GetString())
+                    ? n.GetString()!.Trim()
+                    : id;
+                models.TryAdd(id, new AiModelOption(id, name));
+            }
+
+            return AiModelListResult.Ok(models.Values.OrderBy(m => m.Id, StringComparer.OrdinalIgnoreCase).Take(MaxModels).ToList());
+        }
+        catch (JsonException)
+        {
+            return AiModelListResult.Fail("The model list could not be read. Type the model name.");
+        }
+    }
+
     private static AiCompletionResult ClientError(HttpStatusCode status, string? providerMessage)
     {
         var lower = providerMessage?.ToLowerInvariant() ?? string.Empty;

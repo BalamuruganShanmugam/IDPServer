@@ -266,6 +266,42 @@ public sealed class OpenAiCompatibleClientTests
     }
 
     [Fact]
+    public async Task OpenRouter_lists_only_models_with_structured_outputs()
+    {
+        _handler.Then(HttpStatusCode.OK, """{"data":[{"id":"openai/gpt-4o-mini","name":"OpenAI: GPT-4o-mini"},{"id":"anthropic/claude-x","name":"Claude X"},{"id":"openai/text-embedding-3-small"}]}""");
+        var connection = new AiConnection(AiProvider.OpenRouter, "https://openrouter.ai/api/v1/", "", "", Key);
+
+        var result = await Client().ListModelsAsync(connection);
+
+        Assert.True(result.Success);
+        Assert.Equal(new[] { "anthropic/claude-x", "openai/gpt-4o-mini" }, result.Models.Select(m => m.Id).ToArray());
+        Assert.Equal("OpenAI: GPT-4o-mini", result.Models[1].Name);
+        var (request, _) = Assert.Single(_handler.Sent);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("https://openrouter.ai/api/v1/models?supported_parameters=structured_outputs", request.RequestUri!.AbsoluteUri);
+        Assert.Equal(Key, request.Headers.Authorization!.Parameter);
+    }
+
+    [Fact]
+    public async Task Gemini_model_names_lose_their_prefix_and_failures_are_one_message()
+    {
+        _handler.Then(HttpStatusCode.OK, """{"object":"list","data":[{"id":"models/gemini-2.5-flash"},{"id":"models/text-embedding-004"}]}""");
+        _handler.Then(HttpStatusCode.Unauthorized, """{"error":{"message":"bad key"}}""");
+        _handler.Then(HttpStatusCode.NotFound, "");
+        var gemini = new AiConnection(AiProvider.Gemini, "https://generativelanguage.googleapis.com/v1beta/openai", "", "", Key);
+
+        var listed = await Client().ListModelsAsync(gemini);
+        var unauthorized = await Client().ListModelsAsync(gemini);
+        var notListed = await Client().ListModelsAsync(gemini with { Provider = AiProvider.Custom });
+
+        Assert.Equal("gemini-2.5-flash", Assert.Single(listed.Models).Id);
+        Assert.Equal("https://generativelanguage.googleapis.com/v1beta/openai/models", _handler.Sent[0].Request.RequestUri!.AbsoluteUri);
+        Assert.False(unauthorized.Success);
+        Assert.Equal("Invalid API key.", unauthorized.Message);
+        Assert.Equal("This server cannot list its models. Type the model name.", notListed.Message);
+    }
+
+    [Fact]
     public async Task Azure_without_a_deployment_is_not_called()
     {
         var azure = new AiConnection(AiProvider.AzureOpenAI, "https://contoso.openai.azure.com", "", "m", Key);
