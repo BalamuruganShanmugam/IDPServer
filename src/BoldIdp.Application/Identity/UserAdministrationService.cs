@@ -21,6 +21,7 @@ public sealed class UserAdministrationService
     private readonly IOptions<IdentitySettings> _settings;
     private readonly TimeProvider _clock;
     private readonly ILogger<UserAdministrationService> _logger;
+    private readonly AuthenticationCache? _authenticationCache;
 
     public UserAdministrationService(
         ITenantUserRepository users,
@@ -33,8 +34,10 @@ public sealed class UserAdministrationService
         ITenantProvider tenant,
         IOptions<IdentitySettings> settings,
         TimeProvider clock,
-        ILogger<UserAdministrationService> logger)
+        ILogger<UserAdministrationService> logger,
+        AuthenticationCache? authenticationCache = null)
     {
+        _authenticationCache = authenticationCache;
         _users = users;
         _sessions = sessions;
         _tokens = tokens;
@@ -87,6 +90,7 @@ public sealed class UserAdministrationService
         var token = _tokens.Create();
         user.IssueInvitation(token.Hash, now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
 
         await _audit.WriteAsync(AdminAuditActions.UserCreated, actor, AuditTarget.ForUser(user), null, cancellationToken);
         var names = await SchemaNamesAsync(cancellationToken);
@@ -165,9 +169,12 @@ public sealed class UserAdministrationService
         }
 
         await _users.SaveAsync(user, cancellationToken);
+
+        _authenticationCache?.Clear();
         if (wantDisabled)
         {
             await _sessions.RevokeAllForUserAsync(user.Id, cancellationToken);
+            _authenticationCache?.Clear();
         }
 
         var target = AuditTarget.ForUser(user);
@@ -221,7 +228,9 @@ public sealed class UserAdministrationService
 
         user.Disable(now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         await _sessions.RevokeAllForUserAsync(user.Id, cancellationToken);
+        _authenticationCache?.Clear();
         await _audit.WriteAsync(AdminAuditActions.UserDisabled, actor, AuditTarget.ForUser(user), null, cancellationToken);
         return UserDto.From(user, now, actor.UserId);
     }
@@ -234,6 +243,7 @@ public sealed class UserAdministrationService
 
         user.Enable(now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         await _audit.WriteAsync(AdminAuditActions.UserEnabled, actor, AuditTarget.ForUser(user), null, cancellationToken);
         return UserDto.From(user, now, actor.UserId);
     }
@@ -252,6 +262,7 @@ public sealed class UserAdministrationService
         var token = _tokens.Create();
         user.IssueInvitation(token.Hash, now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         var delivery = await SendInvitationAsync(user, token.Token, actor, cancellationToken);
         await _audit.WriteAsync(AdminAuditActions.InvitationResent, actor, AuditTarget.ForUser(user), user.Email, cancellationToken);
         return UserDto.From(user, now, actor.UserId) with { InvitationDelivery = delivery.ToString() };
@@ -275,6 +286,7 @@ public sealed class UserAdministrationService
         var token = _tokens.Create();
         user.IssueInvitation(token.Hash, now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         await _audit.WriteAsync(AdminAuditActions.InvitationResent, actor, AuditTarget.ForUser(user), $"{user.Email} (link copied)", cancellationToken);
         return new InvitationLinkDto(InvitationEmailComposer.AcceptUrl(_settings.Value.EffectiveInvitationBaseUrl, token.Token), user.InvitationExpiresOn!.Value);
     }
@@ -316,6 +328,7 @@ public sealed class UserAdministrationService
         var token = _tokens.Create();
         user.IssuePasswordReset(token.Hash, now, UserRules.AdminPasswordResetLifetime);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         await _audit.WriteAsync(AdminAuditActions.PasswordResetByAdmin, actor, AuditTarget.ForUser(user), $"{user.Email} ({how})", cancellationToken);
         return (user, InvitationEmailComposer.PasswordResetUrl(_settings.Value.EffectiveInvitationBaseUrl, token.Token));
     }
@@ -340,7 +353,9 @@ public sealed class UserAdministrationService
         await _audit.WriteAsync(AdminAuditActions.UserDeleted, actor, AuditTarget.ForUser(user), null, cancellationToken);
         user.MarkDeleted(now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         await _sessions.RevokeAllForUserAsync(user.Id, cancellationToken);
+        _authenticationCache?.Clear();
     }
 
     private async Task<TenantUser> RequireAsync(Guid id, CancellationToken cancellationToken) =>

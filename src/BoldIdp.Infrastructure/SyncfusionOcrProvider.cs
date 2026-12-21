@@ -44,6 +44,9 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
         ("GIF", [0x47, 0x49, 0x46, 0x38])
     ];
 
+    /// <summary>A scanned PDF with more pages than this is not OCR'd: OCR time grows with every page.</summary>
+    private const int MaxScannedPdfPages = 50;
+
     private readonly OcrOptions _options;
     private readonly ILogger<SyncfusionOcrProvider> _logger;
 
@@ -63,12 +66,13 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
             throw Fail(document, "The document has no content to read.");
         }
 
-        if (IsPdf(document.ContentBytes))
+        // A PDF with a text layer is read from that layer (PdfTextLayerReader); only a scanned PDF (no text layer) is OCR'd.
+        if (IsPdf(document.ContentBytes) && PdfTextLayerReader.Read(document.ContentBytes, _logger).Count > 0)
         {
-            throw Fail(document, "OCR of PDF pages is not available here (it needs page rendering); the data extractor handles PDF text and scans.");
+            throw Fail(document, "The PDF has a text layer, so it is read from that layer and not OCR'd.");
         }
 
-        if (!IsRasterImage(document.ContentBytes))
+        if (!IsPdf(document.ContentBytes) && !IsRasterImage(document.ContentBytes))
         {
             throw Fail(document, "The content is not a supported image (PNG, JPEG, TIFF, BMP or GIF).");
         }
@@ -84,7 +88,31 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
             using var processor = new OCRProcessor { TessDataPath = tessData };
             processor.Settings.Language = _options.Language;
             using var input = new MemoryStream(document.ContentBytes, writable: false);
-            var text = processor.PerformOCR(input, tessData, out OCRLayoutResult layout) ?? string.Empty;
+            string text;
+            OCRLayoutResult layout;
+            if (IsPdf(document.ContentBytes))
+            {
+                // A scanned PDF: the engine reads the page images and reports boxes on its own page rectangle (see ReadLines).
+                var pdf = new Syncfusion.Pdf.Parsing.PdfLoadedDocument(input);
+                try
+                {
+                    if (pdf.Pages.Count > MaxScannedPdfPages)
+                    {
+                        throw Fail(document, $"The scanned PDF has more than {MaxScannedPdfPages} pages, so it is not OCR'd.");
+                    }
+
+                    text = processor.PerformOCR(pdf, tessData, out layout) ?? string.Empty;
+                }
+                finally
+                {
+                    pdf.Close(true);
+                }
+            }
+            else
+            {
+                text = processor.PerformOCR(input, tessData, out layout) ?? string.Empty;
+            }
+
             var words = layout?.Pages.Cast<Page>().Sum(page => page.Lines.Cast<Line>().Sum(line => line.Words.Count)) ?? 0;
 
             var lines = ReadLines(layout, ImageSize(document.ContentBytes));
@@ -152,6 +180,7 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
     /// </summary>
     private IReadOnlyList<OcrTextLine> ReadLines(OCRLayoutResult? layout, (decimal Width, decimal Height)? imageSize)
     {
+        var pageSizes = new Dictionary<int, (decimal Width, decimal Height)>();
         var raw = new List<(int Page, string Text, (decimal A, decimal B, decimal C, decimal D) Box, List<(string Text, (decimal A, decimal B, decimal C, decimal D) Box)> Words)>();
         if (layout?.Pages is null)
         {
@@ -160,10 +189,17 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
 
         try
         {
+            // The engine may enlarge the image before reading it (a 1600 x 3200 receipt came back on a 2600 x 5200 page): boxes are in the
+            // page rectangle the layout reports, not in the pixels of the file.
             var pageNumber = 0;
             foreach (var page in layout.Pages.Cast<Page>())
             {
                 pageNumber++;
+                if (ReadBox(page) is { Width: > 0, Height: > 0 } pageBox)
+                {
+                    pageSizes[pageNumber] = (pageBox.Width, pageBox.Height);
+                }
+
                 foreach (var line in page.Lines.Cast<Line>())
                 {
                     var words = line.Words.Cast<object>().Select(w => (Text: ReadText(w), Box: ReadBox(w))).ToList();
@@ -214,7 +250,8 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
                     .Where(w => w.W > 0 && w.H > 0)
                     .Select(w => new OcrTextWord(w.Text, w.A, w.B, w.W, w.H))
                     .ToList();
-                result.Add(new OcrTextLine(page, text, a, b, width, height, imageSize?.Width, imageSize?.Height, words.Count > 0 ? words : null));
+                var size = pageSizes.TryGetValue(page, out var pageSize) ? pageSize : imageSize;
+                result.Add(new OcrTextLine(page, text, a, b, width, height, size?.Width, size?.Height, words.Count > 0 ? words : null));
             }
         }
 

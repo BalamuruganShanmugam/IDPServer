@@ -53,7 +53,7 @@ public sealed class ReviewAuthorizationTests
     [Fact]
     public async Task Matrix_Every_Operation_Maps_To_A_Registered_Policy()
     {
-        Assert.Equal(12, ReviewEndpointPermissions.Required.Count);
+        Assert.Equal(13, ReviewEndpointPermissions.Required.Count);
         foreach (var (_, permission) in ReviewEndpointPermissions.Required)
         {
             Assert.Contains(permission, ReviewPermissions.All);
@@ -72,6 +72,7 @@ public sealed class ReviewAuthorizationTests
     [InlineData("rejectReview", "Review.Work")]
     [InlineData("assignReview", "Review.Assign")]
     [InlineData("reassignReview", "Review.Assign")]
+    [InlineData("getAssignableReviewers", "Review.Assign")]
     [InlineData("getReviewAudit", "Review.Audit.Read")]
     public void Matrix_Matches_Spec_Section_10(string operation, string permission) =>
         Assert.Equal(permission, ReviewEndpointPermissions.Required[operation]);
@@ -281,14 +282,15 @@ public sealed class ReviewValidatorTests
     }
 
     [Fact]
-    public void Reject_Reason_And_Notes_Required_With_Limits()
+    public void Reject_Reason_Required_Notes_Optional_With_Limits()
     {
         var v = new RejectReviewRequestValidator();
-        Assert.True(v.Validate(new RejectReviewRequest(new string('r', 100), new string('n', 2000), false, Rv)).IsValid);
-        Assert.False(v.Validate(new RejectReviewRequest(null, "n", false, Rv)).IsValid);
-        Assert.False(v.Validate(new RejectReviewRequest("r", "", false, Rv)).IsValid);
-        Assert.False(v.Validate(new RejectReviewRequest(new string('r', 101), "n", false, Rv)).IsValid);
-        Assert.False(v.Validate(new RejectReviewRequest("r", new string('n', 2001), false, Rv)).IsValid);
+        Assert.True(v.Validate(new RejectReviewRequest(new string('r', 100), new string('n', 2000), Rv)).IsValid);
+        Assert.False(v.Validate(new RejectReviewRequest(null, "n", Rv)).IsValid);
+        Assert.True(v.Validate(new RejectReviewRequest("r", "", Rv)).IsValid); // comments are optional
+        Assert.True(v.Validate(new RejectReviewRequest("r", null, Rv)).IsValid);
+        Assert.False(v.Validate(new RejectReviewRequest(new string('r', 101), "n", Rv)).IsValid);
+        Assert.False(v.Validate(new RejectReviewRequest("r", new string('n', 2001), Rv)).IsValid);
     }
 
     [Fact]
@@ -320,7 +322,7 @@ public sealed class ReviewValidatorTests
     [Fact]
     public void Violations_Become_A_400_With_Errors()
     {
-        var result = new RejectReviewRequestValidator().Validate(new RejectReviewRequest(null, null, false, null));
+        var result = new RejectReviewRequestValidator().Validate(new RejectReviewRequest(null, null, null));
         var ex = Assert.Throws<ReviewRequestValidationException>(() => ReviewValidation.ThrowIfInvalid(result));
         Assert.True(ex.Errors.Count >= 3);
         Assert.Equal(400, ReviewProblemMapper.Map(ex, "/x", null).Status);

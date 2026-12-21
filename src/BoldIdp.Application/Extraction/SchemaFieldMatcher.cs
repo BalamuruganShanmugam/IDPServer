@@ -172,6 +172,58 @@ public static class SchemaFieldMatcher
         return result.Ambiguous;
     }
 
+    /// <summary>
+    /// A two-column table the extractor read as label/value pairs is the rows of a schema table when its first row (its header) names two of that
+    /// table's columns exactly, such as "Field | Value" for a table with columns Field and Value. The extractor gives no header marker, so the
+    /// schema decides. The header pair is removed; every later pair becomes two fields, the label under the first column and the value under the
+    /// second, in row order. A table whose first row matches no schema table is left as plain pairs. Returns how many rows were placed.
+    /// </summary>
+    public static int PlaceTableRows(List<ExtractedField> fields, SchemaDefinition schema, IReadOnlyDictionary<string, string>? abbreviations = null)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(schema);
+        var abbr = abbreviations ?? DefaultAbbreviations;
+        var tables = new List<(string Path, List<Target> Columns)>();
+        Collect(schema.Fields, null, [], tables, abbr);
+        var placed = 0;
+        foreach (var group in fields.Where(f => f.KeyValueTableId is not null).GroupBy(f => f.KeyValueTableId!).ToList())
+        {
+            var header = group.First();
+            var labelKey = Key(header.Name, abbr);
+            var valueKey = Key(header.Value, abbr);
+            var columns = tables.Select(t => (Label: t.Columns.SingleOrDefault(c => c.Key == labelKey), Value: t.Columns.SingleOrDefault(c => c.Key == valueKey)))
+                .FirstOrDefault(c => c.Label is not null && c.Value is not null && c.Label != c.Value);
+            if (columns.Label is null || columns.Value is null)
+            {
+                continue;
+            }
+
+            fields.Remove(header);
+            foreach (var pair in group.Skip(1))
+            {
+                var label = new ExtractedField
+                {
+                    Name = columns.Label.Path,
+                    Value = pair.Name,
+                    Confidence = pair.Confidence,
+                    PageNumber = pair.PageNumber,
+                    Source = pair.Source,
+                    LocationMetadata = pair.LabelLocationMetadata ?? pair.LocationMetadata,
+                    ConfidenceSource = pair.ConfidenceSource,
+                    SourceLabel = header.Name,
+                };
+                fields.Insert(fields.IndexOf(pair), label);
+                pair.SourceLabel = header.Value;
+                pair.Name = columns.Value.Path;
+                pair.LocationMetadata = pair.ValueLocationMetadata ?? pair.LocationMetadata;
+                pair.KeyValueTableId = null;
+                placed++;
+            }
+        }
+
+        return placed;
+    }
+
     private static readonly IReadOnlyDictionary<string, string> NoAbbreviations = new Dictionary<string, string>();
 
     private static string StripSpaces(string text) => string.Concat((text ?? string.Empty).Where(c => !char.IsWhiteSpace(c)));

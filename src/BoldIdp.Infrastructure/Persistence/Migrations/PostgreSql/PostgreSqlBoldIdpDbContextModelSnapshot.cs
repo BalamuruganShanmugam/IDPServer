@@ -18,7 +18,7 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.PostgreSql
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -1360,6 +1360,17 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.PostgreSql
                         .HasColumnType("integer")
                         .HasColumnName("issue_count");
 
+                    b.Property<string>("LastReleaseReason")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("last_release_reason");
+
+                    b.Property<long>("LockGeneration")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("lock_generation_counter");
+
                     b.Property<string>("Notes")
                         .HasColumnType("text")
                         .HasColumnName("notes");
@@ -1390,10 +1401,6 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.PostgreSql
                     b.Property<string>("RejectionReason")
                         .HasColumnType("text")
                         .HasColumnName("rejection_reason");
-
-                    b.Property<bool>("RequiresReExtraction")
-                        .HasColumnType("boolean")
-                        .HasColumnName("requires_re_extraction");
 
                     b.Property<int>("ReviewReason")
                         .HasColumnType("integer")
@@ -1455,9 +1462,21 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.PostgreSql
                                 .HasColumnType("timestamp with time zone")
                                 .HasColumnName("lock_expires_at");
 
+                            b1.Property<long>("Generation")
+                                .HasColumnType("bigint")
+                                .HasColumnName("lock_generation");
+
+                            b1.Property<DateTime?>("LastActivityAt")
+                                .HasColumnType("timestamp with time zone")
+                                .HasColumnName("lock_last_activity_at");
+
                             b1.Property<Guid>("LockedBy")
                                 .HasColumnType("uuid")
                                 .HasColumnName("lock_locked_by");
+
+                            b1.Property<Guid?>("SessionId")
+                                .HasColumnType("uuid")
+                                .HasColumnName("lock_session_id");
                         });
 
                     b.HasKey("Id")

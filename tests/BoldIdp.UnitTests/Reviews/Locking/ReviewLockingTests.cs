@@ -15,10 +15,10 @@ public sealed class ReviewLockingTests
 {
     private static readonly Guid Tenant = Guid.NewGuid();
 
-    private static (ReviewLockService Service, InMemoryReviewRepository Repo) Create(int minutes = 15)
+    private static (ReviewLockService Service, InMemoryReviewRepository Repo) Create(int leaseSeconds = 90)
     {
         var repo = new InMemoryReviewRepository();
-        return (new ReviewLockService(new ReviewTenantGuard(repo, new PlaceholderReviewerRoleLookup()), repo, new ReviewLockOptions { DurationMinutes = minutes }, new BoldIdp.Application.Reviews.Audit.ReviewEventDrain(new InMemoryReviewAuditRepository(), new InMemoryReviewEventPublisher(), BoldIdp.UnitTests.Reviews.Audit.TestIntegrity.Service)), repo);
+        return (new ReviewLockService(new ReviewTenantGuard(repo, new PlaceholderReviewerRoleLookup()), repo, new ReviewLockOptions { LeaseSeconds = leaseSeconds }, new BoldIdp.Application.Reviews.Audit.ReviewEventDrain(new InMemoryReviewAuditRepository(), new InMemoryReviewEventPublisher(), BoldIdp.UnitTests.Reviews.Audit.TestIntegrity.Service)), repo);
     }
 
     private static async Task<Review> SeedAsync(InMemoryReviewRepository repo, Guid? tenant = null)
@@ -29,15 +29,15 @@ public sealed class ReviewLockingTests
         return r;
     }
 
-    [Theory]
-    [InlineData(1, 5)]
-    [InlineData(15, 15)]
-    [InlineData(500, 60)]
-    public void Duration_is_clamped_to_5_to_60_minutes(int configured, int expected) =>
-        Assert.Equal(TimeSpan.FromMinutes(expected), new ReviewLockOptions { DurationMinutes = configured }.Duration);
+    [Fact]
+    public void Default_lease_is_90_seconds() => Assert.Equal(TimeSpan.FromSeconds(90), new ReviewLockOptions().Duration);
 
     [Fact]
-    public void Default_duration_is_15_minutes() => Assert.Equal(TimeSpan.FromMinutes(15), new ReviewLockOptions().Duration);
+    public void Validate_rejects_short_lease_or_inactivity()
+    {
+        Assert.Empty(new ReviewLockOptions().Validate());
+        Assert.NotEmpty(new ReviewLockOptions { LeaseSeconds = 10, HeartbeatSeconds = 30 }.Validate());
+    }
 
     [Fact]
     public async Task Acquire_starts_review_and_changes_row_version()
@@ -125,7 +125,7 @@ public sealed class ReviewLockingTests
         var r = await SeedAsync(repo);
         var u = Guid.NewGuid();
         r.AcquireLock(u, TimeSpan.FromMinutes(15), DateTime.UtcNow);
-        r.Reject(u, "reason", false, "notes", DateTime.UtcNow);
+        r.Reject(u, "reason", "notes", DateTime.UtcNow);
         var ex = await Assert.ThrowsAsync<ReviewDomainException>(() => svc.AcquireAsync(Tenant, r.Id, u, false, default));
         Assert.Equal(ReviewFailureKind.InvalidTransition, ex.Kind);
     }
@@ -148,7 +148,7 @@ public sealed class ReviewLockingTests
         await svc.ReleaseAsync(Tenant, r.Id, u, false, default);
         await svc.ReleaseAsync(Tenant, r.Id, u, false, default);
         Assert.Null(r.Lock);
-        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.InReview, r.ReviewStatus);
+        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.NeedsReview, r.ReviewStatus); // D1: a released lock returns the review to Needs Review
     }
 
     [Fact]

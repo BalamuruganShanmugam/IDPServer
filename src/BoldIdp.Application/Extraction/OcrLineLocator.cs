@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using BoldIdp.Domain;
 
 namespace BoldIdp.Application.Extraction;
@@ -55,11 +55,18 @@ public static class OcrLineLocator
             rowOf.TryGetValue(i, out var rowValues);
             // OCR can place words off a dark band (purchase_order_01: PO TOTAL read below its band): words lying mostly outside the field's box
             // are not used, and the line matching below (which leaves a one-row box alone) decides.
-            if (MatchWords(field, rowValues, location, pageLines) is { } words && MostlyInside(words, location))
+            var exact = MatchWords(field, rowValues, location, pageLines);
+            var found = exact ?? (rowValues is null ? WordsAfterLabel(field, location, pageLines) : null) ?? (field.TableId is not null ? WordsInCell(location, pageLines) : null);
+            if (exact is null && found is { } partial)
             {
-                // The highlight covers the label and the value together: the label's words on the value's line are added (not for table cells,
-                // whose label is the column header).
-                var box = rowValues is null && field.TableId is null ? WithLabelWords(field, words, location, pageLines) : words;
+                found = FitToValue(field, partial, location, pageLines);
+            }
+
+            if (found is { } words && MostlyInside(words, location))
+            {
+                // The highlight covers the value's words only, never its label.
+                // Table cells and plain fields alike.
+                var box = words;
                 location.X = box.X;
                 location.Y = box.Y;
                 location.Width = box.Width;
@@ -88,6 +95,24 @@ public static class OcrLineLocator
                 continue;
             }
 
+            // The value's own words were not found (OCR misread the cell, "1" as "fiL"), but its row's line was: the first cell of the row is the
+            // line's leftmost word and the last cell its rightmost, so the highlight is that word rather than the whole row.
+            if (rowValues is not null && match.Count == 1 && match[0].Words is { Count: > 0 } rowWords)
+            {
+                var ordinal = Enumerable.Range(0, i).Count(j => rowOf.TryGetValue(j, out var other) && ReferenceEquals(other, rowValues));
+                if (ordinal == 0 || ordinal == rowValues.Count - 1)
+                {
+                    var edge = ordinal == 0 ? rowWords.OrderBy(w => w.X).First() : rowWords.OrderByDescending(w => w.X).First();
+                    location.X = edge.X;
+                    location.Y = edge.Y;
+                    location.Width = edge.Width;
+                    location.Height = edge.Height;
+                    field.LocationMetadata = JsonSerializer.Serialize(location);
+                    refined++;
+                    continue;
+                }
+            }
+
             var left = match.Min(l => l.X);
             var top = match.Min(l => l.Y);
             location.X = left;
@@ -98,7 +123,47 @@ public static class OcrLineLocator
             refined++;
         }
 
+        RefineCells(fields, lines);
         return refined;
+    }
+
+    /// <summary>
+    /// A pair read from a table row keeps the box of its label cell and of its value cell as well as the joint box. Each is narrowed on its own to
+    /// the words of the label, or of the value, so a row placed as table cells highlights one cell at a time.
+    /// </summary>
+    private static void RefineCells(IList<ExtractedField> fields, IReadOnlyList<OcrTextLine> lines)
+    {
+        foreach (var field in fields.Where(f => f.LabelLocationMetadata is not null || f.ValueLocationMetadata is not null))
+        {
+            var label = new ExtractedField { Value = field.Name, LocationMetadata = field.LabelLocationMetadata };
+            var value = new ExtractedField { Value = field.Value, LocationMetadata = field.ValueLocationMetadata };
+            Refine([label, value], lines);
+            field.LabelLocationMetadata = label.LocationMetadata;
+            field.ValueLocationMetadata = value.LocationMetadata;
+        }
+    }
+
+    /// <summary>
+    /// Words found without matching the value cover less than the value. When the
+    /// letters OCR read are a part of the value's, the box grows by the characters missing at each end, at the width of the characters read,
+    /// and stays inside the field's own box.
+    /// </summary>
+    private static (decimal X, decimal Y, decimal Width, decimal Height) FitToValue(ExtractedField field, (decimal X, decimal Y, decimal Width, decimal Height) words, LocationMetadata location, List<OcrTextLine> pageLines)
+    {
+        var read = pageLines.SelectMany(l => l.Words ?? []).Where(w => IsInside(w.X, w.Y, w.Width, w.Height, location) && w.X >= words.X - Tolerance && w.X + w.Width <= words.X + words.Width + Tolerance
+            && w.Y >= words.Y - Tolerance && w.Y + w.Height <= words.Y + words.Height + Tolerance).OrderBy(w => w.X).ToList();
+        var key = string.Concat(read.Select(w => Key(w.Text)));
+        var value = Key(field.Value);
+        var at = key.Length >= 4 ? value.IndexOf(key, StringComparison.Ordinal) : -1;
+        if (at < 0 || key.Length == value.Length)
+        {
+            return words;
+        }
+
+        var charWidth = words.Width / key.Length;
+        var left = Math.Max(location.X, words.X - (at * charWidth));
+        var right = Math.Min(location.X + location.Width, words.X + words.Width + ((value.Length - at - key.Length) * charWidth));
+        return (left, words.Y, right - left, words.Height);
     }
 
     /// <summary>True when at least half of the words' height lies within the field's box.</summary>
@@ -121,44 +186,71 @@ public static class OcrLineLocator
     }
 
     /// <summary>
-    /// The value's word box widened to the label's words: on a line level with the value, inside the field's box and left of the value, the
-    /// closest run of words that spells the label. Without such words the value's box is kept.
+    /// For a value the OCR read differently from the extractor (masked text such as "***-**-9123"), so its words cannot be found: the words
+    /// that follow the field's label on the same OCR line, up to the next word ending in a colon. Null unless exactly one line inside the
+    /// field's box holds the label followed by at least one word.
     /// </summary>
-    private static (decimal X, decimal Y, decimal Width, decimal Height) WithLabelWords(ExtractedField field, (decimal X, decimal Y, decimal Width, decimal Height) value,
-        LocationMetadata location, List<OcrTextLine> pageLines)
+    private static (decimal X, decimal Y, decimal Width, decimal Height)? WordsAfterLabel(ExtractedField field, LocationMetadata location, List<OcrTextLine> pageLines)
     {
         var label = Key(field.SourceLabel ?? field.Name);
         if (label.Length == 0)
         {
-            return value;
+            return null;
         }
 
-        var middle = value.Y + (value.Height / 2);
-        foreach (var line in pageLines.Where(l => l.Words is { Count: > 0 } && middle >= l.Y && middle <= l.Y + l.Height))
+        var found = new List<List<OcrTextWord>>();
+        foreach (var line in pageLines.Where(l => l.Words is { Count: > 0 }))
         {
-            var words = line.Words!.Where(w => w.X + w.Width <= value.X + Tolerance && IsInside(w.X, w.Y, w.Width, w.Height, location)).OrderBy(w => w.X).ToList();
-            // The closest run before the value: latest start first, shortest end.
-            for (var start = words.Count - 1; start >= 0; start--)
+            var words = line.Words!.Where(w => IsInside(w.X, w.Y, w.Width, w.Height, location)).ToList();
+            for (var start = 0; start < words.Count; start++)
             {
                 var text = string.Empty;
-                for (var end = start; end < words.Count; end++)
+                for (var end = start; end < words.Count && text.Length < label.Length; end++)
                 {
                     text += Key(words[end].Text);
-                    if (!text.Contains(label, StringComparison.Ordinal))
+                    // The colon may sit on a symbol word of its own ("RECEIPT #:").
+                    var last = end;
+                    if (text == label && !words[last].Text.TrimEnd().EndsWith(':') && last + 1 < words.Count
+                        && !words[last + 1].Text.Any(char.IsLetterOrDigit) && words[last + 1].Text.TrimEnd().EndsWith(':'))
                     {
-                        continue;
+                        last++;
                     }
 
-                    var left = Math.Min(words[start].X, value.X);
-                    var top = Math.Min(words.Skip(start).Take(end - start + 1).Min(w => w.Y), value.Y);
-                    var right = value.X + value.Width;
-                    var bottom = Math.Max(words.Skip(start).Take(end - start + 1).Max(w => w.Y + w.Height), value.Y + value.Height);
-                    return (left, top, right - left, bottom - top);
+                    if (text == label && last + 1 < words.Count && words[last].Text.TrimEnd().EndsWith(':'))
+                    {
+                        found.Add(words.Skip(last + 1).TakeWhile(w => !w.Text.TrimEnd().EndsWith(':') && !w.Text.StartsWith('(')).ToList());
+                    }
                 }
             }
         }
 
-        return value;
+        if (found.Count != 1 || found[0].Count == 0)
+        {
+            return null;
+        }
+
+        var span = found[0];
+        var left = span.Min(w => w.X);
+        var top = span.Min(w => w.Y);
+        return (left, top, span.Max(w => w.X + w.Width) - left, span.Max(w => w.Y + w.Height) - top);
+    }
+
+    /// <summary>
+    /// For a grid cell whose value the OCR read differently ("1" read as "il"): the words the OCR found inside the cell's own box. Used only
+    /// when the value's words cannot be found, so the highlight is the cell's printed text and not the whole, mostly empty, cell.
+    /// </summary>
+    private static (decimal X, decimal Y, decimal Width, decimal Height)? WordsInCell(LocationMetadata location, List<OcrTextLine> pageLines)
+    {
+        var inside = pageLines.SelectMany(l => l.Words ?? []).Where(w => IsInside(w.X, w.Y, w.Width, w.Height, location)).ToList();
+        // A box holding words of several lines is a block, not one cell: its words are not this value.
+        if (inside.Count == 0 || inside.Select(w => w.Y).Distinct().Count() > 3)
+        {
+            return null;
+        }
+
+        var left = inside.Min(w => w.X);
+        var top = inside.Min(w => w.Y);
+        return (left, top, inside.Max(w => w.X + w.Width) - left, inside.Max(w => w.Y + w.Height) - top);
     }
 
     /// <summary>Shortest value (in letters and digits) that is placed without its label's line to anchor it.</summary>
@@ -191,7 +283,8 @@ public static class OcrLineLocator
             }
         }
 
-        var runs = Runs(words, value);
+        // A run of whole words that spell the value ("cy") comes before one that only contains it across two words ("cubic yard").
+        var runs = Runs(words, value).OrderBy(r => string.Concat(words.Skip(r.Start).Take(r.End - r.Start + 1).Select(w => w.Key)) == value ? 0 : 1).ToList();
         if (runs.Count == 0)
         {
             return null;
@@ -200,7 +293,7 @@ public static class OcrLineLocator
         (int Start, int End)? chosen = null;
         if (rowValues is not null)
         {
-            var row = rowValues.Select(Key).Where(k => k.Length > 0).ToList();
+            var row = RowKeys(rowValues);
             chosen = runs.Cast<(int Start, int End)?>().FirstOrDefault(r => row.All(k => Key(pageLines[words[r!.Value.Start].Line].Text).Contains(k, StringComparison.Ordinal)));
         }
 
@@ -297,15 +390,8 @@ public static class OcrLineLocator
                 return [withLabel[0]];
             }
 
-            // The label read as its own line beside the value ("Pet Deposit:" ... "$300.00"): the highlight covers both.
-            var valueLine = holding[0];
-            var middle = valueLine.Y + (valueLine.Height / 2);
-            var labelLine = label.Length == 0 ? null : lines
-                .Where(l => l != valueLine && l.X + l.Width <= valueLine.X + Tolerance && middle >= l.Y && middle <= l.Y + l.Height
-                    && Key(l.Text).Contains(label, StringComparison.Ordinal))
-                .OrderByDescending(l => l.X)
-                .FirstOrDefault();
-            return labelLine is null ? [valueLine] : [labelLine, valueLine];
+            // The label is not part of the highlight: only the line holding the value.
+            return [holding[0]];
         }
 
         // A value joined from several lines: every part must be found, each on its own line.
@@ -333,9 +419,20 @@ public static class OcrLineLocator
         return found;
     }
 
+    /// <summary>
+    /// What identifies a table row's OCR line: the row's values of three or more letters and digits when it has two of them. A short value (an item
+    /// number "1", a unit "ea") is easily misread by OCR ("fiL"), and one misread cell must not hide the whole row.
+    /// </summary>
+    private static List<string> RowKeys(IReadOnlyList<string> rowValues)
+    {
+        var all = rowValues.Select(Key).Where(k => k.Length > 0).ToList();
+        var long3 = all.Where(k => k.Length >= 3).ToList();
+        return long3.Count >= 2 ? long3 : all;
+    }
+
     private static List<OcrTextLine>? MatchRow(IReadOnlyList<string> rowValues, List<OcrTextLine> lines)
     {
-        var keys = rowValues.Select(Key).Where(k => k.Length > 0).ToList();
+        var keys = RowKeys(rowValues);
         if (keys.Count == 0)
         {
             return null;

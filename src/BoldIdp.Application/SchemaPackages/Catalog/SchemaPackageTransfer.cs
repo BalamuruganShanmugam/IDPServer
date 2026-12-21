@@ -158,7 +158,6 @@ public static class SchemaPackageFileSet
                 ["enabled"] = p.Enabled,
                 ["description"] = p.Metadata.Description,
                 ["category"] = p.Metadata.Category,
-                ["businessArea"] = p.Metadata.BusinessArea,
                 ["tags"] = p.Metadata.Tags,
                 ["createdBy"] = p.Metadata.CreatedBy,
                 ["updatedBy"] = p.Metadata.UpdatedBy,
@@ -249,16 +248,26 @@ public static class SchemaPackageFileSet
         var testAssetFiles = byPath.TryGetValue("test-assets.json", out _) ? Read<IReadOnlyList<TestAssetFileDefinition>>("test-assets.json") : [];
 
         var metadata = new PackageMetadata(id, new PackageVersion(Str("packageVersion")), new SchemaVersion(Str("schemaVersion")),
-            now, now, SchemaSource.Imported, false,
+            now, now, SchemaSource.Imported, true,
             OptionalStr("description") ?? string.Empty,
             OptionalStr("category") ?? string.Empty,
-            OptionalStr("businessArea") ?? string.Empty,
             OptionalStringArray("tags"),
             OptionalStr("createdBy") ?? "import",
             OptionalStr("updatedBy") ?? "import",
             string.IsNullOrWhiteSpace(OptionalStr("sourcePackageId")) ? null : new PackageId(OptionalStr("sourcePackageId")!),
             OptionalDateTimeOffset("duplicationDate"));
-        return new SchemaPackage(metadata, Str("documentType"), Str("schemaName"), schema, Read<ClassifierDefinition>("classifier.json"),
+        // An import is always custom, so an export of the Document Classifier (or of an older copy of it) comes in as "Other":
+        // it is then classified like any other schema, and the built-in package stays the only fallback for unknown documents.
+        var fileType = Str("documentType");
+        var documentType = PackageRules.CustomDocumentType(fileType);
+        if (!string.Equals(documentType, fileType, StringComparison.Ordinal))
+        {
+            schema = new SchemaDefinition(schema.SchemaName, documentType, schema.Fields, schema.Rules);
+            tests = tests.Select(t => PackageRules.DuplicateTest(t, t.ExpectedSchema, fileType, documentType)).ToList();
+        }
+        // An empty classifier copied from the Document Classifier gets the schema name as a starting keyword (see CustomClassifier).
+        var classifier = PackageRules.CustomClassifier(Read<ClassifierDefinition>("classifier.json"), fileType, Str("schemaName"));
+        return new SchemaPackage(metadata, documentType, Str("schemaName"), schema, classifier,
             SchemaDocumentation.FromMarkdown(byPath["README.md"]), mappings, tests, validationRules, testAssetFiles, validation.ReviewSettings);
     }
 
@@ -600,8 +609,8 @@ public sealed class ImportPackageCommandHandler : IRequestHandler<ImportPackageC
     { _validator = validator; _packages = packages; _ids = ids; _clock = clock; _logger = logger; _context = context; }
 
     /// <summary>
-    /// Re-validates server-side (the validate step is advisory), then registers the package as Imported under a new id. It is
-    /// active only when no other active package handles its document type, so an import never takes over classification by itself.
+    /// Re-validates server-side (the validate step is advisory), then registers the package as Imported under a new id. Like a
+    /// newly created custom schema, it is active as soon as it is imported and leaves other packages of the same type unchanged.
     /// </summary>
     public async Task<ImportPackageResult> Handle(ImportPackageCommand request, CancellationToken ct)
     {
@@ -624,11 +633,11 @@ public sealed class ImportPackageCommandHandler : IRequestHandler<ImportPackageC
         if (semantic.Count > 0) return new ImportPackageResult(ImportOutcome.Invalid, null, null, semantic);
 
         // An existing name gets the next free "X Copy" name, so restoring or re-importing a schema never fails on its name.
-        // The import is active when no other active package handles its document type (one active package per type).
+        // The import is active straight away, the same as a newly created schema: it has passed the activation checks above,
+        // and enabling does not require a document type to have only one active package.
         var active = await _packages.ListAsync(false, ct);
         var schemaName = PackageRules.NameTaken(active, package.SchemaName) ? PackageRules.NextCopyName(active, package.SchemaName) : package.SchemaName;
-        var typeTaken = active.Any(r => r.Package.Enabled && string.Equals(r.Package.DocumentType, package.DocumentType, StringComparison.OrdinalIgnoreCase));
-        package = new SchemaPackage(package.Metadata with { Enabled = !typeTaken }, package.DocumentType, schemaName, new SchemaDefinition(schemaName, package.Schema.DocumentType, package.Schema.Fields, package.Schema.Rules),
+        package = new SchemaPackage(package.Metadata with { Enabled = true }, package.DocumentType, schemaName, new SchemaDefinition(schemaName, package.Schema.DocumentType, package.Schema.Fields, package.Schema.Rules),
             package.Classifier, package.Documentation, package.Mappings,
             // Tests name the schema they expect, so they follow the new name when the import is renamed.
             package.Tests.Select(t => new TestDefinition(t.SampleFile, t.ExpectedClassification, schemaName, t.ExpectedFields, t.ExpectedJson, t.Id, t.Name, t.Description, t.ExpectedConfidence, t.Tags, t.Enabled)).ToList(),

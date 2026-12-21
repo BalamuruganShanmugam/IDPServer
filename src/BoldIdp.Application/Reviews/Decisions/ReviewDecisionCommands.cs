@@ -29,7 +29,6 @@ public sealed record RejectReviewResponse(
     Guid RejectedBy,
     DateTime RejectedAt,
     string Reason,
-    bool RequiresReExtraction,
     string? DocumentStatus = null,
     Guid? DocumentId = null);
 
@@ -43,7 +42,9 @@ public sealed record ApproveReviewCommand(
     string? RowVersion,
     Guid? CorrelationId = null,
     string? OverrideReason = null,
-    bool CanOverride = false) : IRequest<ApproveReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+    bool CanOverride = false,
+    Guid? SessionId = null,
+    long? LockGeneration = null) : IRequest<ApproveReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
@@ -55,9 +56,10 @@ public sealed record RejectReviewCommand(
     bool CanManage,
     string? Reason,
     string? Notes,
-    bool RequiresReExtraction,
     string? RowVersion,
-    Guid? CorrelationId = null) : IRequest<RejectReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+    Guid? CorrelationId = null,
+    Guid? SessionId = null,
+    long? LockGeneration = null) : IRequest<RejectReviewResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
@@ -76,7 +78,7 @@ public sealed class RejectReviewCommandValidator : AbstractValidator<RejectRevie
     public RejectReviewCommandValidator()
     {
         RuleFor(x => x.ReviewId).NotEmpty().OverridePropertyName("reviewId").WithErrorCode("Required");
-        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.RejectReviewRequestValidator().Validate(new RejectReviewRequest(x.Reason, x.Notes, x.RequiresReExtraction, x.RowVersion, x.CorrelationId)), ctx));
+        RuleFor(x => x).Custom((x, ctx) => Validation.ReviewValidation.Forward(new Validation.RejectReviewRequestValidator().Validate(new RejectReviewRequest(x.Reason, x.Notes, x.RowVersion, x.CorrelationId)), ctx));
     }
 }
 
@@ -143,7 +145,7 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
             };
 
             review.Approve(request.UserId, changes, request.Notes, required, now, request.CanManage, scope, ruleCheck,
-                overrideReason is not null && request.CanOverride ? new ApprovalOverride(overrideReason) : null);
+                overrideReason is not null && request.CanOverride ? new ApprovalOverride(overrideReason) : null, _locks.ClaimFor(request.SessionId, request.LockGeneration));
             await _reviews.UpdateAsync(review, cancellationToken);
             await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
             _logger.LogInformation(
@@ -189,18 +191,18 @@ public sealed class RejectReviewCommandHandler : IRequestHandler<RejectReviewCom
             }
 
             ReviewConcurrencyGuard.EnsureRowVersion(review, request.RowVersion);
-            review.Reject(request.UserId, request.Reason!, request.RequiresReExtraction, request.Notes!, now, request.CanManage);
+            review.Reject(request.UserId, request.Reason!, request.Notes, now, request.CanManage, _locks.ClaimFor(request.SessionId, request.LockGeneration));
             await _reviews.UpdateAsync(review, cancellationToken);
             await _drain.DrainAsync(review, ReviewCorrelation.Resolve(request.CorrelationId, BoldIdp.SharedKernel.CorrelationContext.Current), cancellationToken);
             _logger.LogInformation(
-                "Review rejected ReviewId={ReviewId} DocumentId={DocumentId} UserId={UserId} Reason={Reason} RequiresReExtraction={RequiresReExtraction}",
-                review.Id, review.DocumentId, request.UserId, request.Reason, request.RequiresReExtraction);
+                "Review rejected ReviewId={ReviewId} DocumentId={DocumentId} UserId={UserId} Reason={Reason}",
+                review.Id, review.DocumentId, request.UserId, request.Reason);
             return await ResponseAsync(review, cancellationToken);
         }, cancellationToken);
 
     private async Task<RejectReviewResponse> ResponseAsync(Review review, CancellationToken ct) =>
         new(review.Id, review.ReviewStatus, review.CompletedBy ?? Guid.Empty, DateTime.SpecifyKind(review.CompletedAt ?? DateTime.UtcNow, DateTimeKind.Utc),
-            review.RejectionReason ?? string.Empty, review.RequiresReExtraction,
+            review.RejectionReason ?? string.Empty,
             await DocumentStatusReader.ReadAsync(_documents, review, ct), review.DocumentId);
 }
 

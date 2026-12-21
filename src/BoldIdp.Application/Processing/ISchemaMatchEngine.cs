@@ -21,4 +21,7 @@ public interface ISchemaMatchEngine
 {
     /// <summary>Matches a document type. Null, empty, whitespace, unknown and unsupported values yield the fallback schema.</summary>
     SchemaMatch Match(string? documentType);
+
+    /// <summary>Matches the schema the classifier chose first, then falls back to the document type.</summary>
+    SchemaMatch Match(string? documentType, string? matchedSchema) => Match(documentType);
 }

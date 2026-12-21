@@ -42,6 +42,47 @@ public sealed class LayoutTableMergedCellTests
     }
 
     [Fact]
+    public void A_Signed_Amount_Merged_With_The_Balance_Is_Split_Keeping_Its_Sign()
+    {
+        // Sample_Bank_Statement: "- 2,200.00 57,220.00" came back as one cell, so Balance was empty and the highlight covered both values.
+        var json = Table(
+            [Cell(0, 0, "Description", 48, 806, 300), Cell(0, 1, "Amount (INR)", 400, 806, 150), Cell(0, 2, "Balance (INR)", 560, 806, 150)],
+            [Cell(1, 0, "Salary Credit", 48, 842, 300), Cell(1, 1, "+ 25,000.00", 400, 843, 140), Cell(1, 2, "73,250.00", 560, 843, 140)],
+            [Cell(2, 0, "Online Shopping", 48, 878, 300), Cell(2, 1, "- 2,200.00 57,220.00", 400, 878, 300)]);
+
+        var grid = Grid(json);
+
+        Assert.Equal(["+ 25,000.00", "- 2,200.00"], grid.Where(f => f.Name == "Amount (inr)").Select(f => f.Value));
+        Assert.Equal(["73,250.00", "57,220.00"], grid.Where(f => f.Name == "Balance (inr)").Select(f => f.Value));
+    }
+
+    [Fact]
+    public void A_Form_Laid_Out_As_A_Table_Pairs_Each_Label_With_The_Value_Beside_It()
+    {
+        // Sample_Bank_Statement: the top block is a Table of "label | value | label | value" rows. Read as a grid with the first row as header,
+        // Bank Name came back as "Account Number" and Currency as "Account Name".
+        var json = Table(
+            [Cell(0, 0, "Bank Name", 54, 107, 100), Cell(0, 1, "Northstar Bank", 159, 107, 150), Cell(0, 2, "Currency", 324, 107, 100), Cell(0, 3, "INR", 436, 107, 100)],
+            [Cell(1, 0, "Account Number", 54, 138, 100), Cell(1, 1, "458901237654", 159, 138, 150), Cell(1, 2, "Account Name", 324, 138, 100), Cell(1, 3, "Balamurugan S", 436, 138, 100)],
+            [Cell(2, 0, "Account Holder Address", 54, 169, 100), Cell(2, 1, "24 Lake View Road, Chennai", 159, 169, 380)],
+            [Cell(3, 0, "Statement Period", 54, 200, 100), Cell(3, 1, "01 Nov 2026 - 30 Nov 2026", 159, 200, 380)]);
+
+        var pairs = KeyValues(json);
+
+        Assert.Contains(("Bank name", "Northstar Bank"), pairs);
+        Assert.Contains(("Currency", "INR"), pairs);
+        Assert.Contains(("Account number", "458901237654"), pairs);
+        Assert.Contains(("Account name", "Balamurugan S"), pairs);
+        Assert.Contains(("Statement period", "01 Nov 2026 - 30 Nov 2026"), pairs);
+    }
+
+    private static List<(string Name, string Value)> KeyValues(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return new SyncfusionLayoutFieldExtractor().Extract(doc.RootElement, "t").Select(f => (f.Name, f.Value)).ToList();
+    }
+
+    [Fact]
     public void Text_That_Is_Not_One_Value_Per_Column_Is_Not_Split()
     {
         var json = Table(

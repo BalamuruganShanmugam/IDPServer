@@ -18,6 +18,7 @@ public sealed class PasswordResetService
     private readonly IOptions<IdentitySettings> _settings;
     private readonly TimeProvider _clock;
     private readonly ILogger<PasswordResetService> _logger;
+    private readonly AuthenticationCache? _authenticationCache;
 
     public PasswordResetService(
         ITenantUserRepository users,
@@ -30,8 +31,10 @@ public sealed class PasswordResetService
         ITenantProvider tenant,
         IOptions<IdentitySettings> settings,
         TimeProvider clock,
-        ILogger<PasswordResetService> logger)
+        ILogger<PasswordResetService> logger,
+        AuthenticationCache? authenticationCache = null)
     {
+        _authenticationCache = authenticationCache;
         _users = users;
         _sessions = sessions;
         _hasher = hasher;
@@ -76,6 +79,7 @@ public sealed class PasswordResetService
             var token = _tokens.Create();
             user.IssuePasswordReset(token.Hash, now, UserRules.SelfServicePasswordResetLifetime);
             await _users.SaveAsync(user, cancellationToken);
+            _authenticationCache?.Clear();
             await _audit.WriteAsync(AdminAuditActions.PasswordResetRequested, new AdminActor(user.Id, user.Name), AuditTarget.ForUser(user), null, cancellationToken);
             var url = InvitationEmailComposer.PasswordResetUrl(_settings.Value.EffectiveInvitationBaseUrl, token.Token);
             message = InvitationEmailComposer.ComposePasswordReset(user.Email, user.Name, url, user.PasswordResetExpiresOn!.Value, null);
@@ -136,7 +140,9 @@ public sealed class PasswordResetService
 
         user.ResetPassword(_hasher.Hash(request.Password), now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         await _sessions.RevokeAllForUserAsync(user.Id, cancellationToken);
+        _authenticationCache?.Clear();
         await _audit.WriteAsync(AdminAuditActions.PasswordResetCompleted, new AdminActor(user.Id, user.Name), AuditTarget.ForUser(user), null, cancellationToken);
         _logger.LogInformation("User {UserId} reset their password.", user.Id);
         return new ResetPasswordResponse(user.Email);

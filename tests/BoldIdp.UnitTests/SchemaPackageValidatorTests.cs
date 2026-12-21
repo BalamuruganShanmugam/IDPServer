@@ -302,12 +302,25 @@ public sealed class SchemaPackageValidatorTests
     }
 
     [Fact]
-    public void Unknown_Document_Type()
+    public void Custom_Document_Type_Can_Be_Imported()
     {
+        // A tenant-defined schema (catalog type "Other") exports with its own document type and must import again.
         var p = Invoice;
         var files = Files(p);
         Replace(files, "package.json", files.First(x => x.Path == "package.json").Content.Replace("\"Invoice\"", "\"Spaceship\""));
         Replace(files, "schema.json", J(new SchemaDefinition(p.SchemaName, "Spaceship", p.Schema.Fields)));
+        foreach (var t in files.Where(x => x.Path.StartsWith("tests/")).ToList())
+            Replace(files, t.Path, t.Content.Replace("\"Invoice\"", "\"Spaceship\""));
+        var result = Validator().Validate(files);
+        Assert.DoesNotContain(result.Errors, e => e.Code is SchemaPackageValidationErrorCode.UnknownDocumentType or SchemaPackageValidationErrorCode.TestClassificationMismatch);
+    }
+
+    [Fact]
+    public void Empty_Document_Type()
+    {
+        var p = Invoice;
+        var files = Files(p);
+        Replace(files, "schema.json", J(new SchemaDefinition(p.SchemaName, " ", p.Schema.Fields)));
         AssertCode(Validator().Validate(files), SchemaPackageValidationErrorCode.UnknownDocumentType);
     }
 

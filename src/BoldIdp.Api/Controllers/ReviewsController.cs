@@ -177,7 +177,7 @@ public sealed class ReviewsController : ControllerBase
     {
         var caller = _principal.Resolve(User);
         var result = await _mediator.Send(
-            new AcquireReviewLockCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body?.CorrelationId),
+            new AcquireReviewLockCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body?.CorrelationId, body?.SessionId, body?.LockGeneration, body?.NewSession ?? false),
             cancellationToken);
         Response.Headers.ETag = $"\"{result.RowVersion}\"";
         return Ok(result);
@@ -190,13 +190,34 @@ public sealed class ReviewsController : ControllerBase
     [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> ReleaseLock([FromRoute] Guid reviewId, CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ReleaseLock([FromRoute] Guid reviewId, [FromBody] ReleaseReviewLockRequest? body, CancellationToken cancellationToken)
     {
+        if (body?.Reason is { } reason && !ReviewUnlockReasons.Allowed.Contains(reason))
+        {
+            throw new BoldIdp.Application.Reviews.Errors.ReviewRequestValidationException(
+                new[] { new BoldIdp.Application.Reviews.Contracts.ValidationErrorDto("reason", "Reason must be one of exit, logout, pageClose, admin.", "InvalidValue") },
+                "The unlock reason is invalid.");
+        }
+
         var caller = _principal.Resolve(User);
         await _mediator.Send(
-            new ReleaseReviewLockCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.ForceUnlock)),
+            new ReleaseReviewLockCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.ForceUnlock), body?.SessionId, body?.Reason),
             cancellationToken);
         return NoContent();
+    }
+
+    /// <summary>Keeps the lease of the caller's lock session alive; reports user activity (Phase 1 heartbeat).</summary>
+    [HttpPost("{reviewId:guid}/lock/heartbeat", Name = "HeartbeatReviewLock")]
+    [Authorize(Policy = ReviewPermissions.Work)]
+    [ProducesResponseType(typeof(HeartbeatReviewLockResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status423Locked)]
+    public async Task<ActionResult<HeartbeatReviewLockResponse>> HeartbeatLock([FromRoute] Guid reviewId, [FromBody] HeartbeatReviewLockRequest body, CancellationToken cancellationToken)
+    {
+        var caller = _principal.Resolve(User);
+        return Ok(await _mediator.Send(new HeartbeatReviewLockCommand(caller.TenantId, caller.RequireUserId(), reviewId, body.SessionId, body.LockGeneration, body.UserActive), cancellationToken));
     }
 
     /// <summary>Saves partial progress without completing the review (S-004R §2.3).</summary>
@@ -214,7 +235,7 @@ public sealed class ReviewsController : ControllerBase
     {
         var caller = _principal.Resolve(User);
         var result = await _mediator.Send(
-            new SaveReviewDraftCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId, body.RowOperations),
+            new SaveReviewDraftCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId, body.RowOperations, body.SessionId, body.LockGeneration),
             cancellationToken);
         Response.Headers.ETag = $"\"{result.RowVersion}\"";
         return Ok(result);
@@ -235,7 +256,7 @@ public sealed class ReviewsController : ControllerBase
     {
         var caller = _principal.Resolve(User);
         var result = await _mediator.Send(
-            new ApproveReviewCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId, body.OverrideReason, caller.Permissions.Contains(ReviewPermissions.Override)),
+            new ApproveReviewCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.ModifiedFields, body.Notes, body.RowVersion, body.CorrelationId, body.OverrideReason, caller.Permissions.Contains(ReviewPermissions.Override), body.SessionId, body.LockGeneration),
             cancellationToken);
         return Ok(result);
     }
@@ -255,9 +276,21 @@ public sealed class ReviewsController : ControllerBase
     {
         var caller = _principal.Resolve(User);
         var result = await _mediator.Send(
-            new RejectReviewCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.Reason, body.Notes, body.RequiresReExtraction, body.RowVersion, body.CorrelationId),
+            new RejectReviewCommand(caller.TenantId, caller.RequireUserId(), reviewId, caller.Permissions.Contains(ReviewPermissions.Manage), body.Reason, body.Notes, body.RowVersion, body.CorrelationId, body.SessionId, body.LockGeneration),
             cancellationToken);
         return Ok(result);
+    }
+
+    /// <summary>People a review can be assigned to: active users with a review role, with the number of open reviews each holds.</summary>
+    [HttpGet("reviewers", Name = "GetAssignableReviewers")]
+    [Authorize(Policy = ReviewPermissions.Assign)]
+    [ProducesResponseType(typeof(IReadOnlyList<BoldIdp.Application.Reviews.Assignment.AssignableReviewerDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Reviews.Errors.ReviewProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<IReadOnlyList<BoldIdp.Application.Reviews.Assignment.AssignableReviewerDto>>> GetReviewers(CancellationToken cancellationToken)
+    {
+        var caller = _principal.Resolve(User);
+        return Ok(await _mediator.Send(new BoldIdp.Application.Reviews.Assignment.GetAssignableReviewersQuery(caller.TenantId), cancellationToken));
     }
 
     /// <summary>Assign a review (S-004R §2.7).</summary>

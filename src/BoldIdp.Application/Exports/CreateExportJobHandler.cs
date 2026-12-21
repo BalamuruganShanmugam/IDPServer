@@ -276,8 +276,18 @@ public sealed class CreateExportJobHandler
         var reviews = new List<Review>();
         foreach (var tenant in new HashSet<Guid> { BoldIdp.Application.TenantGuard.EnsureTenant(document.TenantId), BoldIdp.Application.DefaultTenant.Id })
             reviews.AddRange(await _reviews.GetByDocumentIdAsync(tenant, failed.DocumentId, cancellationToken));
-        var approved = reviews.Where(r => r.ApprovedData is not null).OrderByDescending(r => r.ApprovedAt ?? r.UpdatedAt).FirstOrDefault()
-            ?? throw new ExportStateException("The document has no approved review to export.");
+        var approved = reviews.Where(r => r.ApprovedData is not null).OrderByDescending(r => r.ApprovedAt ?? r.UpdatedAt).FirstOrDefault();
+        if (approved is null)
+        {
+            // An auto-approved document is completed without a review: rebuild it from its extracted fields, as the first export was.
+            if (document.Status == BoldIdp.Domain.DocumentStatus.Completed && document.AuditTrail.Any(e => e.Action == BoldIdp.Domain.HistoryEventTypes.AutoApproved))
+            {
+                var rebuilt = await HandleAutoApprovedAsync(failed.DocumentId, cancellationToken);
+                return rebuilt is null || rebuilt.Id == failed.Id ? null : rebuilt;
+            }
+
+            throw new ExportStateException("The document has no approved review to export.");
+        }
         var actor = Guid.TryParse(requestedBy, out var by) ? by : Guid.Empty;
         var created = await HandleAsync(new ReviewCompleted(approved.Id, approved.TenantId, actor, failed.DocumentId, DateTime.UtcNow) { CorrelationId = failed.CorrelationId }, cancellationToken);
         return created is null || created.Id == failed.Id ? null : created;

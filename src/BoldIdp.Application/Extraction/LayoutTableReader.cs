@@ -1,9 +1,9 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace BoldIdp.Application.Extraction;
 
 /// <summary>One field read from a layout table: a label, its value, the value cell's bounds (x, y, width, height) when known, and which kind of table shape produced it.</summary>
-internal sealed record LayoutTableField(string Name, string Value, decimal[]? Rect, string Shape);
+internal sealed record LayoutTableField(string Name, string Value, decimal[]? Rect, string Shape, decimal[]? LabelRect = null, decimal[]? ValueRect = null);
 
 /// <summary>
 /// Reads fields out of a Syncfusion layout <c>Table</c> object (IDP-EX-005). Verified against real Smart Data Extractor output: key/value forms
@@ -23,20 +23,20 @@ internal static class LayoutTableReader
         public string Text => string.Join(' ', Lines);
     }
 
-    public static IReadOnlyList<LayoutTableField> Read(JsonElement table, Func<string, string, (string Name, string Value)?> tryPair, Func<string, string> normalizeLabel)
+    public static IReadOnlyList<LayoutTableField> Read(JsonElement table, Func<string, string, (string Name, string Value)?> tryPair, Func<string, string> normalizeLabel, Func<decimal[], string[]>? recover = null)
     {
-        var cells = ReadCells(table);
+        var cells = ReadCells(table, recover);
         var result = new List<LayoutTableField>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        void Add(string name, string value, decimal[]? rect, string shape)
+        void Add(string name, string value, decimal[]? rect, string shape, decimal[]? labelRect = null, decimal[]? valueRect = null)
         {
             if (!seen.Add(name.ToLowerInvariant() + "\u0001" + value) && shape == KeyValueShape)
             {
                 return;
             }
 
-            result.Add(new LayoutTableField(name, value, rect, shape));
+            result.Add(new LayoutTableField(name, value, rect, shape, labelRect, valueRect));
         }
 
         // Pass 1: "Label: value" lines inside any cell (single or aggregated multi-line cells). A cell just right of a "Label:" cell is that
@@ -61,6 +61,29 @@ internal static class LayoutTableReader
                     var (name, rect) = CompleteLabel(cells, cell, pair, consumed, tryPair);
                     Add(name, pair.Value, rect, KeyValueShape);
                 }
+            }
+        }
+
+        // A label whose row has nothing to its right can have its value in a taller cell that starts on the row above and reaches down beside
+        // it ("PO Number:" on the last row of an address block, its value "PO-7741-A" in a cell spanning that row and the one above).
+        foreach (var label in cells.Where(c => !consumed.Contains(c) && c.IsSingleLine && IsLabelCell(c) && c.Rect is not null).ToList())
+        {
+            var l = label.Rect!;
+            if (cells.Any(c => c != label && !consumed.Contains(c) && c.Row == label.Row && c.Col > label.Col))
+            {
+                continue;
+            }
+
+            var value = cells
+                .Where(c => !consumed.Contains(c) && c.Row < label.Row && c.Col > label.Col && !IsLabelCell(c) && c.Rect is { } v
+                    && v[0] >= l[0] + l[2] - 5m && v[1] <= l[1] + (l[3] / 2) && l[1] + (l[3] / 2) <= v[1] + v[3])
+                .OrderBy(c => c.Rect![0])
+                .FirstOrDefault();
+            if (value is not null && tryPair(StripColon(label.Lines[0]), value.Text) is { } spanPair)
+            {
+                consumed.Add(label);
+                consumed.Add(value);
+                Add(spanPair.Name, spanPair.Value, Union([label.Rect, value.Rect]), KeyValueShape, label.Rect, value.Rect);
             }
         }
 
@@ -92,7 +115,7 @@ internal static class LayoutTableReader
                     if (tryPair(StripColon(label.Lines[0]), value.Text) is { } pair)
                     {
                         // The highlight covers the label and the value (a label cell holding spill-over lines is left out of the box).
-                        Add(pair.Name, pair.Value, label.IsSingleLine ? Union([label.Rect, value.Rect]) : value.Rect, KeyValueShape);
+                        Add(pair.Name, pair.Value, label.IsSingleLine ? Union([label.Rect, value.Rect]) : value.Rect, KeyValueShape, label.IsSingleLine ? label.Rect : null, value.Rect);
                     }
 
                     i++;
@@ -112,7 +135,12 @@ internal static class LayoutTableReader
         // and the lines below it, joined, are the value (up to four lines, as for a bare label in text; see LabelColumnReader).
         if (plainRows.Count >= 2 && plainRows.All(r => r.Count == 1) && IsHeading(plainRows[0][0]))
         {
-            var below = plainRows.Skip(1).Take(4).Select(r => r[0]).ToList();
+            var below = ValueLinesBelow(plainRows[0][0], plainRows.Skip(1).Select(r => r[0]));
+            if (below.Count == 0)
+            {
+                return result;
+            }
+
             var value = string.Join(", ", below.Select(c => c.Text.Trim()).Where(t => t.Length > 0));
             if (tryPair(normalizeLabel(StripColon(plainRows[0][0].Lines[0])), value) is { } block)
             {
@@ -123,14 +151,30 @@ internal static class LayoutTableReader
         }
 
         var columns = plainRows.SelectMany(r => r.Select(c => c.Col)).Distinct().Count();
-        var headerIndex = columns >= 3 ? plainRows.FindIndex(r => r.Count >= 3 && r.All(c => HasLetter(c.Text))) : -1;
+        // A form laid out as a table ("Bank Name | Northstar Bank | Currency | INR" over "Account Number | 4589... | Account Name | ...", with
+        // "Statement Period | 01 Nov - 30 Nov" rows of two cells between) has no header row: its first row is label, value, label, value.
+        // Read as a grid, each value came back under the label above it ("Bank Name" = "Account Number").
+        // A value that wraps over two cells ("24 Lake View Road, Chennai," | "Tamil Nadu 600042") makes a row of a label and two cells.
+        var pairRows = plainRows.Count(r => (r.Count == 2 || (r.Count == 3 && !r[0].Text.Any(char.IsDigit))) && HasLetter(r[0].Text) && !FooterLabel.IsMatch(r[0].Text));
+        var keyValueGrid = columns >= 4 && pairRows >= 2 && pairRows * 3 >= plainRows.Count && plainRows.Any(r => r.Count >= 4 && r.Count % 2 == 0);
+        var headerIndex = columns >= 3 && !keyValueGrid ? plainRows.FindIndex(r => r.Count >= 3 && r.All(c => HasLetter(c.Text))) : -1;
         if (headerIndex >= 0)
         {
             var header = plainRows[headerIndex];
+            // The engine can size a table past its items (insurance_claim_02: it ran on through "Total Claimed:", "NET PAYABLE" and the next
+            // section's "Adjuster ID:", and those cells landed in the item columns). A "Total:"-style label with a colon ends the items.
+            var itemsEnd = cells.Where(c => c.Row > header[0].Row && c.IsSingleLine && c.Text.Trim().EndsWith(':') && FooterLabel.IsMatch(c.Text))
+                .Select(c => c.Row).DefaultIfEmpty(int.MaxValue).Min();
             foreach (var row in plainRows.Skip(headerIndex + 1))
             {
+                if (row.Min(c => c.Row) >= itemsEnd)
+                {
+                    break;
+                }
+
                 // Footer rows (subtotal, tax, total) are not line items.
-                if (FooterLabel.IsMatch(row[0].Text))
+                // A row with a cell under every header is a line item even when its description starts like a footer ("Freight Forwarding").
+                if (FooterLabel.IsMatch(row[0].Text) && (row.Count < header.Count || row[0].Text.TrimEnd().EndsWith(':')))
                 {
                     continue;
                 }
@@ -167,11 +211,24 @@ internal static class LayoutTableReader
             return result;
         }
 
-        foreach (var row in plainRows.Where(r => r.Count == 2 && HasLetter(r[0].Text)))
+        foreach (var row in plainRows.Where(r => r.Count == 2 || (keyValueGrid && ((r.Count >= 4 && r.Count % 2 == 0) || (r.Count == 3 && !r[0].Text.Any(char.IsDigit))))))
         {
-            if (tryPair(normalizeLabel(row[0].Text), row[1].Text) is { } pair)
+            if (row.Count == 3)
             {
-                Add(pair.Name, pair.Value, Union([row[0].Rect, row[1].Rect]), KeyValueShape);
+                if (HasLetter(row[0].Text) && tryPair(normalizeLabel(row[0].Text), row[1].Text + " " + row[2].Text) is { } wrapped)
+                {
+                    Add(wrapped.Name, wrapped.Value, Union([row[0].Rect, row[1].Rect, row[2].Rect]), KeyValueShape, row[0].Rect, Union([row[1].Rect, row[2].Rect]));
+                }
+
+                continue;
+            }
+
+            for (var i = 0; i + 1 < row.Count; i += 2)
+            {
+                if (HasLetter(row[i].Text) && tryPair(normalizeLabel(row[i].Text), row[i + 1].Text) is { } pair)
+                {
+                    Add(pair.Name, pair.Value, Union([row[i].Rect, row[i + 1].Rect]), KeyValueShape, row[i].Rect, row[i + 1].Rect);
+                }
             }
         }
 
@@ -267,9 +324,9 @@ internal static class LayoutTableReader
     /// <summary>Splits merged text into exactly <paramref name="count"/> parts, or null: all numeric tokens, or leading text and count - 1 numbers.</summary>
     private static string[]? SplitAcross(string text, int count)
     {
-        var tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var tokens = JoinSigns(text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         var trailing = 0;
-        while (trailing < tokens.Length && NumericToken.IsMatch(tokens[tokens.Length - 1 - trailing])) trailing++;
+        while (trailing < tokens.Length && NumericToken.IsMatch(tokens[tokens.Length - 1 - trailing].Replace(" ", string.Empty))) trailing++;
 
         if (tokens.Length == count && trailing == count) return tokens;
         if (trailing == count - 1 && tokens.Length > trailing)
@@ -281,14 +338,81 @@ internal static class LayoutTableReader
         return null;
     }
 
+    /// <summary>A sign written apart from its number ("- 2,200.00", "+ 700.00") stays with it as one token.</summary>
+    private static string[] JoinSigns(string[] tokens)
+    {
+        var joined = new List<string>(tokens.Length);
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            joined.Add(tokens[i] is "+" or "-" && i + 1 < tokens.Length ? $"{tokens[i]} {tokens[++i]}" : tokens[i]);
+        }
+
+        return [.. joined];
+    }
+
     private static string StripColon(string label) => label.TrimEnd().TrimEnd(':').Trim();
 
     /// <summary>
     /// A label cell: one line ending in a colon ("Term:"), or lines that all end in a colon, the first being the cell's label and the rest
     /// spill-over from the rows around it ("Insurance Provider:" over "No.:" from "Policy No.:" below).
     /// </summary>
+    /// <summary>
+    /// The lines that are the value of a heading: up to four, taken from the rows under it while each one starts where the heading starts, follows
+    /// the line before it without a gap of more than one line, and is not itself a label (a line ending in a colon). The block stops at the first
+    /// line that fails, so another section under the heading is not read as its value. Without boxes only the colon test applies.
+    /// </summary>
+    /// <summary>
+    /// The lines of a table that is really one column of text (a printed receipt: every row is one full-width cell holding "NOODLES   11.98"),
+    /// or null for a real grid. Such a table has no cells to read columns from, so its lines are read as text lines.
+    /// </summary>
+    public static string[]? TextLines(JsonElement table)
+    {
+        var cells = ReadCells(table);
+        if (cells.Count < 6)
+        {
+            return null;
+        }
+
+        var width = cells.Max(c => c.Col + c.ColSpan);
+        var wide = cells.Where(c => c.Col == 0 && c.ColSpan >= width).ToList();
+        return width >= 2 && wide.Count * 10 >= cells.Count * 9 ? wide.OrderBy(c => c.Row).SelectMany(c => c.Lines).ToArray() : null;
+    }
+
+    private static List<Cell> ValueLinesBelow(Cell heading, IEnumerable<Cell> rowsBelow)
+    {
+        var lines = new List<Cell>();
+        var previous = heading;
+        foreach (var cell in rowsBelow)
+        {
+            if (lines.Count == 4 || cell.Text.TrimEnd().EndsWith(':'))
+            {
+                break;
+            }
+
+            if (previous.Rect is { } p && cell.Rect is { } c && heading.Rect is { } h)
+            {
+                var gap = c[1] - (p[1] + p[3]);
+                if (Math.Abs(c[0] - h[0]) > Math.Max(h[3], 10m) || gap > Math.Max(p[3], c[3]))
+                {
+                    break;
+                }
+            }
+
+            lines.Add(cell);
+            previous = cell;
+        }
+
+        return lines;
+    }
+
     private static bool IsLabelCell(Cell cell) =>
-        cell.Lines.Length > 0 && cell.Lines.All(l => l.TrimEnd().EndsWith(':')) && cell.Lines[0].Any(char.IsLetter);
+        cell.Lines.Length > 0 && cell.Lines.All(l => l.TrimEnd().EndsWith(':')) && cell.Lines[0].Any(char.IsLetter) && !IsOptionLine(cell.Text);
+
+    /// <summary>A line of check-box options that ends in a value, not a label.</summary>
+    private static bool IsOptionLine(string text) => OptionGlyph.Matches(text).Count >= 2;
+
+    private static readonly System.Text.RegularExpressions.Regex OptionGlyph = new(
+        @"(?<=\s)(?:[O0]{1,2}|\[)(?=\s\p{L})", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     /// <summary>
     /// The full label of a "Label: value" cell. A scan can return a row twice, as whole cells and as pieces: "Lease No:" beside
@@ -440,7 +564,8 @@ internal static class LayoutTableReader
         foreach (var cell in onePerPosition)
         {
             var repeatsCoveringCell = kept.Any(k => cell.Col > k.Col && cell.Col < k.Col + Math.Max(1, k.ColSpan)
-                && string.Equals(cell.Text, k.Text, StringComparison.OrdinalIgnoreCase));
+                && string.Equals(cell.Text, k.Text, StringComparison.OrdinalIgnoreCase)
+                && (cell.Rect is not { } cr || k.Rect is not { } kr || (cr[0] + (cr[2] / 2) >= kr[0] && cr[0] + (cr[2] / 2) <= kr[0] + kr[2])));
             if (!repeatsCoveringCell)
             {
                 kept.Add(cell);
@@ -450,12 +575,12 @@ internal static class LayoutTableReader
         return kept;
     }
 
-    private static List<Cell> ReadCells(JsonElement table)
+    private static List<Cell> ReadCells(JsonElement table, Func<decimal[], string[]>? recover = null)
     {
-        var cells = new List<Cell>();
+        var raw = new List<(int Row, int Col, int ColSpan, string[] Lines, decimal[]? Rect)>();
         if (!table.TryGetProperty("Rows", out var rows) || rows.ValueKind != JsonValueKind.Array)
         {
-            return cells;
+            return [];
         }
 
         var rowIndex = 0;
@@ -476,19 +601,20 @@ internal static class LayoutTableReader
                     continue;
                 }
 
-                var lines = Split(CellText(cell));
-                if (lines.Length == 0)
-                {
-                    continue;
-                }
-
-                cells.Add(new Cell(Int(cell, "RowStart") ?? fallbackRow, Int(cell, "ColStart") ?? fallbackCol, Int(cell, "ColSpan") ?? 1, lines, Rect(cell)));
+                raw.Add((Int(cell, "RowStart") ?? fallbackRow, Int(cell, "ColStart") ?? fallbackCol, Int(cell, "ColSpan") ?? 1, Split(CellText(cell)), Rect(cell)));
             }
         }
 
-        return cells;
-    }
+        // A scan the engine could not read gives a grid of empty cells (a header row with no text). The boxes are still right, so when at
+        // least half of the cells are empty each cell is read again from the OCR words lying inside its box.
+        if (recover is not null && raw.Count >= 4 && raw.Count(c => c.Lines.Length == 0 && c.Rect is not null) * 2 >= raw.Count)
+        {
+            // Only the empty cells: a cell the engine did read keeps its text.
+            raw = raw.Select(c => c.Lines.Length == 0 && c.Rect is { } rect ? (c.Row, c.Col, c.ColSpan, recover(rect), c.Rect) : c).ToList();
+        }
 
+        return raw.Where(c => c.Lines.Length > 0).Select(c => new Cell(c.Row, c.Col, c.ColSpan, c.Lines, c.Rect)).ToList();
+    }
     private static string[] Split(string text) =>
         text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 

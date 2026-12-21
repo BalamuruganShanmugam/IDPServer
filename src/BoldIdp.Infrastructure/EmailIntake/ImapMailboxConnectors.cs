@@ -115,13 +115,15 @@ public sealed class ImapMailboxConnector : IMailboxConnector
 
             if (action == AfterImportAction.Delete)
             {
-                await source.AddFlagsAsync(uid, MessageFlags.Deleted, true, cancellationToken);
-
-                // UIDPLUS removes only this email. Without it the email stays flagged and the server drops it when the folder is next expunged.
-                if ((client.Capabilities & ImapCapabilities.UidPlus) != 0)
+                // Move to the server's Trash/Bin (e.g. [Gmail]/Trash) so the email can be recovered; never flag and expunge.
+                IMailFolder? trash = null;
+                if ((client.Capabilities & ImapCapabilities.SpecialUse) != 0)
                 {
-                    await source.ExpungeAsync(new[] { uid }, cancellationToken);
+                    trash = client.GetFolder(SpecialFolder.Trash);
                 }
+
+                trash ??= await EnsureFolderCoreAsync(client, "Trash", cancellationToken);
+                await MoveLockedAsync(client, folder, messageId, trash, cancellationToken);
             }
 
             return true;

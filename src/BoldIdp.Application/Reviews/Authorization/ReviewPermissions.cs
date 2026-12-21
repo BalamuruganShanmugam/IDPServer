@@ -37,6 +37,7 @@ public static class ReviewEndpointPermissions
         ["validateReview"] = ReviewPermissions.Work,
         ["assignReview"] = ReviewPermissions.Assign,
         ["reassignReview"] = ReviewPermissions.Assign,
+        ["getAssignableReviewers"] = ReviewPermissions.Assign,
         ["getReviewAudit"] = ReviewPermissions.AuditRead
     };
 }

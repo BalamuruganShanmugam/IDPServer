@@ -532,7 +532,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
 
         // Resolve once, persist once: schema metadata comes from the persisted type via the single resolver call.
-        var schema = _schemaResolver.Resolve(legacyDocument.DocumentType);
+        var schema = _schemaResolver.Resolve(legacyDocument.DocumentType, legacyDocument.MatchedSchema);
         legacyDocument.SchemaName = schema.SchemaName;
         legacyDocument.SchemaVersion = schema.SchemaVersion.ToString();
         legacyDocument.SchemaSource = schema.SchemaSource.ToString();
@@ -562,7 +562,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, legacyDocument.SchemaName, cancellationToken);
         if (package is not null && legacyDocument.ExtractionResult is { DetailedFields.Count: > 0 } extracted)
         {
-            var ambiguous = BoldIdp.Application.Extraction.SchemaFieldMatcher.Apply(extracted.DetailedFields.ToList(), package.Schema);
+            var matchFields = extracted.DetailedFields.ToList();
+            BoldIdp.Application.Extraction.SchemaFieldMatcher.PlaceTableRows(matchFields, package.Schema);
+            var ambiguous = BoldIdp.Application.Extraction.SchemaFieldMatcher.Apply(matchFields, package.Schema);
+            extracted.DetailedFields = matchFields;
             if (ambiguous.Count > 0)
                 _logger.LogInformation("Schema matching left {Count} ambiguous label(s) unmatched for DocumentId={DocumentId}: {Labels}",
                     ambiguous.Count, document.Id, string.Join(", ", ambiguous));
@@ -593,7 +596,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         // V1: no straight-through processing. Every successfully processed document gets a Review record and enters the queue,
         // so the pipeline never assigns Ready (the status stays in the enum for existing data).
         // Phase 1 auto approval (S-012): mandatory fields all have values at or above their thresholds -> Completed without a review.
-        var autoApproval = AutoApprovalEvaluator.Evaluate(package?.Schema,
+        // A document no schema recognised (type Unknown, the Document Classifier fallback) is never auto approved: it goes to review.
+        var autoApproval = AutoApprovalEvaluator.Evaluate(legacyDocument.ClassificationResult?.DocumentType, package,
             (legacyDocument.ExtractionResult?.DetailedFields ?? []).Select(f => (f.Name, (string?)f.Value, f.Confidence)));
         // FR-3, FR-5: when AI was needed but failed (or was unsure of the type), the rules' result is kept and a person reviews it.
         if (autoApproval.AutoApprove && !forceReview && aiOutcome?.Status != BoldIdp.Application.Ai.AiExtractionStatus.Failed)
@@ -744,6 +748,12 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         legacyDocument.StoragePath = document.StoragePath;
         legacyDocument.UpdatedAtUtc = DateTimeOffset.UtcNow;
 
+        // IDP-273473: a damaged or incomplete file can never be read, so it fails here and never reaches OCR, review or approval.
+        if (DocumentFileInspector.FindCorruption(fileBytes, document.ContentType) is { } corruption)
+        {
+            throw new DocumentFileFailureException(corruption);
+        }
+
         _logger.LogInformation(
             "OCR started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
             job.JobId,
@@ -795,6 +805,18 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         legacyDocument.ExtractionResult = await _extractionProvider.ProcessAsync(legacyDocument, cancellationToken);
         legacyDocument.AddAudit(HistoryEventTypes.ExtractionCompleted, metadata: new Dictionary<string, string> { ["confidence"] = (legacyDocument.ExtractionResult?.OverallConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture), ["fieldCount"] = (legacyDocument.ExtractionResult?.DetailedFields.Count ?? 0).ToString() });
         RecordExtractionQuality(legacyDocument, job);
+
+        // An empty document, or one whose pages are all blank, has nothing to classify or review: it fails here, after OCR and
+        // extraction (so a scan with readable text continues), with a reason the user sees on the Failed status.
+        if (DocumentContentCheck.FailureReason(legacyDocument) is { } noContent)
+        {
+            _logger.LogWarning("No meaningful content in DocumentId={DocumentId} FileName={FileName}: {Reason}", document.Id, document.FileName, noContent);
+            throw new DocumentContentEmptyException(noContent);
+        }
+        if (DocumentFileInspector.FindEmptyContent(legacyDocument) is { } empty)
+        {
+            throw new DocumentFileFailureException(empty);
+        }
     }
 
     /// <summary>The saved extraction rebuilt as the extractor produced it (no OCR, no extractor run), or null when it cannot be reused.</summary>
@@ -1005,6 +1027,12 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             [HistoryEventTypes.ErrorMetadata.Message] = exception.Message,
             [HistoryEventTypes.ErrorMetadata.StackTraceId] = Guid.NewGuid().ToString("N")
         };
+        if (exception is DocumentFileFailureException fileFailure)
+        {
+            // IDP-273473: a file-level failure is one ProcessingFailed entry with the business reason, whichever stage found it.
+            failureEvent = HistoryEventTypes.ProcessingFailed;
+            errorMetadata[DocumentFailureReasons.MetadataKey] = fileFailure.ReasonCode;
+        }
         legacyDocument.AddAudit(failureEvent, metadata: errorMetadata);
         if (failureEvent != HistoryEventTypes.ProcessingFailed)
         {

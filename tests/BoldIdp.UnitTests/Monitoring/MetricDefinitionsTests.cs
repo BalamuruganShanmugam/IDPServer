@@ -63,6 +63,33 @@ public sealed class MetricDefinitionsTests
     }
 
     [Fact]
+    public void ClassifierAccuracy_counts_rejected_and_unclassified()
+    {
+        var reviews = new[]
+        {
+            new ReviewedDocument(Approved: true, TypeOverridden: false, ReviewedFields: 1, CorrectedFields: 0, Classified: true),
+            new ReviewedDocument(Approved: false, TypeOverridden: false, ReviewedFields: 0, CorrectedFields: 0, Classified: true),
+            new ReviewedDocument(Approved: false, TypeOverridden: true, ReviewedFields: 0, CorrectedFields: 0, Classified: true),
+            new ReviewedDocument(Approved: true, TypeOverridden: false, ReviewedFields: 1, CorrectedFields: 0, Classified: false),
+        };
+
+        // Correct: the two classified, not overridden. Unclassified and overridden are wrong.
+        Assert.Equal(50.0, MetricDefinitions.ClassifierAccuracy(reviews));
+    }
+
+    [Fact]
+    public void FieldAccuracy_ignores_rejected_reviews_and_counts_each_field_once()
+    {
+        var reviews = new[]
+        {
+            new ReviewedDocument(Approved: true, TypeOverridden: false, ReviewedFields: 4, CorrectedFields: 1),
+            new ReviewedDocument(Approved: false, TypeOverridden: false, ReviewedFields: 4, CorrectedFields: 4),
+        };
+
+        Assert.Equal(75.0, MetricDefinitions.FieldAccuracy(reviews));
+    }
+
+    [Fact]
     public void Review_Rates_Are_Null_Without_Reviews()
     {
         var none = Array.Empty<ReviewedDocument>();

@@ -48,7 +48,7 @@ public sealed class ResetPackageTests
     {
         var (reset, _, repo) = Setup();
         var created = await new CreateBlankPackageCommandHandler(repo, TimeProvider.System, new GuidPackageIdGenerator())
-            .Handle(new CreateBlankPackageCommand(new CreateBlankPackageRequest("Mine", null, "Mine", "Finance", null), true), default);
+            .Handle(new CreateBlankPackageCommand(new CreateBlankPackageRequest("Mine", null, "Mine", null), true), default);
         var result = await reset.Handle(new ResetPackageCommand(created.Package!.Summary.Id, true, true), default);
         Assert.Equal(SchemaPackageOutcome.Immutable, result.Outcome);
     }

@@ -152,7 +152,8 @@ public static class DependencyInjection
         services.AddSingleton<IIntegrationDestinationRepository>(sp => sp.GetRequiredService<InMemoryIntegrationDestinationRepository>());
 
         // Secret protection & environment variables
-        services.AddSingleton<ISecretProtector>(sp => AesGcmSecretProtector.Create(configuration));
+        services.AddSingleton<ISecretProtector>(sp => AesGcmSecretProtector.Create(configuration,
+            allowDevelopmentKey: sp.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName is null or "Development" or "Testing"));
         services.AddSingleton<InMemoryEnvironmentVariableRepository>(sp => sp.RestorePersistentState(new InMemoryEnvironmentVariableRepository()));
         services.AddSingleton<IEnvironmentVariableRepository>(sp => sp.GetRequiredService<InMemoryEnvironmentVariableRepository>());
         services.AddScoped<BoldIdp.Application.Integrations.EnvironmentVariableService>();
@@ -277,6 +278,9 @@ public sealed class InMemoryDocumentRepository : IDocumentRepository, BoldIdp.In
         _documents.TryGetValue(id, out var document);
         return Task.FromResult(document);
     }
+
+    public Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_documents.TryRemove(id, out _));
 
     public Task UpsertAsync(DocumentContext document, CancellationToken cancellationToken = default)
     {
@@ -538,7 +542,10 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
     private static ExtractionResult BuildFallbackExtraction(DocumentContext document, string? ocrText)
     {
         var fields = new List<ExtractedField>();
-        var text = ocrText ?? TryReadText(document.ContentBytes);
+        var isPdfOrImage = string.Equals(document.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)
+            || (document.ContentType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ?? false)
+            || document.ContentBytes.AsSpan().StartsWith("%PDF"u8);
+        var text = ocrText ?? (isPdfOrImage ? null : TryReadText(document.ContentBytes));
 
         if (!string.IsNullOrWhiteSpace(text))
         {
@@ -595,7 +602,7 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
             using var doc = JsonDocument.Parse(rawPayload);
             if (_layoutFieldExtractor.CanExtract(doc.RootElement))
             {
-                fields.AddRange(_layoutFieldExtractor.Extract(doc.RootElement, providerName));
+                fields.AddRange(_layoutFieldExtractor.Extract(doc.RootElement, providerName, document.OcrResult?.Lines));
                 // A field found inside a large block (or a wide table cell) gets the box of the words holding its value instead: the OCR lines of a
                 // scan, or the PDF's own text layer when the document is a PDF and was not OCR'd.
                 var positionedLines = document.OcrResult?.Lines is { Count: > 0 } ocrLines
@@ -624,7 +631,14 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
                 }
 
                 // Safety net: "Label: value" lines OCR read in parts of the page the extractor skipped (e.g. totals under a table).
+                var countBefore = fields.Count;
                 var fromOcr = OcrLineFields.AddMissing(fields, document.OcrResult?.Lines, PageSizes(doc.RootElement), providerName);
+                // An OCR-only field starts with the box of its whole line; it is narrowed to its value's words like any other field.
+                if (fromOcr > 0)
+                {
+                    OcrLineLocator.Refine(fields.Skip(countBefore).ToList(), positionedLines);
+                }
+
                 if (fromOcr > 0)
                 {
                     _logger.LogInformation("Added {Count} field(s) read only by OCR (parts of the page the extractor skipped) for DocumentId={DocumentId}", fromOcr, document.Id);
@@ -634,6 +648,13 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
                 _logger.LogInformation(
                     "Extractor layout for DocumentId={DocumentId} FileName={FileName}: {FieldCount} label/value pair(s) from objects {Objects}",
                     document.Id, document.FileName, fields.Count, string.Join(", ", SyncfusionLayoutFieldExtractor.DescribeObjects(doc.RootElement)));
+
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug(
+                        "Extractor layout details for DocumentId={DocumentId}: {Details}",
+                        document.Id, string.Join(" | ", SyncfusionLayoutFieldExtractor.DescribeObjectDetails(doc.RootElement)));
+                }
             }
             else
             {
@@ -852,7 +873,10 @@ public sealed class SyncfusionDocumentExtractionProvider : IExtractionProvider, 
                 LocationMetadata = field.LocationMetadata,
                 ConfidenceSource = field.ConfidenceSource,
                 SourceLabel = field.SourceLabel,
-                TableId = field.TableId
+                TableId = field.TableId,
+                KeyValueTableId = field.KeyValueTableId,
+                LabelLocationMetadata = field.LabelLocationMetadata,
+                ValueLocationMetadata = field.ValueLocationMetadata
             })
             .Where(field => !string.IsNullOrWhiteSpace(field.Name) && !string.IsNullOrWhiteSpace(field.Value))
             .ToList();

@@ -135,6 +135,7 @@ public sealed class SchemaPackagesController : ControllerBase
 
     /// <summary>Documents a schema change sent back for processing that have not finished yet; optionally for one schema.</summary>
     [HttpGet("reprocessing", Name = "GetSchemaChangeReprocessing")]
+    [Authorize(Policy = SchemaPermissions.Read)]
     [ProducesResponseType(typeof(IReadOnlyList<BoldIdp.Application.SchemaPackages.ReprocessingDocument>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Reprocessing([FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string? schemaName, CancellationToken ct) =>
         Ok(await changes.ReprocessingAsync(string.IsNullOrWhiteSpace(schemaName) ? null : schemaName, ct));
@@ -783,7 +784,6 @@ public sealed class SchemaPackagesController : ControllerBase
     ///   "newPackageName": "Invoice UK",
     ///   "newPackageDescription": "UK variant",
     ///   "newPackageCategory": "Invoice",
-    ///   "newPackageBusinessArea": "Finance",
     ///   "newPackageTags": ["uk", "finance"],
     ///   "copySchema": true,
     ///   "copyClassifier": true,

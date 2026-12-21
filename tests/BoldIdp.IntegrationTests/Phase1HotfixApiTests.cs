@@ -149,7 +149,7 @@ public sealed class Phase1HotfixApiTests : IClassFixture<WebApplicationFactory<P
         var (review, _, user) = await SeedLockedAsync(factory);
         var rowVersion = (await factory.CreateClient().GetAsync($"/api/v1/reviews/{review.Id}/workspace")).Headers.ETag!.Tag.Trim('"');
 
-        var reject = await PostAsync(review.Id, "reject", user, new { reason = "Unreadable scan", requiresReExtraction = false, rowVersion }, factory);
+        var reject = await PostAsync(review.Id, "reject", user, new { reason = new string('r', 101), rowVersion } /* too long: comments are optional now, so use an over-long reason */, factory);
 
         Assert.Equal(HttpStatusCode.BadRequest, reject.Status);
         lock (logs.Entries)

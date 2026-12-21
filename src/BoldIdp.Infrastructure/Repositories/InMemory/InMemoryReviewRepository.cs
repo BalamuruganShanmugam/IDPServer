@@ -76,6 +76,9 @@ public sealed class InMemoryReviewRepository : IReviewRepository, BoldIdp.Infras
         return Task.FromResult(result);
     }
 
+    public Task<IReadOnlyList<(Guid TenantId, Guid ReviewId)>> ListLockedAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<(Guid, Guid)>>(_reviews.Values.Where(r => r.Lock is not null).Select(r => (r.TenantId, r.Id)).ToList());
+
     private Review? Find(Guid tenantId, Guid reviewId) =>
         _reviews.TryGetValue(reviewId, out var review) && review.TenantId == tenantId ? review : null;
 }

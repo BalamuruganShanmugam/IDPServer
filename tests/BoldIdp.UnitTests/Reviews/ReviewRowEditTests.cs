@@ -86,4 +86,12 @@ public sealed class ReviewRowEditTests
         var scope = ReviewScope.Resolve(Package(), review.GetEffectiveFields(), review.OriginalFields)!;
         Assert.All(review.DraftData!.Added, f => Assert.Contains(f.Id, scope.Visible));
     }
+
+    [Fact]
+    public void Adding_A_Row_To_An_Empty_Table_Keeps_Zero_Confidence()
+    {
+        var review = InReview(Field("InvoiceNumber", "1", 0.9m, FieldValidationStatus.Validated));
+        Save(review, new RowOperationDto("Add", "LineItems"));
+        Assert.All(review.DraftData!.Added, f => Assert.Equal(0m, f.Confidence));
+    }
 }

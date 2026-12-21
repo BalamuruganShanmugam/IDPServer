@@ -27,3 +27,5 @@ One canonical history source (`DocumentContext.AuditTrail` + Review audit) expos
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-14 | TASK-0002 | ADO 273473 | feature | Migrated to leaf-v3 with numbered requirements, acceptance criteria, and implementation log | All |
+| 2026-12-15 | TASK-0005 | IDP-5 | feature | Review lock sessions, heartbeat, 30 s expiry/inactivity job, release returns review to Needs Review; lock audit metadata gains sessionId, lockGeneration, takenOverFrom, release reason | Audit events |
+| 2026-12-17 | BUG-0023 | AB#572008 | bugfix | Restored empty-content failure check after extraction (`FindEmptyContent`) and PDF/image fallback guard (`BuildFallbackExtraction`), and updated `NoExtractableContent` text to "No readable text detected". | R4, Implementation Log |

@@ -936,8 +936,140 @@ public sealed class BackgroundDocumentProcessorTests
         Assert.Equal("extraction boom", failed.Metadata[HistoryEventTypes.ErrorMetadata.Message]);
     }
 
+    // ---- IDP-273473: blank and corrupted files fail at file level and never reach review ----
+
+    private static async Task<(DocumentContext Doc, SpyExtractionProvider Spy, KeywordEngine Engine, RecordingReviewRecordService Reviews)> RunRawAsync(string fileName, string contentType, byte[] bytes, SpyExtractionProvider? spy = null, LegacyOcrProvider? ocr = null)
+    {
+        var documentRepository = new TestDocumentRepository();
+        var jobRepository = new TestJobRepository();
+        var storageService = new TestStorageService();
+        var legacyRepository = new TestLegacyDocumentRepository();
+        spy ??= new SpyExtractionProvider();
+        var engine = new KeywordEngine();
+        var reviews = new RecordingReviewRecordService();
+        var processor = new BackgroundDocumentProcessor(documentRepository, jobRepository, storageService, new TestQueue(), legacyRepository,
+            ocr ?? new TestOcrProvider(), spy, new TestExtractionStorageService(legacyRepository), engine, RealResolver(), new NoopLogger<BackgroundDocumentProcessor>(), reviews);
+
+        var id = Guid.NewGuid();
+        var jobId = Guid.NewGuid();
+        var file = new Microsoft.AspNetCore.Http.FormFile(new MemoryStream(bytes), 0, bytes.Length, "document", fileName)
+        {
+            Headers = new Microsoft.AspNetCore.Http.HeaderDictionary(),
+            ContentType = contentType
+        };
+        var path = await storageService.SaveAsync(file);
+        await documentRepository.SaveAsync(new Document { Id = id, FileName = fileName, StoragePath = path, ContentType = contentType, FileSize = bytes.Length, Status = "Queued", CurrentStage = "Queued", CreatedAtUtc = DateTimeOffset.UtcNow });
+        await jobRepository.SaveAsync(new DocumentProcessingJob { JobId = jobId, DocumentId = id, Status = "Queued", CurrentStage = "Queued", CreatedAtUtc = DateTimeOffset.UtcNow });
+        await legacyRepository.UpsertAsync(new DocumentContext(Guid.NewGuid(), fileName, contentType, bytes.Length, sourceSystem: "Capture", sourceDocumentType: "Invoice", createdBy: "tester", displayFileName: fileName, version: 1, currentStage: ProcessingStage.Queued)
+        {
+            Id = id,
+            StoragePath = path,
+            ContentBytes = bytes,
+            Status = DocumentStatus.Processing,
+            CurrentStage = ProcessingStage.Queued,
+            UploadedAtUtc = DateTimeOffset.UtcNow,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        });
+        await processor.ProcessJobAsync(jobId, CancellationToken.None);
+        return ((await legacyRepository.GetByIdAsync(id))!, spy, engine, reviews);
+    }
+
+    private static void AssertFailedAtFileLevel(DocumentContext doc, SpyExtractionProvider spy, KeywordEngine engine, RecordingReviewRecordService reviews, string reasonCode)
+    {
+        var reason = DocumentFailureReasons.Get(reasonCode);
+        Assert.Equal(DocumentStatus.Failed, doc.Status);
+        Assert.Equal(0, engine.Calls);
+        Assert.Empty(reviews.Ensured);
+        var failed = Assert.Single(doc.AuditTrail, a => a.Action == HistoryEventTypes.ProcessingFailed);
+        Assert.Equal(reasonCode, failed.Metadata[DocumentFailureReasons.MetadataKey]);
+        Assert.Equal(reason.Text, failed.Metadata[HistoryEventTypes.ErrorMetadata.Message]);
+        Assert.Equal(reason.Text, BoldIdp.Application.MappingProfiles.DocumentMappingProfile.ToRepositoryDto(doc).FailureReason);
+        Assert.False(BoldIdp.Application.MappingProfiles.DocumentMappingProfile.ToRepositoryDto(doc).CanReprocess);
+    }
+
+    [Fact]
+    public async Task A_truncated_pdf_fails_as_invalid_or_corrupted_and_never_reaches_extraction_or_review()
+    {
+        var (doc, spy, engine, reviews) = await RunRawAsync("cut.pdf", "application/pdf", "%PDF-1.4\n1 0 obj << /Type /Catalog"u8.ToArray());
+
+        Assert.Equal(0, spy.Calls);
+        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.InvalidOrCorruptedDocument);
+    }
+
+    [Theory]
+    [InlineData("application/pdf", "zero.pdf", new byte[0])]
+    [InlineData("application/pdf", "notpdf.pdf", new byte[] { 0x50, 0x4B, 0x03, 0x04, 0x00 })]
+    [InlineData("image/png", "bad.png", new byte[] { 0x01, 0x02, 0x03, 0x04 })]
+    public async Task Empty_or_wrongly_typed_bytes_fail_as_invalid_or_corrupted(string contentType, string fileName, byte[] bytes)
+    {
+        var (doc, spy, engine, reviews) = await RunRawAsync(fileName, contentType, bytes);
+
+        Assert.Equal(0, spy.Calls);
+        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.InvalidOrCorruptedDocument);
+    }
+
+    [Fact]
+    public async Task A_valid_pdf_with_readable_content_is_not_failed_at_file_level()
+    {
+        var (doc, _, _, _) = await RunRawAsync("ok.pdf", "application/pdf", "%PDF-1.4\nInvoice Number: 1\nTotal: 5\n%%EOF"u8.ToArray());
+
+        Assert.Equal(DocumentStatus.ReviewRequired, doc.Status);
+        Assert.DoesNotContain(doc.AuditTrail, a => a.Metadata.ContainsKey(DocumentFailureReasons.MetadataKey));
+    }
+
+    [Theory]
+    [InlineData("blank.pdf", "application/pdf", "%PDF-1.4\n1 0 obj << /Type /Catalog >>\n%%EOF")]
+    [InlineData("blank.png", "image/png", "\x89PNG\r\n\x1a\n")]
+    [InlineData("whitespace.pdf", "application/pdf", "%PDF-1.4\n1 0 obj << /Type /Catalog >>\n%%EOF")]
+    public async Task Blank_or_whitespace_only_document_after_extraction_fails_with_NoExtractableContent_and_creates_no_review(
+        string fileName, string contentType, string rawText)
+    {
+        var bytes = Encoding.Latin1.GetBytes(rawText);
+        var (doc, spy, engine, reviews) = await RunRawAsync(fileName, contentType, bytes, new SpyExtractionProvider { Blank = true }, new BlankOcr());
+
+        Assert.Equal(1, spy.Calls);
+        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.NoExtractableContent);
+    }
+
+    [Fact]
+    public async Task Noise_only_ocr_result_on_blank_image_fails_with_NoExtractableContent()
+    {
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00 };
+        var (doc, spy, engine, reviews) = await RunRawAsync("noise.png", "image/png", pngBytes, new SpyExtractionProvider { Blank = true }, new BlankOcr());
+
+        Assert.Equal(1, spy.Calls);
+        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.NoExtractableContent);
+    }
+
+    private sealed class BlankOcr : LegacyOcrProvider
+    {
+        public Task<OcrResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default)
+            => Task.FromResult(new OcrResult { RawText = "   \n\t  " });
+    }
+
+    [Fact]
+    public async Task Scanned_document_with_readable_ocr_text_continues_to_review()
+    {
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00 };
+        var (doc, spy, _, reviews) = await RunRawAsync("scan.png", "image/png", pngBytes);
+
+        Assert.Equal(1, spy.Calls);
+        Assert.Equal(DocumentStatus.ReviewRequired, doc.Status);
+        Assert.Single(reviews.Ensured);
+    }
+
+    [Fact]
+    public async Task A_document_failed_at_file_level_is_not_reprocessed_but_other_failures_still_are()
+    {
+        var (blank, _, _, _) = await RunRawAsync("zero.pdf", "application/pdf", []);
+        var other = new DocumentContext { Id = Guid.NewGuid(), TenantId = Guid.NewGuid(), Status = DocumentStatus.Failed };
+        Assert.NotNull(BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(blank));
+        Assert.Null(BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(other));
+    }
+
     private sealed class SpyExtractionProvider : LegacyExtractionProvider
     {
+        public bool Blank;
         public int Calls;
         public bool Throw;
         public ExtractionResultMetadata? Metadata;
@@ -949,8 +1081,19 @@ public sealed class BackgroundDocumentProcessorTests
             Calls++;
             if (Throw) throw new InvalidOperationException("extraction boom");
             var result = await new TestExtractionProvider().ProcessAsync(document, cancellationToken);
+            if (Blank)
+            {
+                result.DetailedFields = new[] { new ExtractedField { Name = "FileName", Value = document.FileName, Confidence = 1m } };
+                result.Normalized = NormalizedExtractionResult.Empty;
+                return result;
+            }
             if (Metadata is not null) result.Metadata = Metadata;
-            if (OnlyMetadataFields) result.DetailedFields = new[] { new ExtractedField { Name = "FileName", Value = document.FileName, Confidence = 1m } };
+            if (OnlyMetadataFields)
+            {
+                result.DetailedFields = new[] { new ExtractedField { Name = "FileName", Value = document.FileName, Confidence = 1m } };
+                result.Normalized = NormalizedExtractionResult.Empty;
+                return result;
+            }
             result.Normalized = new NormalizedExtractionResult(result.RawJson, null, null, null, null);
             LastNormalized = result.Normalized;
             return result;
@@ -1002,9 +1145,17 @@ public sealed class BackgroundDocumentProcessorTests
             reviewRecords);
     }
 
+    /// <summary>The fixtures keep their text as the body; a PDF or PNG gets the header and end marker a real file has (IDP-273473 rejects files without them).</summary>
+    private static byte[] FrameAsValidFile(string contentType, byte[] body) => contentType switch
+    {
+        "application/pdf" => [.. "%PDF-1.4\n"u8, .. body, .. "\n%%EOF"u8],
+        "image/png" => [0x89, 0x50, 0x4E, 0x47, (byte)'\n', .. body],
+        _ => body
+    };
+
     private static Microsoft.AspNetCore.Http.IFormFile CreateFile(string fileName, string contentType, string content)
     {
-        var bytes = System.Text.Encoding.UTF8.GetBytes(content);
+        var bytes = FrameAsValidFile(contentType, System.Text.Encoding.UTF8.GetBytes(content));
         var stream = new MemoryStream(bytes);
         return new Microsoft.AspNetCore.Http.FormFile(stream, 0, bytes.Length, "document", fileName)
         {

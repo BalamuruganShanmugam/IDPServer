@@ -8,7 +8,7 @@ public interface ISyncfusionLayoutFieldExtractor
 {
     bool CanExtract(JsonElement root);
 
-    IReadOnlyCollection<ExtractedField> Extract(JsonElement root, string source);
+    IReadOnlyCollection<ExtractedField> Extract(JsonElement root, string source, IReadOnlyList<OcrTextLine>? ocrLines = null);
 }
 
 public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtractor
@@ -18,7 +18,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// <summary>Margin objects carry running page text; a field they repeat on every page is one observation, not many.</summary>
     private static readonly string[] MarginTypes = ["Header", "Footer"];
 
-    public IReadOnlyCollection<ExtractedField> Extract(JsonElement root, string source)
+    public IReadOnlyCollection<ExtractedField> Extract(JsonElement root, string source, IReadOnlyList<OcrTextLine>? ocrLines = null)
     {
         if (!IsSyncfusionLayoutPayload(root))
         {
@@ -57,8 +57,27 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             {
                 if (IsTable(pageObject))
                 {
+                    // A table that is one column of text lines with a list inside (a receipt) is read like text lines, not as a grid.
+                    if (LayoutTableReader.TextLines(pageObject) is { } tableText && TextTableReader.Read(tableText).Count > 0)
+                    {
+                        var tableBounds = ReadBounds(pageObject);
+                        var tableLocation = ResolveLocationMetadata(pageObject, pageNumber);
+                        if (tableLocation is not null)
+                        {
+                            tableLocation.PageWidth = pageWidth;
+                            tableLocation.PageHeight = pageHeight;
+                        }
+
+                        bodyBlocks.Add((tableBounds?[1] ?? decimal.MaxValue, tableBounds?[0] ?? decimal.MaxValue, bodyBlocks.Count, tableText, ResolveConfidence(pageObject), tableLocation is null ? null : JsonSerializer.Serialize(tableLocation)));
+                        var fromCells = new List<ExtractedField>();
+                        ReadTable(pageObject, pageNumber, pageWidth, pageHeight, source, fromCells, ocrLines);
+                        // Its "Label: value" lines are fields; a "pair" whose label ends with its own value ("Noodles 11.98" = "11.98") is a list line, read above.
+                        pageFields.AddRange(fromCells.Where(f => !f.Name.EndsWith(f.Value, StringComparison.OrdinalIgnoreCase)));
+                        continue;
+                    }
+
                     pageHasTable = true;
-                    ReadTable(pageObject, pageNumber, pageWidth, pageHeight, source, pageFields);
+                    ReadTable(pageObject, pageNumber, pageWidth, pageHeight, source, pageFields, ocrLines);
                     continue;
                 }
 
@@ -139,7 +158,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             pageFields.AddRange(StackedLabelReader.Read(colonLess, pageNumber, pageWidth, pageHeight, source, TryPair, out var stacked));
             colonLess.RemoveAll(c => stacked.Contains(c.Bounds));
             pageFields.AddRange(PairSplitLabels(colonLess, pageNumber, pageWidth, pageHeight, source));
-            pageFields.AddRange(ReadTextLines(bodyBlocks, !pageHasTable, pageNumber, source, pageFields));
+            pageFields.AddRange(ReadTextLines(bodyBlocks, !pageFields.Any(f => f.TableId is not null), pageNumber, source, pageFields));
 
             fields.AddRange(SplitGluedValues(pageFields));
         }
@@ -226,11 +245,18 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// sentence ("... prior to move-in. This" / "deposit shall be held ..."). A new line starting with a capital after a complete value is a
     /// new item and is left alone.
     /// </summary>
+    private static bool IsDecorationNoise(string line)
+    {
+        // A printed rule of asterisks that OCR read as letters ("sk ok skokoR R Rk R R"): many tokens, most of them one or two characters.
+        var tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return tokens.Length >= 6 && tokens.Count(t => t.Length <= 2) * 2 >= tokens.Length;
+    }
+
     private static bool IsContinuation(string value, IReadOnlyList<string> lines, int index)
     {
         var next = lines[index].Trim();
         if (next.Length == 0 || !next.Any(char.IsLetterOrDigit) || TryExtractField(next, out _, out _)
-            || LayoutTableReader.FooterLabel.IsMatch(next) || TextTableReader.StartsTable(lines, index))
+            || LayoutTableReader.FooterLabel.IsMatch(next) || TextTableReader.StartsTable(lines, index) || IsDecorationNoise(next))
         {
             return false;
         }
@@ -409,12 +435,12 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// <summary>Page furniture that is never half of a label/value pair split over two objects: margin text and headings.</summary>
     private static readonly string[] NotPairableTypes = [.. MarginTypes, "Paragraph title", "Number"];
 
-    private void ReadTable(JsonElement table, int pageNumber, decimal? pageWidth, decimal? pageHeight, string source, List<ExtractedField> into)
+    private void ReadTable(JsonElement table, int pageNumber, decimal? pageWidth, decimal? pageHeight, string source, List<ExtractedField> into, IReadOnlyList<OcrTextLine>? ocrLines)
     {
         var confidence = ResolveConfidence(table);
         // REQ-3: the grid cells of this table share an id, so schema matching compares their headers with one table's columns.
         var tableId = Guid.NewGuid().ToString("N")[..12];
-        foreach (var field in LayoutTableReader.Read(table, TryPair, NormalizeLabel))
+        foreach (var field in LayoutTableReader.Read(table, TryPair, NormalizeLabel, OcrCellReader(ocrLines, pageNumber, pageWidth, pageHeight)))
         {
             var location = field.Rect is { } r
                 ? new LocationMetadata { PageNumber = pageNumber, X = r[0], Y = r[1], Width = r[2], Height = r[3], PageWidth = pageWidth, PageHeight = pageHeight }
@@ -427,10 +453,49 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                 PageNumber = pageNumber,
                 Source = source,
                 LocationMetadata = location is null ? null : JsonSerializer.Serialize(location),
-                TableId = field.Shape == LayoutTableReader.GridShape ? tableId : null
+                TableId = field.Shape == LayoutTableReader.GridShape ? tableId : null,
+                KeyValueTableId = field.Shape == LayoutTableReader.KeyValueShape ? tableId : null,
+                LabelLocationMetadata = CellLocation(field.LabelRect, pageNumber, pageWidth, pageHeight),
+                ValueLocationMetadata = CellLocation(field.ValueRect, pageNumber, pageWidth, pageHeight)
             });
         }
     }
+
+    /// <summary>The text the OCR read inside a box of the extractor's page, one string per OCR line, for a table cell the extractor left empty.</summary>
+    private static Func<decimal[], string[]>? OcrCellReader(IReadOnlyList<OcrTextLine>? ocrLines, int pageNumber, decimal? pageWidth, decimal? pageHeight)
+    {
+        if (ocrLines is null || pageWidth is not > 0m || pageHeight is not > 0m)
+        {
+            return null;
+        }
+
+        var pageLines = ocrLines.Where(l => l.PageNumber == pageNumber && l.Words is { Count: > 0 } && l.ImageWidth is > 0m && l.ImageHeight is > 0m).ToList();
+        if (pageLines.Count == 0)
+        {
+            return null;
+        }
+
+        return rect => pageLines
+            .Select(line =>
+            {
+                var sx = pageWidth.Value / line.ImageWidth!.Value;
+                var sy = pageHeight.Value / line.ImageHeight!.Value;
+                var words = line.Words!.Where(w =>
+                {
+                    var cx = (w.X + (w.Width / 2)) * sx;
+                    var cy = (w.Y + (w.Height / 2)) * sy;
+                    return cx >= rect[0] && cx <= rect[0] + rect[2] && cy >= rect[1] && cy <= rect[1] + rect[3];
+                }).OrderBy(w => w.X);
+                return (Top: line.Y * sy, Text: string.Join(' ', words.Select(w => w.Text)));
+            })
+            .Where(l => l.Text.Length > 0)
+            .OrderBy(l => l.Top)
+            .Select(l => l.Text)
+            .ToArray();
+    }
+
+    private static string? CellLocation(decimal[]? r, int pageNumber, decimal? pageWidth, decimal? pageHeight) =>
+        r is null ? null : JsonSerializer.Serialize(new LocationMetadata { PageNumber = pageNumber, X = r[0], Y = r[1], Width = r[2], Height = r[3], PageWidth = pageWidth, PageHeight = pageHeight });
 
     private static (string Name, string Value)? TryPair(string label, string value)
     {
@@ -441,6 +506,8 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
 
         var cleanName = NormalizeLabel(label.TrimEnd().TrimEnd(':'));
         var cleanValue = NormalizeValue(value);
+        var stripped = StripTrailingLabel(cleanValue);
+        cleanValue = CheckBoxChoice.Match(stripped) is { Success: true } choice ? choice.Groups["choice"].Value : cleanValue;
         return IsNoise(cleanName, cleanValue) ? null : (cleanName, cleanValue);
     }
 
@@ -564,7 +631,8 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             remaining.RemoveAll(t => line.Contains(t));
             // A rate or unit in brackets is part of a label ("Tax (8%):", "Weight (kg):"); other digits mean the box is a value, not a label.
             var labelWords = Bracketed.Replace(line[0].Text, " ");
-            if (line.Count != 2 || !labelWords.Any(char.IsLetter) || labelWords.Any(char.IsDigit) || line[0].Text.Length > 40)
+            // A box ending in a colon is another label, not a value: "Invoice to:" and "Order ID:" side by side are two labels with no value yet.
+            if (line.Count != 2 || !labelWords.Any(char.IsLetter) || labelWords.Any(char.IsDigit) || line[0].Text.Length > 40 || line[1].Text.TrimEnd().EndsWith(':'))
             {
                 continue;
             }
@@ -695,6 +763,41 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                 var text = IsTable(pageObject) ? null : ReadTextContent(pageObject);
                 var read = IsTable(pageObject) ? "table" : IsTextBearingObject(pageObject) ? "read" : "skipped";
                 lines.Add($"p{pageIndex}:{type}[{(text ?? string.Empty).Length} chars, {read}]");
+            }
+        }
+
+        return lines;
+    }
+
+    /// <summary>Compact per-object summary (type, bounds, text) for debug logging of layout pairing issues.</summary>
+    public static IReadOnlyList<string> DescribeObjectDetails(JsonElement root, int limit = 60)
+    {
+        var lines = new List<string>();
+        if (!root.TryGetProperty("Pages", out var pages) || pages.ValueKind != JsonValueKind.Array)
+        {
+            return lines;
+        }
+
+        var pageIndex = 0;
+        foreach (var page in pages.EnumerateArray())
+        {
+            pageIndex++;
+            if (page.ValueKind != JsonValueKind.Object || !TryGetArrayProperty(page, out var pageObjects, "PageObjects", "pageObjects"))
+            {
+                continue;
+            }
+
+            foreach (var pageObject in pageObjects.EnumerateArray())
+            {
+                if (lines.Count >= limit) return lines;
+                if (pageObject.ValueKind != JsonValueKind.Object) continue;
+
+                var type = TryGetStringProperty(pageObject, out var t, "Type", "type") ? t : "(none)";
+                var bounds = ReadBounds(pageObject);
+                var rect = bounds is { Length: >= 4 } ? $"[{bounds[0]:0.#},{bounds[1]:0.#},{bounds[2]:0.#},{bounds[3]:0.#}]" : "[]";
+                var text = IsTable(pageObject) ? "(table)" : (ReadTextContent(pageObject) ?? string.Empty).Replace("\r", "\\r").Replace("\n", "\\n");
+                if (text.Length > 80) text = text[..80] + "...";
+                lines.Add($"p{pageIndex}:{type}{rect}=\"{text}\"");
             }
         }
 
@@ -845,7 +948,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         }
 
         fieldName = name;
-        fieldValue = value;
+        fieldValue = CheckBoxChoice.Match(value) is { Success: true } choice ? choice.Groups["choice"].Value : value;
         return true;
     }
 
@@ -891,9 +994,16 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     private static bool IsBlank(string value) =>
         !value.Any(char.IsLetterOrDigit) && value.All(c => c is '_' or '/' or '.' or ',' or ';' or ':' || char.IsWhiteSpace(c));
 
+    /// <summary>
+    /// A printed caption under a blank line, not an entered value: wholly in parentheses and listing alternatives ("(Landlord / Solicitor /
+    /// Manager / Trustee)"). A value that only starts with a bracket, such as a phone number "(303) 555-0147", is not matched.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex FormCaption = new(
+        @"^\([^()]*\p{L}[^()]*/[^()]*\p{L}[^()]*\)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     private static bool IsNoise(string fieldName, string fieldValue)
     {
-        if (string.IsNullOrWhiteSpace(fieldName) || string.IsNullOrWhiteSpace(fieldValue) || IsBlank(fieldValue))
+        if (string.IsNullOrWhiteSpace(fieldName) || string.IsNullOrWhiteSpace(fieldValue) || IsBlank(fieldValue) || FormCaption.IsMatch(fieldValue.Trim()))
         {
             return true;
         }
@@ -913,9 +1023,13 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             || fieldName.Equals(fieldValue, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static readonly System.Text.RegularExpressions.Regex StrayMarks = new(
+        @"^\s*(?:[\p{Ll}|\[\]\.,;:'`~]\s*)+(?=\p{Lu}\p{Ll})", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     private static string NormalizeLabel(string value)
     {
-        var trimmed = NormalizeWhitespace(value).Trim(' ', '-', '.', '\t');
+        // Marks the engine read from a border or an icon in front of a label ("i i Phone", "| ] Email"): lone lowercase letters or brackets before a capitalised word.
+        var trimmed = StrayMarks.Replace(NormalizeWhitespace(value), string.Empty).Trim(' ', '-', '.', '\t');
         if (string.IsNullOrWhiteSpace(trimmed))
         {
             return string.Empty;
@@ -925,9 +1039,31 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
         return char.ToUpperInvariant(cleaned[0]) + cleaned[1..].ToLowerInvariant();
     }
 
+    /// <summary>
+    /// Printed text after an entered value that is not part of it: a defined-term caption ("Kevin Longman (the "Tenant")", which a scan cuts to
+    /// "(the") or a date format hint ("06/01/2023 (mm/dd/yyyy)"). A caption that is all there is of a value is left to the noise rules.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex TrailingCaption = new(
+        @"\s*\((?:the\s[^()]*|the|(?:[mdy]{1,4}[/.\-]){1,2}[mdy]{2,4})\)?\s*$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>
+    /// A line of check boxes ("Apartment O Single-family 0 Condominium O Townhome"): an empty box is read as "O" or "0" and the engine drops a
+    /// ticked one, so the option that has no box in front of it is the one chosen. Needs at least two empty boxes between words.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex CheckBoxChoice = new(
+        @"^(?<choice>\p{L}[\p{L}-]*(?:\s\p{L}[\p{L}-]*)?)(?:\s(?:[O0]{1,2}|\[\s?\]?)\s\p{L}[\p{L}-]*(?:\s\p{L}[\p{L}-]*)?)+(?:\s(?:[O01]+|\[\s?\]?))?$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     private static string NormalizeValue(string value)
     {
         var cleaned = NormalizeWhitespace(PlaceholderRun.Replace(value, " ")).Trim();
+        var withoutCaption = TrailingCaption.Replace(cleaned, string.Empty).TrimEnd();
+        if (withoutCaption.Any(char.IsLetterOrDigit))
+        {
+            cleaned = withoutCaption;
+        }
+
         return cleaned.Any(char.IsLetterOrDigit) ? cleaned : string.Empty;
     }
 

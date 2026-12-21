@@ -212,7 +212,15 @@ public sealed class DestinationOperationsService
     public static SftpTarget SftpTargetFrom(Dictionary<string, string> c) => new(
         Get(c, "host"), int.TryParse(Get(c, "port", "22"), out var p) ? p : 22, Get(c, "authType", "SSH Key"),
         Get(c, "username"), Get(c, "secret"), Get(c, "destDir"),
-        string.IsNullOrEmpty(Get(c, "passphrase")) ? null : Get(c, "passphrase"));
+        string.IsNullOrEmpty(Get(c, "passphrase")) ? null : Get(c, "passphrase"),
+        string.Equals(Get(c, "createFolderIfMissing"), "true", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Save-time check of an SFTP destination folder; creates it only when the destination's "createFolderIfMissing" setting is on.</summary>
+    public async Task<DestinationOperationResult> EnsureSftpFolderAsync(Guid tenantId, string configJson, CancellationToken ct)
+    {
+        var s = await _sftp.EnsureFolderAsync(tenantId, SftpTargetFrom(ParseConfig(configJson)), ct);
+        return new DestinationOperationResult(s.Success, s.Message);
+    }
 
     public async Task<DestinationOperationResult> TestAsync(Guid tenantId, IntegrationDestinationType type, string configJson, CancellationToken ct)
     {
@@ -226,9 +234,13 @@ public sealed class DestinationOperationsService
                 var s = await _sftp.TestAsync(tenantId, SftpTargetFrom(c), ct);
                 return new DestinationOperationResult(s.Success, s.Message);
             case IntegrationDestinationType.RESTWebhook:
-                return string.IsNullOrWhiteSpace(Get(c, "url"))
-                    ? new DestinationOperationResult(false, "Enter an endpoint URL.")
-                    : new DestinationOperationResult(true, "The endpoint is configured. Use Send sample to check it end to end.");
+                if (string.IsNullOrWhiteSpace(Get(c, "url"))) return new DestinationOperationResult(false, "Enter an endpoint URL.");
+                Dictionary<string, string> testHeaders;
+                try { testHeaders = JsonSerializer.Deserialize<Dictionary<string, string>>(Get(c, "headers", "{}")) ?? new(); }
+                catch (JsonException) { return new DestinationOperationResult(false, "Custom headers must be valid JSON."); }
+                var rt = await _rest.TestAsync(tenantId, new RestTestRequest(Get(c, "url"), Get(c, "authType", "None"), Get(c, "secret"),
+                    testHeaders, Get(c, "tokenUrl"), Get(c, "clientId")), ct);
+                return new DestinationOperationResult(rt.Success, rt.Message);
             default:
                 return new DestinationOperationResult(false, $"Testing {type} is not supported here.");
         }

@@ -9,8 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace BoldIdp.Application.Reviews.Audit;
 
 /// <summary>
-/// Handles one published review outcome (S-004R §2.6, §9.2; D-S004R-08-03). A rejection with RequiresReExtraction creates a
-/// processing job for the review's document and places it on the background queue; it never runs extraction inline.
+/// Handles one published review outcome (S-004R §2.6, §9.2; D-S004R-08-03). A rejection ends the review; it no longer queues a
+/// re-extraction (removed Dec 2026). A superseded review queues the document for processing again; it never runs extraction inline.
 /// Approval has no downstream processor yet: it is consumed and logged (the extension point for later packages).
 /// </summary>
 public sealed class ReviewEventProcessor
@@ -37,21 +37,8 @@ public sealed class ReviewEventProcessor
     {
         switch (domainEvent)
         {
-            case ReviewRejected { RequiresReExtraction: true } rejected:
-                var review = await _reviews.GetAsync(rejected.TenantId, rejected.ReviewId, cancellationToken);
-                if (review is null)
-                {
-                    _logger.LogWarning("ReviewRejected for unknown review {ReviewId}; re-extraction not queued.", rejected.ReviewId);
-                    return;
-                }
-
-                var job = new DocumentProcessingJob { DocumentId = review.DocumentId, Status = "Queued", CurrentStage = "Queued", Progress = 0 };
-                await _jobs.SaveAsync(job, cancellationToken);
-                await _queue.QueueAsync(job.JobId, cancellationToken);
-                _logger.LogInformation("Re-extraction queued JobId={JobId} ReviewId={ReviewId} DocumentId={DocumentId}", job.JobId, rejected.ReviewId, review.DocumentId);
-                break;
             case ReviewRejected rejected:
-                _logger.LogInformation("ReviewRejected consumed ReviewId={ReviewId}; no re-extraction requested.", rejected.ReviewId);
+                _logger.LogInformation("ReviewRejected consumed ReviewId={ReviewId}.", rejected.ReviewId);
                 break;
             case ReviewSuperseded superseded:
                 // The schema changed: the document is processed again against the new schema and gets a fresh review.

@@ -53,6 +53,19 @@ namespace BoldIdp.Contracts.Monitoring
         public DateTimeOffset GeneratedAt { get; init; }
     }
 
+    public sealed record SchemaHealthDto
+    {
+        public string SchemaPackageId { get; init; } = string.Empty;
+        public string SchemaName { get; init; } = string.Empty;
+        public string DocumentType { get; init; } = string.Empty;
+        /// <summary>Prebuilt or Custom.</summary>
+        public string Source { get; init; } = string.Empty;
+        public double? Accuracy { get; init; }
+        public int ReviewedDocuments { get; init; }
+        /// <summary>Healthy, NeedsAttention, Unhealthy or InsufficientData.</summary>
+        public string Label { get; init; } = "InsufficientData";
+    }
+
     public sealed record ErrorLogItemDto
     {
         public DateTimeOffset Date { get; init; }

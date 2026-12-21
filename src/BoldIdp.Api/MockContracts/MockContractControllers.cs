@@ -278,6 +278,7 @@ internal static class MockContractPayloads
 /// Exposes mock tenant endpoints for contract and documentation scenarios.
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize]
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/tenants")]
 public sealed class TenantsController : ControllerBase
@@ -312,6 +313,7 @@ public sealed class TenantsController : ControllerBase
 /// Exposes mock processing endpoints for contract and documentation scenarios.
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize]
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/processing")]
 public sealed class ProcessingController : ControllerBase
@@ -345,6 +347,7 @@ public sealed class ProcessingController : ControllerBase
 /// Exposes mock review endpoints for contract and documentation scenarios.
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize]
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/review")]
 public sealed class ReviewController : ControllerBase
@@ -378,6 +381,7 @@ public sealed class ReviewController : ControllerBase
 /// Exposes mock admin endpoints for contract and documentation scenarios.
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize]
 [ApiVersion("1.0")]
 [Route("api/v{version:apiVersion}/admin")]
 public sealed class AdminController : ControllerBase

@@ -12,14 +12,15 @@ public sealed record LiveDocumentCount(DocumentStatus Status, ProcessingStage St
 /// <summary>A document that reached a final state (Completed, Ready or Rejected) and when.</summary>
 public sealed record FinishedDocumentRow(Guid DocumentId, DocumentStatus Status, string? SchemaName, DateTimeOffset CreatedAt, DateTimeOffset FinishedAt);
 
-/// <summary>One field of a decided review: its name and whether the reviewer changed the value.</summary>
-public sealed record ReviewedFieldRow(string FieldName, bool Corrected);
+/// <summary>One field of a decided review: its name, whether the reviewer changed the value, and whether it was empty before and after review (nothing to extract).</summary>
+public sealed record ReviewedFieldRow(string FieldName, bool Corrected, bool Empty = false);
 
 /// <summary>A decided (approved or rejected) review with what the reviewer changed.</summary>
 public sealed record DecidedReviewRow(
     Guid DocumentId,
     bool Approved,
     bool TypeOverridden,
+    bool Classified,
     string? SchemaName,
     DateTimeOffset? StartedAt,
     DateTimeOffset DecidedAt,
@@ -84,17 +85,27 @@ public static class MonitoringFacts
 
     public static DateTimeOffset Utc(DateTime value) => new(DateTime.SpecifyKind(value, DateTimeKind.Utc));
 
-    public static DecidedReviewRow ToDecided(Review review, bool typeOverridden, string? schemaName)
+    public static DecidedReviewRow ToDecided(Review review, bool typeOverridden, bool classified, string? schemaName)
     {
         var approved = review.ReviewStatus == ReviewStatus.Approved;
         var originals = review.OriginalFields.ToDictionary(f => f.Id);
         var fields = approved && review.ApprovedData is { } data
             ? data.Fields.Select(f => new ReviewedFieldRow(f.FieldName,
-                originals.TryGetValue(f.Id, out var original) && !string.Equals(original.FieldValue, f.FieldValue, StringComparison.Ordinal))).ToArray()
+                originals.TryGetValue(f.Id, out var original) && !string.Equals(original.FieldValue, f.FieldValue, StringComparison.Ordinal),
+                string.IsNullOrWhiteSpace(f.FieldValue) && (!originals.TryGetValue(f.Id, out var before) || string.IsNullOrWhiteSpace(before.FieldValue)))).ToArray()
             : Array.Empty<ReviewedFieldRow>();
         var decided = review.ApprovedAt ?? review.RejectedAt ?? review.CompletedAt ?? review.UpdatedAt;
-        return new DecidedReviewRow(review.DocumentId, approved, typeOverridden, schemaName ?? review.SchemaName,
+        return new DecidedReviewRow(review.DocumentId, approved, typeOverridden, classified, schemaName ?? review.SchemaName,
             review.StartedAt is { } started ? Utc(started) : null, Utc(decided), fields);
+    }
+
+    /// <summary>A document counts as classified when the classifier assigned a real type: not empty, "Unknown" or the generic "Document Classifier".</summary>
+    public static bool IsClassified(string? documentType)
+    {
+        var type = documentType?.Trim() ?? string.Empty;
+        return type.Length > 0
+            && !type.Equals("Unknown", StringComparison.OrdinalIgnoreCase)
+            && !type.Equals("Document Classifier", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsTypeOverridden(string? classificationSource) =>
@@ -156,6 +167,7 @@ public sealed class RepositoryMonitoringReadStore : IMonitoringReadStore
             .Where(r => r.ReviewStatus is ReviewStatus.Approved or ReviewStatus.Rejected)
             .Select(r => MonitoringFacts.ToDecided(r,
                 documents.TryGetValue(r.DocumentId, out var d) && MonitoringFacts.IsTypeOverridden(d.ClassificationSource),
+                documents.TryGetValue(r.DocumentId, out var dc) && MonitoringFacts.IsClassified(dc.DocumentType),
                 documents.TryGetValue(r.DocumentId, out var doc) ? doc.SchemaName : null))
             .Where(r => r.DecidedAt >= from && r.DecidedAt < to)
             .ToArray();

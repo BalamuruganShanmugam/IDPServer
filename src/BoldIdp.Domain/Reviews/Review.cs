@@ -95,7 +95,6 @@ public sealed class Review
     public Guid? RejectedBy { get; private set; }
     public DateTime? RejectedAt { get; private set; }
     public string? RejectionComments { get; private set; }
-    public bool RequiresReExtraction { get; private set; }
     public string? Notes { get; private set; }
 
     /// <summary>Opaque concurrency token, maintained by persistence (WP-S004R-02).</summary>
@@ -214,13 +213,7 @@ public sealed class Review
         ReviewStatus = ReviewStatus.InReview;
         StartedAt = now;
         UpdatedAt = now;
-        if (AssignedTo is null)
-        {
-            AssignedTo = reviewerId;
-            AssignedAt = now;
-            Raise(new ReviewAssigned(Id, TenantId, reviewerId, reviewerId, now));
-        }
-
+        // Opening a review no longer makes the opener its permanent assignee: assignment is explicit (Assign / Reassign) so another processor can take over after expiry.
         Raise(new ReviewStarted(Id, TenantId, reviewerId, now));
     }
 
@@ -228,36 +221,85 @@ public sealed class Review
     /// Acquires or renews the lock (S-004R §4). Starts the review when NeedsReview.
     /// A non-assignee may lock only when the review is unassigned or <paramref name="canManage"/> is true (§4.4).
     /// </summary>
-    public void AcquireLock(Guid reviewerId, TimeSpan duration, DateTime now, bool canManage = false)
+    public void AcquireLock(Guid reviewerId, TimeSpan duration, DateTime now, bool canManage = false, Guid? sessionId = null, long? generation = null, TimeSpan? inactivityTimeout = null, bool allowLegacyRenewal = true)
     {
         EnsureNotTerminal();
+        var timeout = inactivityTimeout ?? DefaultInactivityTimeout;
 
-        if (Lock is { } current && !current.IsExpired(now) && current.LockedBy != reviewerId)
+        if (Lock is { } current && !current.IsExpired(now) && !current.IsInactive(now, timeout))
         {
-            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "This review is being edited by another user.", current.LockedBy, current.ExpiresAt);
-        }
+            // Renewal: the caller proves the session it already holds. A lock without a session (granted before sessions existed) is renewed by its own user.
+            var sameSession = sessionId is not null && current.SessionId == sessionId && (generation is null || generation == current.Generation);
+            var legacyRenewal = sessionId is null && current.LockedBy == reviewerId && (allowLegacyRenewal || current.SessionId is null);
+            if (!sameSession && !legacyRenewal)
+            {
+                var reason = sessionId is not null && generation < current.Generation ? ReviewLockReasons.SessionReplaced : ReviewLockReasons.HeldByOther;
+                throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "This review is being edited by another user.", current.LockedBy, current.ExpiresAt, lockReason: reason);
+            }
 
-        var renewed = Lock is { } held && !held.IsExpired(now) && held.LockedBy == reviewerId;
+            if (sameSession && current.LockedBy != reviewerId)
+            {
+                throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "This review is being edited by another user.", current.LockedBy, current.ExpiresAt, lockReason: ReviewLockReasons.HeldByOther);
+            }
+
+            Lock = current with { ExpiresAt = now.Add(duration), LastActivityAt = current.LastActivityAt ?? now };
+            UpdatedAt = now;
+            Raise(new ReviewLocked(Id, TenantId, reviewerId, Lock.ExpiresAt, true, now) { SessionId = Lock.SessionId, Generation = Lock.Generation });
+            return;
+        }
 
         if (AssignedTo is { } assignee && assignee != reviewerId && !canManage)
         {
             throw new ReviewDomainException(ReviewFailureKind.Forbidden, "The review is assigned to another reviewer.");
         }
 
-        CleanUpExpiredLock(reviewerId, now);
+        // A lock that ran out (lease or inactivity) is released first: the review goes back to Needs Review, then this grant takes it again.
+        var previous = Lock;
+        ReleaseExpiredLock(reviewerId, now, timeout);
 
         if (ReviewStatus == ReviewStatus.NeedsReview)
         {
             Start(reviewerId, now);
         }
 
-        Lock = new ReviewLock(reviewerId, renewed ? Lock!.AcquiredAt : now, now.Add(duration));
+        LockGeneration++;
+        LastReleaseReason = null;
+        Lock = new ReviewLock(reviewerId, now, now.Add(duration), Guid.NewGuid(), LockGeneration, now);
         UpdatedAt = now;
-        Raise(new ReviewLocked(Id, TenantId, reviewerId, Lock.ExpiresAt, renewed, now));
+        Raise(new ReviewLocked(Id, TenantId, reviewerId, Lock.ExpiresAt, false, now)
+        {
+            SessionId = Lock.SessionId,
+            Generation = Lock.Generation,
+            TakenOverFrom = previous?.LockedBy,
+            PreviousGeneration = previous?.Generation
+        });
     }
 
-    /// <summary>Releases the lock. Idempotent when none exists. Never changes status or discards the draft.</summary>
-    public void ReleaseLock(Guid userId, bool force, DateTime now)
+    /// <summary>Lease and inactivity defaults (Phase 1); the application layer passes the configured values.</summary>
+    public static readonly TimeSpan DefaultInactivityTimeout = TimeSpan.FromMinutes(20);
+
+    /// <summary>Per-review counter, +1 on every successful lock grant, never on heartbeat. Lets a late write from an older session be recognised.</summary>
+    public long LockGeneration { get; private set; }
+
+    /// <summary>Why the last lock ended (exit, logout, pageClose, admin, expired, inactivity); null while locked or never locked.</summary>
+    public string? LastReleaseReason { get; private set; }
+
+    /// <summary>
+    /// Keeps the lease alive (Phase 1 heartbeat). Changes no status and no rowVersion. Only a heartbeat that reports user activity resets the inactivity clock.
+    /// </summary>
+    public ReviewLock Heartbeat(Guid userId, ReviewSessionClaim claim, bool userActive, TimeSpan lease, DateTime now, TimeSpan? inactivityTimeout = null)
+    {
+        EnsureNotTerminal();
+        RequireSession(userId, claim, now, inactivityTimeout ?? DefaultInactivityTimeout);
+        Lock = Lock! with { ExpiresAt = now.Add(lease), LastActivityAt = userActive ? now : Lock!.LastActivityAt };
+        return Lock;
+    }
+
+    /// <summary>
+    /// Releases the lock and returns an In Review review to Needs Review. Idempotent when none exists, or when <paramref name="sessionId"/> is
+    /// not the current session (unless forced). Saved draft and manager assignment are kept.
+    /// </summary>
+    public void ReleaseLock(Guid userId, bool force, DateTime now, Guid? sessionId = null, string? reason = null, TimeSpan? inactivityTimeout = null)
     {
         if (Lock is null)
         {
@@ -265,9 +307,13 @@ public sealed class Review
         }
 
         var current = Lock;
-        if (current.IsExpired(now))
+        if (ReleaseExpiredLock(userId, now, inactivityTimeout ?? DefaultInactivityTimeout))
         {
-            CleanUpExpiredLock(userId, now);
+            return;
+        }
+
+        if (sessionId is not null && current.SessionId != sessionId && !force)
+        {
             return;
         }
 
@@ -276,16 +322,48 @@ public sealed class Review
             throw new ReviewDomainException(ReviewFailureKind.Forbidden, "Only the lock owner or a user with force-unlock permission may release the lock.");
         }
 
+        EndLock(userId, current, forced: current.LockedBy != userId, expired: false, reason ?? (current.LockedBy != userId ? "admin" : "exit"), now);
+    }
+
+    /// <summary>
+    /// Releases the lock when its lease ended or its holder was inactive too long. Used by every lock path and by the cleanup job.
+    /// Returns true when a lock was released.
+    /// </summary>
+    public bool ReleaseExpiredLock(Guid actor, DateTime now, TimeSpan? inactivityTimeout = null)
+    {
+        if (Lock is not { } current)
+        {
+            return false;
+        }
+
+        var inactive = current.IsInactive(now, inactivityTimeout ?? DefaultInactivityTimeout);
+        if (!current.IsExpired(now) && !inactive)
+        {
+            return false;
+        }
+
+        EndLock(actor, current, forced: false, expired: true, inactive ? "inactivity" : "expired", now);
+        return true;
+    }
+
+    private void EndLock(Guid actor, ReviewLock current, bool forced, bool expired, string reason, DateTime now)
+    {
         Lock = null;
+        LastReleaseReason = reason;
+        if (ReviewStatus == ReviewStatus.InReview)
+        {
+            ReviewStatus = ReviewStatus.NeedsReview;
+        }
+
         UpdatedAt = now;
-        Raise(new ReviewUnlocked(Id, TenantId, userId, current.LockedBy, current.LockedBy != userId, false, now));
+        Raise(new ReviewUnlocked(Id, TenantId, actor, current.LockedBy, forced, expired, now) { Reason = reason });
     }
 
     /// <summary>Persists partial progress (S-004R §2.3). Requires an unexpired lock owned by the caller; extends it.</summary>
     public void SaveDraft(Guid reviewerId, IEnumerable<FieldChange> changes, string? notes, TimeSpan lockDuration, DateTime now, bool canManage = false,
-        ReviewFieldScope? scope = null, ReviewRowEdits? rows = null)
+        ReviewFieldScope? scope = null, ReviewRowEdits? rows = null, ReviewSessionClaim? session = null)
     {
-        EnsureCanWrite(reviewerId, now, requireInReview: false, "save a draft", canManage);
+        EnsureCanWrite(reviewerId, now, requireInReview: false, "save a draft", canManage, session);
 
         var incoming = changes.ToList();
         // Validate before any mutation so a rejected save never leaves a half-started review behind.
@@ -360,7 +438,7 @@ public sealed class Review
             if (effectiveBefore.TryGetValue(id, out var before) && effectiveAfter.TryGetValue(id, out var after)) RaiseFieldEvents(reviewerId, before, after, now);
         }
 
-        Lock = Lock! with { ExpiresAt = now.Add(lockDuration) };
+        Lock = Lock! with { ExpiresAt = now.Add(lockDuration), LastActivityAt = now };
         UpdatedAt = now;
         Raise(new ReviewDraftSaved(Id, TenantId, reviewerId, incoming.Count, notesBefore, notes, GetSummary(), now));
     }
@@ -376,9 +454,9 @@ public sealed class Review
     /// </param>
     public void Approve(Guid reviewerId, IEnumerable<FieldChange>? changes, string? notes, IReadOnlyCollection<string> requiredFieldNames, DateTime now, bool canManage = false,
         ReviewFieldScope? scope = null, Func<IReadOnlyList<DocumentExtractionField>, IReadOnlyList<ApprovalRuleIssue>>? ruleCheck = null,
-        ApprovalOverride? approvalOverride = null)
+        ApprovalOverride? approvalOverride = null, ReviewSessionClaim? session = null)
     {
-        EnsureCanWrite(reviewerId, now, requireInReview: true, "approve", canManage);
+        EnsureCanWrite(reviewerId, now, requireInReview: true, "approve", canManage, session);
 
         var merged = new Dictionary<Guid, FieldChange>(DraftData?.Changes ?? new Dictionary<Guid, FieldChange>());
         var originals = BaseFields().ToDictionary(f => f.Id);
@@ -542,7 +620,7 @@ public sealed class Review
     /// Ordered preconditions of draft/approve/reject (S-004R §4.3, §4.4): state (409), then assignment ownership (403),
     /// then lock ownership (423). Assignment is evaluated before the lock check; <paramref name="canManage"/> bypasses it.
     /// </summary>
-    public void EnsureCanWrite(Guid userId, DateTime now, bool requireInReview, string action, bool canManage = false)
+    public void EnsureCanWrite(Guid userId, DateTime now, bool requireInReview, string action, bool canManage = false, ReviewSessionClaim? session = null)
     {
         if (requireInReview)
         {
@@ -558,27 +636,35 @@ public sealed class Review
             throw new ReviewDomainException(ReviewFailureKind.Forbidden, "The review is assigned to another reviewer.");
         }
 
-        RequireLockOwner(userId, now);
+        if (session is not null && (session.SessionId is not null || session.Required))
+        {
+            RequireSession(userId, session, now, DefaultInactivityTimeout);
+        }
+        else
+        {
+            RequireLockOwner(userId, now);
+        }
     }
 
     /// <summary>InReview -> Rejected (S-004R §2.6). Draft is retained for audit; lock released.</summary>
-    public void Reject(Guid reviewerId, string reason, bool requiresReExtraction, string notes, DateTime now, bool canManage = false)
+    public void Reject(Guid reviewerId, string reason, string? notes, DateTime now, bool canManage = false, ReviewSessionClaim? session = null)
     {
-        EnsureCanWrite(reviewerId, now, requireInReview: true, "reject", canManage);
+        EnsureCanWrite(reviewerId, now, requireInReview: true, "reject", canManage, session);
 
         if (string.IsNullOrWhiteSpace(reason) || reason.Length > 100)
         {
             throw new ReviewDomainException(ReviewFailureKind.Validation, "Reject reason is required (max 100 characters).");
         }
 
-        if (string.IsNullOrWhiteSpace(notes) || notes.Length > 2000)
+        // Comments are optional (the reject dialog asks only for a reason); when given they are kept for the audit.
+        notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        if (notes is { Length: > 2000 })
         {
-            throw new ReviewDomainException(ReviewFailureKind.Validation, "Reject notes are required (max 2000 characters).");
+            throw new ReviewDomainException(ReviewFailureKind.Validation, "Reject notes must be at most 2000 characters.");
         }
 
         ReviewStatus = ReviewStatus.Rejected;
         RejectionReason = reason;
-        RequiresReExtraction = requiresReExtraction;
         Notes = notes;
         RejectedBy = reviewerId;
         RejectedAt = now;
@@ -587,7 +673,7 @@ public sealed class Review
         CompletedBy = reviewerId;
         Lock = null;
         UpdatedAt = now;
-        Raise(new ReviewRejected(Id, TenantId, reviewerId, reason, requiresReExtraction, notes, now));
+        Raise(new ReviewRejected(Id, TenantId, reviewerId, reason, notes ?? string.Empty, now));
     }
 
     /// <summary>The reason recorded when a schema change sends a document back for processing.</summary>
@@ -664,8 +750,7 @@ public sealed class Review
                 throw new ReviewDomainException(ReviewFailureKind.Forbidden, "Reassigning a review with an active lock requires manage permission.");
             }
 
-            Lock = null;
-            Raise(new ReviewUnlocked(Id, TenantId, reassignedBy, current.LockedBy, true, false, now));
+            EndLock(reassignedBy, current, forced: true, expired: false, "admin", now);
         }
 
         var previous = AssignedTo;
@@ -717,15 +802,7 @@ public sealed class Review
     }
 
     /// <summary>Removes an expired lock and records it as an expired unlock (S-004R §8).</summary>
-    private void CleanUpExpiredLock(Guid actor, DateTime now)
-    {
-        if (Lock is { } expired && expired.IsExpired(now))
-        {
-            Lock = null;
-            UpdatedAt = now;
-            Raise(new ReviewUnlocked(Id, TenantId, actor, expired.LockedBy, false, true, now));
-        }
-    }
+    private void CleanUpExpiredLock(Guid actor, DateTime now) => ReleaseExpiredLock(actor, now);
 
     private long _version;
 
@@ -758,14 +835,40 @@ public sealed class Review
     {
         if (Lock is null || Lock.IsExpired(now))
         {
-            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "The caller does not hold an unexpired lock on this review.");
+            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "The caller does not hold an unexpired lock on this review.", lockReason: NoLockReason(null));
         }
 
         if (Lock.LockedBy != userId)
         {
-            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "This review is being edited by another user.", Lock.LockedBy, Lock.ExpiresAt);
+            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "This review is being edited by another user.", Lock.LockedBy, Lock.ExpiresAt, lockReason: ReviewLockReasons.HeldByOther);
         }
     }
+
+    /// <summary>The caller must hold the current session: same session id and generation, unexpired and not inactive (423 otherwise, with a reason).</summary>
+    private void RequireSession(Guid userId, ReviewSessionClaim claim, DateTime now, TimeSpan inactivityTimeout)
+    {
+        if (claim.SessionId is null || claim.Generation is null)
+        {
+            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "A review session is required to change this review.",
+                Lock?.LockedBy, Lock?.ExpiresAt, lockReason: Lock is { } held && !held.IsExpired(now) ? ReviewLockReasons.HeldByOther : NoLockReason(null));
+        }
+
+        if (Lock is null || Lock.IsExpired(now) || Lock.IsInactive(now, inactivityTimeout))
+        {
+            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "The caller does not hold an unexpired lock on this review.", lockReason: NoLockReason(claim.Generation));
+        }
+
+        if (Lock.SessionId != claim.SessionId || Lock.Generation != claim.Generation || Lock.LockedBy != userId)
+        {
+            var reason = claim.Generation < Lock.Generation ? ReviewLockReasons.SessionReplaced : ReviewLockReasons.HeldByOther;
+            throw new ReviewDomainException(ReviewFailureKind.LockNotHeld, "This review is being edited by another user.", Lock.LockedBy, Lock.ExpiresAt, lockReason: reason);
+        }
+    }
+
+    private string NoLockReason(long? claimedGeneration) =>
+        LastReleaseReason == "admin" ? ReviewLockReasons.ReleasedByAdmin
+        : claimedGeneration < LockGeneration ? ReviewLockReasons.SessionReplaced
+        : ReviewLockReasons.SessionExpired;
 
     private List<DocumentExtractionField> BuildEffective(IReadOnlyDictionary<Guid, FieldChange>? changes, bool approving)
     {

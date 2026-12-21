@@ -17,6 +17,23 @@ public sealed class StaticSchemaMatchEngine : ISchemaMatchEngine
     public StaticSchemaMatchEngine(ISchemaPackageSource packages) => _packages = packages;
 
     /// <inheritdoc />
+    public SchemaMatch Match(string? documentType, string? matchedSchema)
+    {
+        if (!string.IsNullOrWhiteSpace(matchedSchema))
+        {
+            var package = _packages.FindBySchemaName(matchedSchema.Trim());
+            if (package is { Enabled: true }
+                && !string.Equals(package.DocumentType, FallbackDocumentType, StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrWhiteSpace(documentType) || string.Equals(package.DocumentType, documentType.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                return new SchemaMatch(package.ToSchemaMetadata(), 1.0);
+            }
+        }
+
+        return Match(documentType);
+    }
+
+    /// <inheritdoc />
     public SchemaMatch Match(string? documentType)
     {
         if (!string.IsNullOrWhiteSpace(documentType))

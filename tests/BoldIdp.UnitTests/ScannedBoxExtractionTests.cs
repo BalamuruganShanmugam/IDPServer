@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using BoldIdp.Application.Extraction;
 using BoldIdp.Domain;
 using Xunit;
@@ -139,13 +139,16 @@ public sealed class ScannedBoxExtractionTests
     }
 
     [Fact]
-    public void Plain_Line_Tables_Are_Not_Read_When_The_Page_Has_A_Real_Table()
+    public void Plain_Line_Tables_Are_Not_Read_When_The_Page_Has_A_Real_Grid()
     {
         var json = Page(
             "{\"Type\":\"Text\",\"Bounds\":[10,10,400,40],\"Content\":{\"Text\":\"Description Qty Amount\\nWidget 2 $4.00\"},\"Confidence\":0.9}," +
-            "{\"Type\":\"Table\",\"Rows\":[]}");
+            "{\"Type\":\"Table\",\"Rows\":[{\"Cells\":[" +
+            "{\"RowStart\":0,\"ColStart\":0,\"Content\":{\"Text\":\"Description\"}},{\"RowStart\":0,\"ColStart\":1,\"Content\":{\"Text\":\"Qty\"}},{\"RowStart\":0,\"ColStart\":2,\"Content\":{\"Text\":\"Amount\"}}]}," +
+            "{\"Cells\":[{\"RowStart\":1,\"ColStart\":0,\"Content\":{\"Text\":\"Widget\"}},{\"RowStart\":1,\"ColStart\":1,\"Content\":{\"Text\":\"2\"}},{\"RowStart\":1,\"ColStart\":2,\"Content\":{\"Text\":\"$4.00\"}}]}]}");
 
-        Assert.Empty(Pairs(json));
+        // The grid gives the row once; the same lines as plain text are not read as a second table.
+        Assert.Equal(["Description=Widget", "Qty=2", "Amount=$4.00"], Pairs(json));
     }
 
     [Fact]

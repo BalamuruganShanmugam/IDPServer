@@ -10,6 +10,7 @@ namespace BoldIdp.Api.Controllers;
 /// Integration Sources API — manage where documents come FROM
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize]
 [Route("api/v1/integrations/sources")]
 public sealed class IntegrationSourcesController : ControllerBase
 {
@@ -85,6 +86,7 @@ public sealed class IntegrationSourcesController : ControllerBase
     /// Create a new integration source
     /// Configuration and credentials must be externalized (env vars or vault, never inline).
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost]
     [ProducesResponseType(typeof(IntegrationSourceResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -157,6 +159,7 @@ public sealed class IntegrationSourcesController : ControllerBase
     /// <summary>
     /// Update an existing integration source
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPut("{id}")]
     [ProducesResponseType(typeof(IntegrationSourceResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -222,6 +225,7 @@ public sealed class IntegrationSourcesController : ControllerBase
     /// <summary>
     /// Delete an integration source
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -245,6 +249,7 @@ public sealed class IntegrationSourcesController : ControllerBase
     /// Test connection to a source (without enabling)
     /// This validates credentials, connectivity, and permissions.
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("{id}/test-connection")]
     [ProducesResponseType(typeof(TestIntegrationSourceResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

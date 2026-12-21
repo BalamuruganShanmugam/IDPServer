@@ -66,6 +66,16 @@ public static class ReviewProblemMapper
                     locked.Extensions["lockedBy"] = by;
                 }
 
+                if (e.LockedByName is { } byName)
+                {
+                    locked.Extensions["lockedByName"] = byName;
+                }
+
+                if (e.LockReason is { } lockReason)
+                {
+                    locked.Extensions["reason"] = lockReason;
+                }
+
                 if (e.LockExpiresAt is { } until)
                 {
                     locked.Extensions["expiresAt"] = DateTime.SpecifyKind(until, DateTimeKind.Utc);

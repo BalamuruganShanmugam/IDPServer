@@ -208,9 +208,9 @@ public sealed class FormLayoutExtractionTests
 
         OcrLineLocator.Refine([field], [ContractLine]);
 
-        // The highlight covers the field's label and value ("Effective Date: 12/20/2024"), not the rest of the line.
+        // The highlight covers the value's words only ("12/20/2024"), not its label and not the rest of the line.
         var box = Box(field);
-        Assert.Equal((450m, 140m, 145m, 12m), (box.X, box.Y, box.Width, box.Height));
+        Assert.Equal((545m, 140m, 50m, 12m), (box.X, box.Y, box.Width, box.Height));
     }
 
     [Fact]

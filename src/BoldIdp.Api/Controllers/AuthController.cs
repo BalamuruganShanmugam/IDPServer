@@ -16,10 +16,14 @@ public sealed class AuthController : ControllerBase
 {
     private readonly AuthService _auth;
 
+    /// <summary>Rate-limit policy for the endpoints anyone can call (see Program.cs).</summary>
+    public const string RateLimitPolicy = "auth-anonymous";
+
     public AuthController(AuthService auth) => _auth = auth;
 
     [HttpPost("login", Name = "Login")]
     [AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(RateLimitPolicy)]
     [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -76,12 +80,14 @@ public sealed class AuthController : ControllerBase
 
     [HttpPost("invitations/inspect", Name = "InspectInvitation")]
     [AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(RateLimitPolicy)]
     [ProducesResponseType(typeof(InvitationInfoDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<InvitationInfoDto>> Inspect([FromBody] InspectInvitationRequest request, CancellationToken cancellationToken) =>
         Ok(await _auth.InspectInvitationAsync(request.Token, cancellationToken));
 
     [HttpPost("invitations/accept", Name = "AcceptInvitation")]
     [AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(RateLimitPolicy)]
     [ProducesResponseType(typeof(AcceptInvitationResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<AcceptInvitationResponse>> Accept([FromBody] AcceptInvitationRequest request, CancellationToken cancellationToken)
@@ -102,6 +108,7 @@ public sealed class AuthController : ControllerBase
     /// </summary>
     [HttpPost("forgot-password", Name = "ForgotPassword")]
     [AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(RateLimitPolicy)]
     [ProducesResponseType(StatusCodes.Status202Accepted)]
     public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest request, [FromServices] PasswordResetService resets, CancellationToken cancellationToken)
     {
@@ -111,12 +118,14 @@ public sealed class AuthController : ControllerBase
 
     [HttpPost("password-reset/inspect", Name = "InspectPasswordReset")]
     [AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(RateLimitPolicy)]
     [ProducesResponseType(typeof(PasswordResetInfoDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<PasswordResetInfoDto>> InspectPasswordReset([FromBody] InspectPasswordResetRequest request, [FromServices] PasswordResetService resets, CancellationToken cancellationToken) =>
         Ok(await resets.InspectAsync(request.Token, cancellationToken));
 
     [HttpPost("reset-password", Name = "ResetPassword")]
     [AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(RateLimitPolicy)]
     [ProducesResponseType(typeof(ResetPasswordResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ResetPasswordResponse>> ResetPassword([FromBody] ResetPasswordRequest request, [FromServices] PasswordResetService resets, CancellationToken cancellationToken)

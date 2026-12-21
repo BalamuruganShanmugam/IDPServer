@@ -130,8 +130,13 @@ public sealed class AiMaskingFlowTests
 
     private Task TurnOnAsync(AiMaskingMode masking) => _settings.SaveAsync(new TenantAiSettings
     {
-        TenantId = DefaultTenant.Id, Enabled = true, Provider = AiProvider.OpenRouter, BaseUrl = "https://openrouter.ai/api/v1",
-        Model = "vendor/model", EncryptedApiKey = _protector.Protect("sk"), MaskingMode = masking,
+        TenantId = DefaultTenant.Id,
+        Enabled = true,
+        Provider = AiProvider.OpenRouter,
+        BaseUrl = "https://openrouter.ai/api/v1",
+        Model = "vendor/model",
+        EncryptedApiKey = _protector.Protect("sk"),
+        MaskingMode = masking,
     });
 
     private static DocumentContext Document(params ExtractedField[] fields) => new()

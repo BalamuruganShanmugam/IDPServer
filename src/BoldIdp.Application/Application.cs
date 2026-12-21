@@ -40,7 +40,28 @@ public static class DependencyInjection
         services.AddSingleton<BoldIdp.Application.SchemaPackages.ISchemaPackageFactory, BoldIdp.Application.SchemaPackages.SchemaPackageFactory>();
         services.AddSingleton<BoldIdp.Application.ITenantProvider, BoldIdp.Application.DefaultTenantProvider>();
         services.AddScoped<BoldIdp.Application.Reviews.Authorization.ReviewTenantGuard>();
-        services.AddSingleton<BoldIdp.Application.Reviews.Locking.ReviewLockOptions>();
+        services.AddSingleton(sp =>
+        {
+            var options = new BoldIdp.Application.Reviews.Locking.ReviewLockOptions();
+            var config = sp.GetService<Microsoft.Extensions.Configuration.IConfiguration>();
+            if (config is not null)
+            {
+                Microsoft.Extensions.Configuration.ConfigurationBinder.Bind(config.GetSection("Review:Lock"), options);
+                if (config.GetSection("Review:Lock:DurationMinutes").Value is not null && sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>() is not null)
+                {
+                    Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("ReviewLockOptions"),
+                        "Review:Lock:DurationMinutes is retired and ignored. Use Review:Lock:LeaseSeconds (default 90) and the heartbeat settings instead.");
+                }
+            }
+            var problems = options.Validate();
+            if (problems.Count > 0)
+            {
+                throw new InvalidOperationException("Invalid Review:Lock settings: " + string.Join(" ", problems));
+            }
+
+            return options;
+        });
+        services.AddHostedService<BoldIdp.Application.Reviews.Locking.ReviewLockExpiryService>();
         services.AddOptions<BoldIdp.Application.Reviews.Audit.AuditRetentionOptions>().BindConfiguration(BoldIdp.Application.Reviews.Audit.AuditRetentionOptions.SectionName).ValidateOnStart();
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Reviews.Audit.AuditRetentionOptions>, BoldIdp.Application.Reviews.Audit.AuditRetentionOptionsValidator>();
         services.AddOptions<BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions>().BindConfiguration(BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions.SectionName).ValidateOnStart();
@@ -58,6 +79,7 @@ public static class DependencyInjection
         services.AddScoped<BoldIdp.Application.Exports.DocumentDataExport>();
         services.AddScoped<BoldIdp.Application.SchemaPackages.SchemaChangeService>();
         services.AddScoped<BoldIdp.Application.Processing.DocumentReprocessService>();
+        services.AddScoped<BoldIdp.Application.Processing.DocumentDeleteService>();
         services.AddOptions<BoldIdp.Application.Exports.ExportSchedulerOptions>().BindConfiguration(BoldIdp.Application.Exports.ExportSchedulerOptions.SectionName);
         services.AddScoped<BoldIdp.Application.Exports.ExportExecutor>();
         services.AddScoped<BoldIdp.Application.Exports.ExportScheduler>();

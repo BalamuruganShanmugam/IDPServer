@@ -9,8 +9,9 @@ public static class AdminAuditCategories
     public const string Security = "Security";
     public const string Schema = "Schema";
     public const string Permission = "Permission";
+    public const string Document = "Document";
 
-    public static IReadOnlyList<string> All { get; } = new[] { User, Security, Schema, Permission };
+    public static IReadOnlyList<string> All { get; } = new[] { User, Security, Schema, Permission, Document };
 }
 
 /// <summary>Action texts (master spec §9.2). Copy exactly.</summary>
@@ -41,6 +42,7 @@ public static class AdminAuditActions
     public const string SchemaPublished = "Schema Published";
     public const string AiSettingsUpdated = "AI Settings Updated";
     public const string AiConnectionTested = "AI Connection Tested";
+    public const string DocumentDeleted = "Document Deleted";
 
     /// <summary>The category of an action (master spec §9.2). Unknown actions return "User".</summary>
     public static string CategoryOf(string action) => action switch
@@ -49,6 +51,7 @@ public static class AdminAuditActions
         LoginSuccess or LoginFailure or PasswordResetRequested or PasswordResetByAdmin or PasswordResetCompleted
             or AiSettingsUpdated or AiConnectionTested => AdminAuditCategories.Security,
         SchemaCreated or SchemaUpdated or SchemaDeleted or SchemaCloned or SchemaPublished => AdminAuditCategories.Schema,
+        DocumentDeleted => AdminAuditCategories.Document,
         _ when action.StartsWith(BoldIdp.Application.ApiIntake.ApiIntakeAudit.Prefix, StringComparison.Ordinal) => AdminAuditCategories.Security,
         _ => AdminAuditCategories.User
     };
@@ -62,6 +65,8 @@ public sealed record AuditTarget(string Type, string? Id, string Name)
     public static AuditTarget ForUser(TenantUser user) => new("User", user.Id.ToString(), user.Name);
 
     public static AuditTarget ForSchema(string schemaId, string schemaName) => new("Schema", schemaId, schemaName);
+
+    public static AuditTarget ForDocument(Guid documentId, string fileName) => new("Document", documentId.ToString(), fileName);
 }
 
 /// <summary>One admin audit event (master spec §9.1).</summary>

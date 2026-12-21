@@ -277,7 +277,7 @@ public sealed class ReviewCreationTests
         var created = await mediator.Send(new CreateReviewCommand(e));
         var review = (await reviews.GetAsync(Tenant, created.ReviewId!.Value))!;
         review.AcquireLock(ReviewTestSupport.UserA, ReviewTestSupport.LockDuration, DateTime.UtcNow);
-        review.Reject(ReviewTestSupport.UserA, "Bad scan", true, "notes", DateTime.UtcNow);
+        review.Reject(ReviewTestSupport.UserA, "Bad scan", "notes", DateTime.UtcNow);
         await reviews.UpdateAsync(review);
 
         var again = await mediator.Send(new CreateReviewCommand(e));

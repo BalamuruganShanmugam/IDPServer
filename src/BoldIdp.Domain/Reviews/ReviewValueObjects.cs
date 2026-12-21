@@ -68,9 +68,24 @@ public sealed class ReviewApprovedData
     public string? Notes { get; }
 }
 
-public sealed record ReviewLock(Guid LockedBy, DateTime AcquiredAt, DateTime ExpiresAt)
+public sealed record ReviewLock(Guid LockedBy, DateTime AcquiredAt, DateTime ExpiresAt, Guid? SessionId = null, long Generation = 0, DateTime? LastActivityAt = null)
 {
     public bool IsExpired(DateTime utcNow) => ExpiresAt <= utcNow;
+
+    /// <summary>True when the user has been inactive for longer than <paramref name="timeout"/>. Locks without activity tracking never time out this way.</summary>
+    public bool IsInactive(DateTime utcNow, TimeSpan timeout) => LastActivityAt is { } last && last + timeout <= utcNow;
+}
+
+/// <summary>The session a write request claims. <paramref name="Required"/> is true when the caller must prove a session (legacy calls disabled).</summary>
+public sealed record ReviewSessionClaim(Guid? SessionId, long? Generation, bool Required = false);
+
+/// <summary>Why a lock was refused or ended; sent to clients as the 423 <c>reason</c> member.</summary>
+public static class ReviewLockReasons
+{
+    public const string HeldByOther = "held-by-other";
+    public const string SessionExpired = "session-expired";
+    public const string SessionReplaced = "session-replaced";
+    public const string ReleasedByAdmin = "released-by-admin";
 }
 
 /// <summary>Workspace summary (S-004R §5).</summary>

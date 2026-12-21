@@ -130,7 +130,7 @@ public sealed class ReviewCompletionWorkflowTests
         Assert.Equal(UserA, completed.ActorId);
 
         var rejected = InReview();
-        rejected.Reject(UserA, "bad scan", false, "n", Now);
+        rejected.Reject(UserA, "bad scan", "n", Now);
         Assert.Empty(rejected.DomainEvents.OfType<ReviewCompleted>());
     }
 
@@ -139,7 +139,7 @@ public sealed class ReviewCompletionWorkflowTests
     {
         var e = Env.Create();
         var r = await e.SeedAsync();
-        var res = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad scan", "unreadable", false, e.Rv(r)), default);
+        var res = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad scan", "unreadable", e.Rv(r)), default);
 
         Assert.Equal(ReviewStatus.Rejected, res.ReviewStatus);
         Assert.Equal("Rejected", res.DocumentStatus);
@@ -156,7 +156,7 @@ public sealed class ReviewCompletionWorkflowTests
     {
         var e = Env.Create();
         var r = await e.SeedAsync();
-        await Assert.ThrowsAsync<ReviewDomainException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, " ", "n", false, e.Rv(r)), default));
+        await Assert.ThrowsAsync<ReviewDomainException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, " ", "n", e.Rv(r)), default));
         Assert.Equal(ReviewStatus.InReview, r.ReviewStatus);
     }
 
@@ -167,7 +167,7 @@ public sealed class ReviewCompletionWorkflowTests
         var done = await e.SeedAsync();
         await e.Approve.Handle(new ApproveReviewCommand(done.TenantId, UserA, done.Id, false, ResolveAll(done).Select(c => Edit(c.FieldId, c.FieldValue)).ToArray(), null, e.Rv(done)), default);
         var rejected = await e.SeedAsync();
-        await e.Reject.Handle(new RejectReviewCommand(rejected.TenantId, UserA, rejected.Id, false, "bad", "n", false, e.Rv(rejected)), default);
+        await e.Reject.Handle(new RejectReviewCommand(rejected.TenantId, UserA, rejected.Id, false, "bad", "n", e.Rv(rejected)), default);
         var open = NewReview();
         await e.Reviews.SaveAsync(open);
 

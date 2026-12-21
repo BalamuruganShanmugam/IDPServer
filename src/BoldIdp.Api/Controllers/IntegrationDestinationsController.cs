@@ -10,6 +10,7 @@ namespace BoldIdp.Api.Controllers;
 /// Integration Destinations API — manage where approved documents go TO
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize]
 [Route("api/v1/integrations/destinations")]
 public sealed class IntegrationDestinationsController : ControllerBase
 {
@@ -92,6 +93,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     /// <summary>
     /// Create a new integration destination
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost]
     [ProducesResponseType(typeof(IntegrationDestinationResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -151,6 +153,20 @@ public sealed class IntegrationDestinationsController : ControllerBase
             if (!applied.Success) return BadRequest(new { error = applied.Message });
         }
 
+        if (destType == IntegrationDestinationType.RESTWebhook && !SimpleIntegrationTrialService.IsLocalInbox(request.ConfigurationJson))
+        {
+            var reachable = await _operations.TestAsync(ResolveTenantId(), destType, request.ConfigurationJson, ct);
+            if (!reachable.Success) return BadRequest(new { error = reachable.Message });
+        }
+
+        if (destType == IntegrationDestinationType.SFTP)
+        {
+            var folder = await _operations.EnsureSftpFolderAsync(ResolveTenantId(), request.ConfigurationJson, ct);
+            if (!folder.Success) return BadRequest(new { error = folder.Message });
+            if (folder.Message.Contains("was created", StringComparison.Ordinal))
+                _logger.LogInformation("Audit: SFTP destination folder created for new destination {Name}: {Message}", request.Name, folder.Message);
+        }
+
         var destination = new IntegrationDestination
         {
             TenantId = tenantId,
@@ -176,6 +192,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     /// <summary>
     /// Update an existing integration destination
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPut("{id}")]
     [ProducesResponseType(typeof(IntegrationDestinationResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -246,6 +263,21 @@ public sealed class IntegrationDestinationsController : ControllerBase
             if (!applied.Success) return BadRequest(new { error = applied.Message });
         }
 
+        if (destination.DestinationType == IntegrationDestinationType.RESTWebhook && !string.IsNullOrWhiteSpace(request.ConfigurationJson)
+            && !SimpleIntegrationTrialService.IsLocalInbox(destination.ConfigurationJson))
+        {
+            var reachable = await _operations.TestAsync(ResolveTenantId(), destination.DestinationType, destination.ConfigurationJson, ct);
+            if (!reachable.Success) return BadRequest(new { error = reachable.Message });
+        }
+
+        if (destination.DestinationType == IntegrationDestinationType.SFTP && !string.IsNullOrWhiteSpace(request.ConfigurationJson))
+        {
+            var folder = await _operations.EnsureSftpFolderAsync(ResolveTenantId(), destination.ConfigurationJson, ct);
+            if (!folder.Success) return BadRequest(new { error = folder.Message });
+            if (folder.Message.Contains("was created", StringComparison.Ordinal))
+                _logger.LogInformation("Audit: SFTP destination folder created for destination {DestinationId}: {Message}", destination.Id, folder.Message);
+        }
+
         destination.UpdatedBy = User?.Identity?.Name ?? "system";
         destination.Version = request.Version;
 
@@ -258,6 +290,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     /// <summary>
     /// Delete an integration destination
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -280,6 +313,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     /// <summary>
     /// Test connection to a destination
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("{id}/test-connection")]
     [ProducesResponseType(typeof(TestIntegrationDestinationResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -315,6 +349,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     }
 
     /// <summary>Tests an unsaved destination configuration (used by the wizard).</summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("test")]
     public async Task<IActionResult> TestUnsaved([FromBody] AdHocDestinationRequest request, CancellationToken ct)
     {
@@ -323,6 +358,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     }
 
     /// <summary>Sends one sample document to an unsaved destination configuration.</summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("sample")]
     public async Task<IActionResult> SendSample([FromBody] AdHocDestinationRequest request, CancellationToken ct)
     {
@@ -377,6 +413,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     }
 
     /// <summary>Lists the columns of an existing database table.</summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("database/discover-columns")]
     public async Task<IActionResult> DiscoverColumns([FromBody] AdHocDestinationRequest request, CancellationToken ct)
     {
@@ -402,6 +439,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     }
 
     /// <summary>The tables of the connection's database schema, with whether Bold IDP manages each, for the table-name dropdown.</summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("database/tables")]
     public async Task<IActionResult> ListTables([FromBody] AdHocDestinationRequest request, CancellationToken ct)
     {
@@ -420,6 +458,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     /// The state of one schema's tables (main and child tables): whether each exists, whether Bold IDP manages it, and its columns with
     /// what a delivery needs to know (nullable, default, filled by the database).
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("database/inspect")]
     public async Task<IActionResult> InspectTables([FromBody] AdHocDestinationRequest request, CancellationToken ct)
     {
@@ -482,6 +521,7 @@ public sealed class IntegrationDestinationsController : ControllerBase
     /// <summary>
     /// Manually trigger delivery of documents to this destination
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost("{id}/deliver")]
     [ProducesResponseType(typeof(ManualDeliveryResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

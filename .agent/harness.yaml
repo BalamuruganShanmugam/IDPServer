@@ -11,7 +11,11 @@ tier: "L0"
 #
 # Gates run sorted by lane (inner, then outer), then by id. The numeric id
 # prefix is the run order; the harness has no dependency field.
-#   inner: 00-restore, 01-build, 02-lint, 03-test, 04-harness-verify
+#   inner: 00-restore, 01-build, 02-lint, 03-test, 04-harness-verify,
+#          07-vulnerable-packages, 08-secret-scan
+#   03-test includes tests/BoldIdp.ArchitectureTests/SecurityRulesTests.cs: every endpoint states who may
+#   call it, anonymous endpoints are an approved list, integration changes need the manage permission,
+#   and secrets are never encrypted with the development key outside development.
 #   outer: 05-docker-build, 06-image-smoke
 #
 # Day-to-day:          python3 .agent/tools/harness.py gate run --lane inner --task T-xxx
@@ -153,6 +157,27 @@ gates:
       (NU1900). The Application project already pins Kiota for GHSA-7j59-v9qr-6fq9;
       this gate stops such packages from coming back. The id is 07 so the
       docker gate ids stay stable.
+
+  - id: 08-secret-scan
+    tier: L0
+    lane: inner
+    claim: "no credential (private key, cloud or API token, secret config value) is committed"
+    tool: python
+    license: "n/a (repository script)"
+    command: python3 scripts/check-secrets.py
+    versionCommand: python3 --version
+    parser: regex
+    parserArgs:
+      pattern: 'secret_findings=(?P<findings>\d+)'
+    threshold: exit == 0 and findings == 0
+    blocking: true
+    timeoutSeconds: 300
+    installHint: "needs Python 3 (already required by the harness)"
+    rationale: >
+      Added after the 2026-12-16 review found a fixed encryption key in code. Scans every tracked file for
+      private keys, AWS/GitHub/Slack/OpenAI/Google/Azure tokens, passwords in connection strings, and secret
+      values in appsettings*.json and .env files. A reviewed false positive goes in .secrets-allowlist with a
+      comment saying why; the script itself needs no install.
 
   - id: 05-docker-build
     tier: L0

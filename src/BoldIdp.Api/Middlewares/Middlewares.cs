@@ -102,10 +102,14 @@ internal sealed class GlobalExceptionMiddleware
     private readonly RequestDelegate _next;
     private readonly ILogger<GlobalExceptionMiddleware> _logger;
 
-    public GlobalExceptionMiddleware(RequestDelegate next, ILogger<GlobalExceptionMiddleware> logger)
+    private readonly bool _showDetails;
+
+    public GlobalExceptionMiddleware(RequestDelegate next, ILogger<GlobalExceptionMiddleware> logger, Microsoft.Extensions.Hosting.IHostEnvironment? environment = null)
     {
         _next = next;
         _logger = logger;
+        // The exception text can hold internal details (SQL, paths, host names); callers outside development get a reference instead.
+        _showDetails = environment is null || environment.EnvironmentName is "Development" or "Testing";
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -138,7 +142,7 @@ internal sealed class GlobalExceptionMiddleware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Unhandled exception processing request {Path}", context.Request.Path);
+            _logger.LogError(ex, "Unhandled exception processing request {Path} (reference {TraceId})", context.Request.Path, context.TraceIdentifier);
 
             if (!context.Response.HasStarted)
             {
@@ -146,7 +150,7 @@ internal sealed class GlobalExceptionMiddleware
                 context.Response.StatusCode = StatusCodes.Status500InternalServerError;
                 context.Response.ContentType = "application/json";
 
-                var payload = ApiResponse<string>.Failure("An unexpected error occurred.", ex.Message);
+                var payload = ApiResponse<string>.Failure("An unexpected error occurred.", _showDetails ? ex.Message : $"Reference: {context.TraceIdentifier}");
                 await context.Response.WriteAsync(JsonSerializer.Serialize(payload));
             }
         }

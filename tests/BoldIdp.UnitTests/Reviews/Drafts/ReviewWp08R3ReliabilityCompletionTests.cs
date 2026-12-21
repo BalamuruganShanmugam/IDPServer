@@ -55,7 +55,7 @@ public sealed class ReviewWp08R3ReliabilityCompletionTests
         public Task<Guid> DequeueAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
-    private static ReviewRejected Rejected(Guid tenant) => new(Guid.NewGuid(), tenant, UserA, "x", true, "n", Now);
+    private static ReviewRejected Rejected(Guid tenant) => new(Guid.NewGuid(), tenant, UserA, "x", "n", Now);
 
     private static FailedEventRecord Failed(ReviewDomainEvent e, bool transient = true) =>
         new() { Event = e, CorrelationId = "c", Error = "broker down", ErrorType = nameof(InvalidOperationException), Transient = transient };
@@ -172,7 +172,7 @@ public sealed class ReviewWp08R3ReliabilityCompletionTests
     {
         var review = NewReview();
         review.AcquireLock(UserA, LockDuration, Now);
-        review.Reject(UserA, "bad", true, "n", Now);
+        review.Reject(UserA, "bad", "n", Now);
         var audit = new InMemoryReviewAuditRepository();
         var drain = new ReviewEventDrain(audit, new FlakyPublisher { FailuresLeft = 1 }, TestIntegrity.Service, new ThrowingFailedStore());
 
@@ -187,7 +187,7 @@ public sealed class ReviewWp08R3ReliabilityCompletionTests
     {
         var review = NewReview();
         review.AcquireLock(UserA, LockDuration, Now);
-        review.Reject(UserA, "bad", true, "n", Now);
+        review.Reject(UserA, "bad", "n", Now);
         var log = new SpyLogger<ReviewEventDrain>();
         var drain = new ReviewEventDrain(new InMemoryReviewAuditRepository(), new FlakyPublisher { FailuresLeft = 1 }, TestIntegrity.Service, new ThrowingFailedStore(), null, log);
 
@@ -205,7 +205,7 @@ public sealed class ReviewWp08R3ReliabilityCompletionTests
     {
         var review = NewReview();
         review.AcquireLock(UserA, LockDuration, Now);
-        review.Reject(UserA, "bad", true, "n", Now);
+        review.Reject(UserA, "bad", "n", Now);
         var failed = new InMemoryReviewFailedEventStore();
         var publisher = new PermanentPublisher();
         await new ReviewEventDrain(new InMemoryReviewAuditRepository(), publisher, TestIntegrity.Service, failed, new DefaultReviewEventRetryPolicy()).DrainAsync(review, "c");
@@ -242,7 +242,7 @@ public sealed class ReviewWp08R3ReliabilityCompletionTests
         var (host, queue, dead, publisher, repo) = BuildConsumer(TimeSpan.FromMinutes(10));
         var r = NewReview();
         await repo.SaveAsync(r);
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         await host.StartAsync(default);
         await WaitAsync(() => queue.Calls == 1); // first attempt failed, now in a 10 minute backoff
 
@@ -260,7 +260,7 @@ public sealed class ReviewWp08R3ReliabilityCompletionTests
         var (host, queue, _, publisher, repo) = BuildConsumer(TimeSpan.FromMinutes(10));
         var r = NewReview();
         await repo.SaveAsync(r);
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         await host.StartAsync(default);
         await WaitAsync(() => queue.Calls == 1);
         await host.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(5));

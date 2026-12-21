@@ -36,7 +36,7 @@ public sealed class ReviewDecisionAuditTests
     public void Reject_records_rejector_time_reason_and_comments_and_leaves_approval_empty()
     {
         var review = InReview();
-        review.Reject(UserA, "Incorrect Extraction", false, "Claim number incorrect.", Now);
+        review.Reject(UserA, "Incorrect Extraction", "Claim number incorrect.", Now);
 
         Assert.Equal(UserA, review.RejectedBy);
         Assert.Equal(Now, review.RejectedAt);

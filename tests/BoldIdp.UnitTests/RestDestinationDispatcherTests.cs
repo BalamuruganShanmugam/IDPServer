@@ -45,6 +45,17 @@ public sealed class RestDestinationDispatcherTests
         Assert.Contains("INV-1", h.Body);
     }
 
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    [InlineData("DELETE")]
+    public async Task Always_posts_even_when_another_method_is_stored(string stored)
+    {
+        var h = new Handler();
+        await new RestDestinationDispatcher(new Factory(h), new Secrets()).SendAsync(Guid.NewGuid(), Req("https://api.example.com/v1") with { Method = stored });
+        Assert.Equal(HttpMethod.Post, h.Seen!.Method);
+    }
+
     [Fact]
     public async Task Sends_xml_when_requested()
     {

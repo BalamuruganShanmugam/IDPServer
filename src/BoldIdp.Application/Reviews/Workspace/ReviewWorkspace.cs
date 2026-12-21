@@ -38,7 +38,10 @@ public sealed record ReviewWorkspaceReviewDto(
     string RowVersion,
     ReviewWorkspaceDecisionDto? Approval = null,
     ReviewWorkspaceRejectionDto? Rejection = null,
-    decimal? ClassificationConfidence = null);
+    decimal? ClassificationConfidence = null,
+    DateTime? AssignedAt = null,
+    string? AssignedByName = null,
+    string? AssignmentNotes = null);
 
 /// <summary>Who approved, when, and with which comments. Null until the review is approved.</summary>
 public sealed record ReviewWorkspaceDecisionDto(Guid ApprovedBy, DateTime ApprovedOn, string? Comments);
@@ -144,6 +147,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
 
     private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
     private readonly BoldIdp.Application.Abstractions.Repositories.IReviewAuditRepository? _audit;
+    private readonly BoldIdp.Application.Identity.ITenantUserRepository? _users;
 
     public GetReviewWorkspaceQueryHandler(
         ReviewTenantGuard guard,
@@ -152,8 +156,10 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         BoldIdp.Domain.IDocumentRepository? contexts = null,
         BoldIdp.Application.Reviews.Creation.IExtractionSchemaService? schemas = null,
         BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null,
-        BoldIdp.Application.Abstractions.Repositories.IReviewAuditRepository? audit = null)
+        BoldIdp.Application.Abstractions.Repositories.IReviewAuditRepository? audit = null,
+        BoldIdp.Application.Identity.ITenantUserRepository? users = null)
     {
+        _users = users;
         _audit = audit;
         _versions = versions;
         _schemas = schemas;
@@ -161,6 +167,41 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         _guard = guard;
         _documents = documents;
         _packages = packages;
+    }
+
+    /// <summary>When the review is assigned: when, by whom, and the comment left with the assignment (from the latest assign or reassign audit entry).</summary>
+    private async Task<ReviewWorkspaceReviewDto> WithAssignmentAsync(ReviewWorkspaceReviewDto dto, Review review, Guid tenantId, CancellationToken ct)
+    {
+        if (review.AssignedTo is null)
+        {
+            return dto;
+        }
+
+        dto = dto with { AssignedAt = review.AssignedAt is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null };
+        if (_audit is null)
+        {
+            return dto;
+        }
+
+        var entry = (await _audit.GetAuditHistoryAsync(tenantId, review.Id, ct))
+            .LastOrDefault(a => a.EventType is nameof(ReviewAssigned) or nameof(ReviewReassigned));
+        if (entry is null)
+        {
+            return dto;
+        }
+
+        return dto with
+        {
+            AssignedByName = entry.UserId is { } by ? await LockedByNameAsync(tenantId, by, ct) : null,
+            AssignmentNotes = entry.Metadata.TryGetValue("notes", out var notes) && !string.IsNullOrWhiteSpace(notes) ? notes : null
+        };
+    }
+
+    private async Task<string?> LockedByNameAsync(Guid tenantId, Guid userId, CancellationToken ct)
+    {
+        if (_users is null) return null;
+        var user = await _users.GetAsync(tenantId, userId, ct);
+        return user is { IsDeleted: false } ? user.Name : null;
     }
 
     public async Task<ReviewWorkspaceResponse> Handle(GetReviewWorkspaceQuery request, CancellationToken cancellationToken)
@@ -187,7 +228,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var summary = ReviewSummaryDto.From(ReviewSummaryCalculator.Calculate(effective.Where(InScope).ToList()));
 
         var lockDto = review.Lock is { } l && !l.IsExpired(now)
-            ? new ReviewWorkspaceLockDto(l.LockedBy, null, l.AcquiredAt, l.ExpiresAt, request.CallerId is { } c && c == l.LockedBy)
+            ? new ReviewWorkspaceLockDto(l.LockedBy, await LockedByNameAsync(request.TenantId, l.LockedBy, cancellationToken), l.AcquiredAt, l.ExpiresAt, request.CallerId is { } c && c == l.LockedBy)
             : null;
 
         var pageCount = effective.Count == 0 ? 1 : Math.Max(1, effective.Max(f => f.PageNumber ?? 0));
@@ -202,11 +243,13 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
 
         var dto = new ReviewWorkspaceReviewDto(
             review.Id, review.DocumentId, review.ExtractionId, review.DocumentName, review.DocumentType, review.SchemaName, review.SchemaVersion,
-            review.ReviewStatus, review.ReviewReason, review.Reasons.ToList(), review.AssignedTo, null,
+            review.ReviewStatus, review.ReviewReason, review.Reasons.ToList(), review.AssignedTo,
+            review.AssignedTo is { } assignee ? await LockedByNameAsync(request.TenantId, assignee, cancellationToken) : null,
             review.CreatedAt, review.UpdatedAt, lockDto, review.Notes, ReviewRowVersion.Encode(review.RowVersion),
             review is { ApprovedBy: { } ab, ApprovedAt: { } aa } ? new ReviewWorkspaceDecisionDto(ab, DateTime.SpecifyKind(aa, DateTimeKind.Utc), review.ApprovalComments) : null,
             review is { RejectedBy: { } rb, RejectedAt: { } ra } ? new ReviewWorkspaceRejectionDto(rb, DateTime.SpecifyKind(ra, DateTimeKind.Utc), review.RejectionReason, review.RejectionComments) : null,
             classification is { } cc ? ConfidenceScale.ToPercent(cc) : null);
+        dto = await WithAssignmentAsync(dto, review, request.TenantId, cancellationToken);
 
         return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, package is null ? effective : WithoutCandidates(effective, review.OriginalFields, package.Schema), await ReviewRuleCheck.OverriddenAsync(_audit, review, cancellationToken)), await BuildApprovalAsync(review, scope, cancellationToken),
             package is null ? null : ReviewFieldStructure.Nodes(package.Schema), package?.PackageVersion.Value);

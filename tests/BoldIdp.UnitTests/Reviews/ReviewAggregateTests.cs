@@ -67,7 +67,7 @@ public sealed class ReviewAggregateTests
         var review = NewReview();
         review.Start(UserA, Now);
         Assert.Equal(ReviewStatus.InReview, review.ReviewStatus);
-        Assert.Equal(UserA, review.AssignedTo);
+        Assert.Null(review.AssignedTo); // Phase 1: opening does not assign
         Assert.Contains(review.DomainEvents, e => e is ReviewStarted);
     }
 
@@ -85,7 +85,7 @@ public sealed class ReviewAggregateTests
         review.ClearDomainEvents();
         review.AcquireLock(UserA, LockDuration, Now);
         Assert.Equal(ReviewStatus.InReview, review.ReviewStatus);
-        Assert.Equal(new[] { typeof(ReviewAssigned), typeof(ReviewStarted), typeof(ReviewLocked) }, review.DomainEvents.Select(e => e.GetType()).ToArray());
+        Assert.Equal(new[] { typeof(ReviewStarted), typeof(ReviewLocked) }, review.DomainEvents.Select(e => e.GetType()).ToArray());
         Assert.Equal(Now.Add(LockDuration), review.Lock!.ExpiresAt);
     }
 
@@ -138,14 +138,14 @@ public sealed class ReviewAggregateTests
     }
 
     [Fact]
-    public void ReleaseLock_By_Owner_Keeps_Status_And_Draft()
+    public void ReleaseLock_By_Owner_Returns_To_NeedsReview_And_Keeps_Draft()
     {
         var review = InReview();
         review.SaveDraft(UserA, new[] { new FieldChange(review.OriginalFields[0].Id, "INV-2") }, null, LockDuration, Now);
         review.ClearDomainEvents();
         review.ReleaseLock(UserA, force: false, Now);
         Assert.Null(review.Lock);
-        Assert.Equal(ReviewStatus.InReview, review.ReviewStatus);
+        Assert.Equal(ReviewStatus.NeedsReview, review.ReviewStatus);
         Assert.NotNull(review.DraftData);
         var e = Assert.IsType<ReviewUnlocked>(Assert.Single(review.DomainEvents));
         Assert.False(e.Forced);
@@ -342,11 +342,11 @@ public sealed class ReviewAggregateTests
     }
 
     [Fact]
-    public void Approve_Without_Lock_Is_LockNotHeld()
+    public void Approve_Without_Lock_Is_Conflict_Because_Release_Returns_To_NeedsReview()
     {
         var review = InReview();
         review.ReleaseLock(UserA, false, Now);
-        Assert.Equal(ReviewFailureKind.LockNotHeld, Assert.Throws<ReviewDomainException>(() =>
+        Assert.Equal(ReviewFailureKind.InvalidTransition, Assert.Throws<ReviewDomainException>(() =>
             review.Approve(UserA, ResolveAll(review), null, NoRequired, Now)).Kind);
     }
 
@@ -472,7 +472,7 @@ public sealed class ReviewAggregateTests
     {
         var review = Approved();
         Assert.Throws<ReviewDomainException>(() => review.Approve(UserA, null, null, NoRequired, Now));
-        Assert.Throws<ReviewDomainException>(() => review.Reject(UserA, "r", false, "n", Now));
+        Assert.Throws<ReviewDomainException>(() => review.Reject(UserA, "r", "n", Now));
         Assert.Throws<ReviewDomainException>(() => review.Assign(UserB, UserA, Now));
         Assert.Throws<ReviewDomainException>(() => review.Reassign(UserB, "r", UserA, true, Now));
     }
@@ -492,27 +492,47 @@ public sealed class ReviewAggregateTests
     {
         var review = NewReview();
         Assert.Equal(ReviewFailureKind.InvalidTransition, Assert.Throws<ReviewDomainException>(() =>
-            review.Reject(UserA, "r", false, "n", Now)).Kind);
+            review.Reject(UserA, "r", "n", Now)).Kind);
     }
 
     [Fact]
-    public void Reject_Without_Lock_Is_LockNotHeld()
+    public void Reject_Without_Lock_Is_Conflict_Because_Release_Returns_To_NeedsReview()
     {
         var review = InReview();
         review.ReleaseLock(UserA, false, Now);
-        Assert.Equal(ReviewFailureKind.LockNotHeld, Assert.Throws<ReviewDomainException>(() =>
-            review.Reject(UserA, "r", false, "n", Now)).Kind);
+        Assert.Equal(ReviewFailureKind.InvalidTransition, Assert.Throws<ReviewDomainException>(() =>
+            review.Reject(UserA, "r", "n", Now)).Kind);
     }
 
     [Theory]
     [InlineData("", "notes")]
-    [InlineData("reason", "")]
-    [InlineData("reason", " ")]
-    public void Reject_Requires_Reason_And_Notes(string reason, string notes)
+    [InlineData(" ", null)]
+    public void Reject_Requires_A_Reason(string reason, string? notes)
     {
         var review = InReview();
         Assert.Equal(ReviewFailureKind.Validation, Assert.Throws<ReviewDomainException>(() =>
-            review.Reject(UserA, reason, false, notes, Now)).Kind);
+            review.Reject(UserA, reason, notes, Now)).Kind);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Reject_Without_Comments_Is_Allowed(string? notes)
+    {
+        var review = InReview();
+        review.Reject(UserA, "Poor Document Quality", notes, Now);
+        Assert.Equal(ReviewStatus.Rejected, review.ReviewStatus);
+        Assert.Null(review.RejectionComments);
+        Assert.Equal(string.Empty, review.DomainEvents.OfType<ReviewRejected>().Single().Notes);
+    }
+
+    [Fact]
+    public void Reject_Comments_Are_Limited_To_2000_Characters()
+    {
+        var review = InReview();
+        Assert.Equal(ReviewFailureKind.Validation, Assert.Throws<ReviewDomainException>(() =>
+            review.Reject(UserA, "r", new string('n', 2001), Now)).Kind);
     }
 
     [Fact]
@@ -521,15 +541,14 @@ public sealed class ReviewAggregateTests
         var review = InReview();
         review.SaveDraft(UserA, new[] { new FieldChange(review.OriginalFields[0].Id, "Z") }, null, LockDuration, Now);
         review.ClearDomainEvents();
-        review.Reject(UserA, "VendorMismatch", true, "bad", Now);
+        review.Reject(UserA, "VendorMismatch", "bad", Now);
 
         Assert.Equal(ReviewStatus.Rejected, review.ReviewStatus);
         Assert.NotNull(review.DraftData);
         Assert.Null(review.ApprovedData);
         Assert.Null(review.Lock);
-        Assert.True(review.RequiresReExtraction);
         var e = Assert.IsType<ReviewRejected>(Assert.Single(review.DomainEvents));
-        Assert.True(e.RequiresReExtraction);
+        Assert.Equal("bad", e.Notes);
         Assert.Equal("VendorMismatch", e.Reason);
     }
 
@@ -537,7 +556,7 @@ public sealed class ReviewAggregateTests
     public void Rejected_Review_Is_Immutable()
     {
         var review = InReview();
-        review.Reject(UserA, "r", false, "n", Now);
+        review.Reject(UserA, "r", "n", Now);
         Assert.Throws<ReviewDomainException>(() => review.AcquireLock(UserA, LockDuration, Now));
         Assert.Throws<ReviewDomainException>(() => review.Approve(UserA, null, null, NoRequired, Now));
         Assert.Throws<ReviewDomainException>(() => review.SaveDraft(UserA, Array.Empty<FieldChange>(), null, LockDuration, Now));
@@ -603,7 +622,7 @@ public sealed class ReviewAggregateTests
 
         Assert.Null(review.Lock);
         Assert.NotNull(review.DraftData);
-        Assert.Equal(ReviewStatus.InReview, review.ReviewStatus);
+        Assert.Equal(ReviewStatus.NeedsReview, review.ReviewStatus);
         Assert.True(Assert.Single(review.DomainEvents.OfType<ReviewUnlocked>()).Forced);
         Assert.Single(review.DomainEvents.OfType<ReviewReassigned>());
     }
@@ -615,7 +634,7 @@ public sealed class ReviewAggregateTests
     {
         var review = InReview();
         Assert.Null(review.ApprovedData);
-        review.Reject(UserA, "r", false, "n", Now);
+        review.Reject(UserA, "r", "n", Now);
         Assert.Null(review.ApprovedData);
         Assert.NotNull(Approved().ApprovedData);
     }

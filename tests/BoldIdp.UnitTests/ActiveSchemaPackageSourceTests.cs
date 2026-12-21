@@ -68,6 +68,31 @@ public sealed class ActiveSchemaPackageSourceTests
     }
 
     [Fact]
+    public async Task The_Built_In_Document_Classifier_Stays_The_Fallback_Over_A_Custom_Unknown_Package()
+    {
+        // A copy of the Document Classifier made before duplicates became "Other" still has the Unknown type.
+        var builtIn = Library.FindByDocumentType("Unknown")!;
+        var copy = Custom("tenant.copy", "Claims Copy", "Unknown");
+        var source = new ActiveSchemaPackageSource(Library, new Registry(new SchemaPackageRecord(builtIn), new SchemaPackageRecord(copy)));
+        await source.RefreshAsync();
+        Assert.Equal(builtIn.SchemaName, source.FindByDocumentType("Unknown")!.SchemaName);
+    }
+
+    [Fact]
+    public async Task The_Shipped_Document_Classifier_Is_The_Fallback_When_The_Built_In_One_Is_Disabled()
+    {
+        var builtIn = Library.FindByDocumentType("Unknown")!;
+        var disabled = new SchemaPackage(builtIn.Metadata with { Enabled = false }, builtIn.DocumentType, builtIn.SchemaName, builtIn.Schema, builtIn.Classifier,
+            builtIn.Documentation, builtIn.Mappings, builtIn.Tests, builtIn.ValidationRules, builtIn.TestAssetFiles, builtIn.ReviewSettings);
+        var copy = Custom("tenant.copy", "Claims Copy", "Unknown");
+        var source = new ActiveSchemaPackageSource(Library, new Registry(new SchemaPackageRecord(disabled), new SchemaPackageRecord(copy)));
+        await source.RefreshAsync();
+        var fallback = source.FindByDocumentType("Unknown")!;
+        Assert.Equal(SchemaSource.System, fallback.SchemaSource);
+        Assert.Equal(builtIn.SchemaName, fallback.SchemaName);
+    }
+
+    [Fact]
     public async Task A_Failed_Read_Leaves_The_Previous_Snapshot()
     {
         var registry = new Registry(new SchemaPackageRecord(Custom("tenant.a", "A", "Type A")));

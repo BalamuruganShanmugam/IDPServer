@@ -106,7 +106,7 @@ public static class AiTableExtraction
     public static void Describe(StringBuilder input, IReadOnlyList<AiTableTarget> tables, Func<FieldDefinition, string> typeWords)
     {
         if (tables.Count == 0) return;
-        input.Append("\nTables to find. Return one entry per row of the table, in document order, with each value copied from its cell; ")
+        input.Append("\nTables to find. Return one entry per row of the table, in document order, with each value copied from its own cell only (never join the text of two cells; a column with no cell in a row is left empty); ")
             .Append("leave out header, subtotal and total rows:\n");
         for (var t = 0; t < tables.Count; t++)
         {
@@ -217,6 +217,23 @@ public static class AiTableExtraction
         }
 
         return quantity >= 0 && rate >= 0 && amount >= 0 ? (quantity, rate, amount) : null;
+    }
+
+    /// <summary>
+    /// Repairs a row the LLM shifted by one column: the quantity cell holds "quantity rate" ("4 350.00"), the rate cell holds the amount and
+    /// the amount cell is empty. The row is realigned only when quantity × rate equals that amount (±1); any other row is returned as it is.
+    /// </summary>
+    public static (string? Value, string? Source)[] Realign((string? Value, string? Source)[] row, (int Quantity, int Rate, int Amount) at)
+    {
+        var parts = (row[at.Quantity].Value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !string.IsNullOrWhiteSpace(row[at.Amount].Value) || string.IsNullOrWhiteSpace(row[at.Rate].Value)
+            || RowMatches(parts[0], parts[1], row[at.Rate].Value) != true) return row;
+
+        var fixedRow = ((string? Value, string? Source)[])row.Clone();
+        fixedRow[at.Quantity] = (parts[0], row[at.Quantity].Source);
+        fixedRow[at.Rate] = (parts[1], row[at.Quantity].Source);
+        fixedRow[at.Amount] = row[at.Rate];
+        return fixedRow;
     }
 
     /// <summary>False when quantity × rate differs from amount by more than 1; null when a value is missing or not a number.</summary>

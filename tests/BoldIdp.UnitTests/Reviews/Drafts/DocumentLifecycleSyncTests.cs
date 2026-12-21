@@ -55,7 +55,7 @@ public sealed class DocumentLifecycleSyncTests
         await docs.UpsertAsync(Doc(review.DocumentId, DocumentStatus.ReviewRequired));
         review.Start(UserA, Now);
         review.AcquireLock(UserA, TimeSpan.FromMinutes(5), Now);
-        review.Reject(UserA, "bad scan", false, "n", Now, true);
+        review.Reject(UserA, "bad scan", "n", Now, true);
         await Drain(docs).DrainAsync(review, "c2");
 
         Assert.Equal(DocumentStatus.Rejected, (await docs.GetByIdAsync(review.DocumentId))!.Status);

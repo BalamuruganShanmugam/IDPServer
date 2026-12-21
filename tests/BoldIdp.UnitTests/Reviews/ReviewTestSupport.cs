@@ -43,6 +43,8 @@ internal static class ReviewTestSupport
     public static Review InReview(params DocumentExtractionField[] fields)
     {
         var review = NewReview(fields);
+        // Opening a review no longer assigns the opener (Phase 1), so the tests that rely on UserA being the assignee assign explicitly.
+        review.Assign(UserA, UserA, Now);
         review.AcquireLock(UserA, LockDuration, Now);
         review.ClearDomainEvents();
         return review;

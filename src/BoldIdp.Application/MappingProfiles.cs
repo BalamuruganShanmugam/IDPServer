@@ -55,7 +55,11 @@ public static class DocumentMappingProfile
         UpdatedAt = document.UpdatedAtUtc.UtcDateTime,
         ExtractionVersion = ResolveExtractionVersion(document.ExtractionResult),
         ReviewRequired = ResolveBusinessStatus(document) == "NeedsReview",
-        AutoApproved = document.AuditTrail.Any(a => a.Action == HistoryEventTypes.AutoApproved)
+        AutoApproved = document.AuditTrail.Any(a => a.Action == HistoryEventTypes.AutoApproved),
+        FailureReason = document.Status == DocumentStatus.Failed ? ResolveFailureReason(document) : null,
+        FailureDescription = BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(document)?.Description,
+        FailureNextStep = BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(document)?.NextStep,
+        CanReprocess = BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(document) is null
     };
 
     public static DocumentStatusDto ToStatusDto(DocumentContext document) => new()
@@ -388,13 +392,18 @@ public static class DocumentMappingProfile
             AssignedAtUtc = assignment?.AssignedDate,
             DueDateUtc = assignment?.DueDate,
             Priority = assignment?.Priority ?? 0,
-            FailureReason = document.Status == DocumentStatus.Failed ? ResolveFailureReason(document) : null
+            FailureReason = document.Status == DocumentStatus.Failed ? ResolveFailureReason(document) : null,
         };
     }
 
     /// <summary>The newest Error-category history entry: its message when recorded, otherwise its label.</summary>
     private static string? ResolveFailureReason(DocumentContext document)
     {
+        if (BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(document) is { } fileReason)
+        {
+            return fileReason.Text;
+        }
+
         var entry = document.AuditTrail
             .Select(a => (Entry: a, Action: a.Action.Split(':', 2)[0]))
             .Where(a => HistoryEventTypes.Catalogue.TryGetValue(a.Action, out var definition) && definition.Category == HistoryCategories.Error)

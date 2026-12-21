@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using BoldIdp.Application;
 using BoldIdp.Application.Documents;
+using BoldIdp.Domain;
 using BoldIdp.Infrastructure;
 using Bold.IDP.Application.Abstractions.Queue;
 using Bold.IDP.Application.Abstractions.Storage;
@@ -173,6 +174,50 @@ public sealed class ProcessingPipelineIntegrationTests : IDisposable
         Assert.Equal("ReviewRequired", workspaceResult.Data!.Lifecycle.DocumentStatus);
         Assert.Equal("ExtractionCompleted", workspaceResult.Data.Lifecycle.CurrentStage);
         Assert.Equal(100, workspaceResult.Data.Lifecycle.Progress);
+    }
+
+    [Fact]
+    public async Task Upload_Of_A_Blank_Pdf_Page_Fails_With_NoExtractableContent_And_Never_Reaches_Review()
+    {
+        using var scope = _serviceProvider.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var documentRepository = scope.ServiceProvider.GetRequiredService<ApplicationDocumentRepository>();
+        var queue = scope.ServiceProvider.GetRequiredService<IBackgroundJobQueue>();
+        var legacyRepository = scope.ServiceProvider.GetRequiredService<LegacyDocumentRepository>();
+        var processor = scope.ServiceProvider.GetServices<IHostedService>()
+            .Single(service => service.GetType().Name == "BackgroundDocumentProcessor");
+
+        var blankPdf = System.Text.Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n" +
+            "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n" +
+            "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n" +
+            "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >> endobj\n" +
+            "trailer << /Root 1 0 R >>\n" +
+            "%%EOF\n");
+        var request = new UploadDocumentRequest
+        {
+            TenantId = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+            UserId = Guid.Parse("22222222-2222-2222-2222-222222222222"),
+            FileName = "Blank-Page.pdf",
+            ContentType = "application/pdf",
+            ContentBytes = blankPdf,
+            SourceSystem = "Portal",
+            SourceDocumentType = "InsuranceClaim"
+        };
+
+        var upload = await mediator.Send(new UploadDocumentCommand(request), CancellationToken.None);
+        var jobId = await queue.DequeueAsync(CancellationToken.None);
+        var processMethod = processor.GetType().GetMethod("ProcessJobAsync", new[] { typeof(Guid), typeof(CancellationToken) });
+        await (Task)processMethod!.Invoke(processor, new object[] { jobId, CancellationToken.None })!;
+
+        var processed = await documentRepository.GetAsync(upload.DocumentId, CancellationToken.None);
+        var legacy = await legacyRepository.GetByIdAsync(upload.DocumentId, CancellationToken.None);
+
+        Assert.Equal("Failed", processed!.Status);
+        Assert.NotEqual("ReviewRequired", processed.Status);
+        Assert.Equal(DocumentStatus.Failed, legacy!.Status);
+        Assert.Equal(DocumentFailureReasons.NoExtractableContent, legacy.AuditTrail
+            .Single(a => a.Action == HistoryEventTypes.ProcessingFailed).Metadata[DocumentFailureReasons.MetadataKey]);
     }
 
     [Fact]

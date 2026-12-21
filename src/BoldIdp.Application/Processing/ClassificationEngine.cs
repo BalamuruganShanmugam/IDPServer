@@ -47,7 +47,7 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
     {
         var haystack = Normalize(BuildText(extraction));
         var present = PresentFieldKeys(extraction);
-        var scored = new List<(string Type, string Schema, double Score, double Threshold, bool AutoAssign, bool FieldsMatched)>();
+        var scored = new List<(string Type, string Schema, bool Custom, DateTimeOffset Updated, double Score, double Threshold, bool AutoAssign, bool FieldsMatched)>();
 
         foreach (var package in _source.GetAll().Where(p => p.Enabled))
         {
@@ -58,8 +58,8 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
             var normalized = VocabularyNormalizer.Normalize(rawType);
             var type = normalized == VocabularyNormalizer.Unknown ? rawType : normalized;
 
-            var (score, fieldScore) = Score(package.Classifier, haystack, present);
-            scored.Add((type, package.SchemaName, score, ClassifierDefinitionChecks.EffectiveThreshold(package.Classifier.Threshold, _options.MinConfidence), package.Classifier.AutoAssignSchema,
+            var (score, fieldScore) = Score(package, haystack, present);
+            scored.Add((type, package.SchemaName, package.SchemaSource != SchemaSource.System, package.UpdatedDate, score, ClassifierDefinitionChecks.EffectiveThreshold(package.Classifier.Threshold, _options.MinConfidence), package.Classifier.AutoAssignSchema,
                 fieldScore >= FieldsMatchedShare));
         }
 
@@ -68,6 +68,9 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
         var ranked = scored.Where(s => s.Score > 0)
             .OrderByDescending(s => s.FieldsMatched)
             .ThenByDescending(s => s.Score)
+            .ThenByDescending(s => s.Custom)
+            .ThenByDescending(s => s.Updated)
+            .ThenBy(s => s.Schema, StringComparer.OrdinalIgnoreCase)
             .ThenBy(s => s.Type, StringComparer.Ordinal)
             .ToList();
         var winner = ranked.FirstOrDefault(s => s.Score >= s.Threshold - 1e-9);
@@ -110,9 +113,13 @@ public sealed class RuleBasedClassificationEngine : IClassificationEngine
     private const double FieldsMatchedShare = 0.5;
 
     /// <summary>The package's score (fields plus keywords, uncapped) and the share of its ticked fields that were found.</summary>
-    private static (double Score, double FieldScore) Score(ClassifierDefinition c, string haystack, HashSet<string> presentFields)
+    private static (double Score, double FieldScore) Score(SchemaPackage package, string haystack, HashSet<string> presentFields)
     {
-        var fields = c.ClassificationFields.Where(f => f.Enabled).Select(f => FieldKey(f.FieldName)).Distinct().ToList();
+        var c = package.Classifier;
+        // Field names come from the schema itself and from the ticked classification fields, so custom schema fields count like prebuilt ones.
+        var fields = package.Schema.Fields.Select(f => FieldKey(f.Name))
+            .Concat(c.ClassificationFields.Where(f => f.Enabled).Select(f => FieldKey(f.FieldName)))
+            .Where(k => k.Length > 0).Distinct().ToList();
         var keywords = c.Keywords.Select(k => Normalize(k.Term)).Where(k => k.Length > 0).Distinct().ToList();
 
         var fieldScore = fields.Count == 0 ? 0.0 : (double)fields.Count(presentFields.Contains) / fields.Count;

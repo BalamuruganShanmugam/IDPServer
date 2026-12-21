@@ -146,7 +146,8 @@ builder.Services.AddAuthentication(options =>
     .AddScheme<AuthenticationSchemeOptions, PlaceholderAuthenticationHandler>(SessionAuthenticationDefaults.PlaceholderScheme, _ => { })
     .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(SessionAuthenticationDefaults.Scheme, _ => { });
 
-builder.Services.AddAuthorization(options => { options.AddReviewPolicies(); options.AddSchemaPolicies(); BoldIdp.Application.EmailIntake.EmailIntakePermissions.AddEmailIntakePolicies(options); BoldIdp.Application.Identity.AdminPermissions.AddAdminPolicies(options); BoldIdp.Application.Identity.AnalyticsPermissions.AddAnalyticsPolicies(options); BoldIdp.Application.Identity.DocumentPermissions.AddDocumentPolicies(options); });
+// Every endpoint requires a signed-in caller unless it opts out with [AllowAnonymous] (sign-in, invitations, inbound webhooks, health).
+builder.Services.AddAuthorization(options => { options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build(); options.AddReviewPolicies(); options.AddSchemaPolicies(); BoldIdp.Application.EmailIntake.EmailIntakePermissions.AddEmailIntakePolicies(options); BoldIdp.Application.Identity.AdminPermissions.AddAdminPolicies(options); BoldIdp.Application.Identity.AnalyticsPermissions.AddAnalyticsPolicies(options); BoldIdp.Application.Identity.DocumentPermissions.AddDocumentPolicies(options); });
 
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), tags: ["live", "ready"])
@@ -158,7 +159,51 @@ builder.Services.AddOptions<BoldIdp.Api.Configuration.ApiOptions>()
     .BindConfiguration("Api")
     ;
 
+// Sign-in, invitation and password-reset endpoints are open to anyone, so each client address may call them at most
+// Security:AuthRequestsPerMinute times a minute (default 20) to slow password guessing. In-process test hosts have no
+// client address and are not limited.
+var authRequestsPerMinute = builder.Configuration.GetValue("Security:AuthRequestsPerMinute", 20);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy(BoldIdp.Api.Controllers.AuthController.RateLimitPolicy, context =>
+    {
+        var address = context.Connection.RemoteIpAddress;
+        return address is null || authRequestsPerMinute <= 0
+            ? System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("none")
+            : System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(address.ToString(), _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = authRequestsPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            });
+    });
+});
+
+// Behind the Frontend image's nginx (or any reverse proxy), the client address arrives in X-Forwarded-For. Trust it only from
+// loopback and private networks (Docker, Kubernetes, on-prem LANs), so the sign-in rate limit counts each user and a caller
+// connecting directly cannot fake its address. Extra proxy networks: Security:TrustedProxyNetworks (CIDR list).
+builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+    foreach (var network in new[] { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7" }
+                 .Concat(builder.Configuration.GetSection("Security:TrustedProxyNetworks").Get<string[]>() ?? []))
+    {
+        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    }
+});
+
 var app = builder.Build();
+
+app.UseForwardedHeaders();
+
+if (app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BoldIdp.Application.Identity.IdentitySettings>>().Value.AllowPlaceholderAuthentication
+    && !app.Environment.IsDevelopment())
+{
+    // X-User-* headers let any caller act as any user. Never turn this on outside local development.
+    app.Logger.LogCritical("Identity:AllowPlaceholderAuthentication is on in the {Environment} environment: any caller can act as any user. Turn it off.",
+        app.Environment.EnvironmentName);
+}
 
 SyncfusionLicenseBootstrapper.Register(
     app.Configuration["Syncfusion:LicenseKey"],
@@ -193,6 +238,7 @@ else
 app.UseSerilogRequestLogging();
 app.UseRouting();
 app.UseCors("ClientApp");
+app.UseRateLimiter();
 
 if (app.Environment.IsDevelopment())
 {
@@ -212,21 +258,21 @@ app.MapControllers();
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
     Predicate = healthCheck => healthCheck.Tags.Contains("live")
-});
+}).AllowAnonymous();
 
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
     Predicate = healthCheck => healthCheck.Tags.Contains("ready")
-});
+}).AllowAnonymous();
 
 // Same checks as /health/ready, but the body says which check is unhealthy and why. /health/ready keeps its plain-text body for the probes that read it.
 app.MapHealthChecks("/health/details", new HealthCheckOptions
 {
     Predicate = healthCheck => healthCheck.Tags.Contains("ready"),
     ResponseWriter = BoldIdp.Api.Configuration.HealthResponseWriter.WriteAsync
-});
+}).AllowAnonymous();
 
-app.MapGet("/", () => Results.Redirect("/swagger"));
+app.MapGet("/", () => Results.Redirect("/swagger")).AllowAnonymous();
 
 app.Run();
 

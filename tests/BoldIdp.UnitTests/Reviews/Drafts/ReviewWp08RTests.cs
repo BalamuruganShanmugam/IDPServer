@@ -96,23 +96,24 @@ public sealed class ReviewWp08RTests
     }
 
     [Fact]
-    public async Task ReviewRejectedEvent_Enqueues_ReExtraction()
+    public async Task ReviewSupersededEvent_Enqueues_Processing_Again()
     {
         var (processor, queue, jobs, repo) = Processor();
         var r = NewReview();
         await repo.SaveAsync(r);
-        await processor.ProcessAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now), default);
+        await processor.ProcessAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now), default);
         var jobId = Assert.Single(queue.Queued);
         Assert.Equal(r.DocumentId, (await jobs.GetAsync(jobId))!.DocumentId);
     }
 
     [Fact]
-    public async Task ReviewRejectedEvent_Without_Flag_Enqueues_Nothing()
+    public async Task ReviewRejectedEvent_Enqueues_Nothing()
     {
+        // Rejecting no longer requests a re-extraction (removed Dec 2026).
         var (processor, queue, _, repo) = Processor();
         var r = NewReview();
         await repo.SaveAsync(r);
-        await processor.ProcessAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", false, "n", Now), default);
+        await processor.ProcessAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", "n", Now), default);
         Assert.Empty(queue.Queued);
     }
 
@@ -153,7 +154,7 @@ public sealed class ReviewWp08RTests
         var host = sp.GetRequiredService<ReviewEventConsumerHostedService>();
 
         await host.StartAsync(default);
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         for (var i = 0; i < 100 && queue.Queued.Count == 0; i++) await Task.Delay(20);
         await host.StopAsync(default);
 
@@ -193,8 +194,8 @@ public sealed class ReviewWp08RTests
         using var sp = Host(publisher, repo, queue);
         var host = sp.GetRequiredService<ReviewEventConsumerHostedService>();
         await host.StartAsync(default);
-        await publisher.PublishAsync(new ReviewRejected(Guid.NewGuid(), r.TenantId, UserA, "x", true, "n", Now)); // unknown review: logged, skipped
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(Guid.NewGuid(), r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now)); // unknown review: logged, skipped
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         for (var i = 0; i < 100 && queue.Queued.Count == 0; i++) await Task.Delay(20);
         await host.StopAsync(default);
         Assert.Single(queue.Queued);
@@ -224,7 +225,7 @@ public sealed class ReviewWp08RTests
         var e = Env.Create();
         var r = await e.SeedAsync();
         await e.Lock(r, UserA);
-        await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", true, Env.Rv(r)), default);
+        await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", Env.Rv(r)), default);
         var queue = new FakeQueue();
         using var sp = Host(e.Publisher, e.Repo, queue);
         var host = sp.GetRequiredService<ReviewEventConsumerHostedService>();
@@ -246,10 +247,10 @@ public sealed class ReviewWp08RTests
         var rv = Env.Rv(r);
         var correlation = Guid.NewGuid();
         audit.Failures = 1;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", true, rv, correlation), default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", rv, correlation), default));
         Assert.Equal(ReviewStatus.Rejected, r.ReviewStatus); // state persisted, audit pending
 
-        var retry = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", true, rv, correlation), default); // same stale rowVersion
+        var retry = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", rv, correlation), default); // same stale rowVersion
         Assert.Equal(ReviewStatus.Rejected, retry.ReviewStatus);
         Assert.Empty(r.DomainEvents);
         var history = await e.Audit.GetAuditHistoryAsync(r.TenantId, r.Id);
@@ -338,8 +339,8 @@ public sealed class ReviewWp08RTests
         await e.Lock(r, UserA);
         var rv = Env.Rv(r);
         var corr = Guid.NewGuid();
-        var first = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", false, rv, corr), default);
-        var replay = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", false, rv, corr), default);
+        var first = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", rv, corr), default);
+        var replay = await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", rv, corr), default);
         Assert.Equal(first.ReviewStatus, replay.ReviewStatus);
         Assert.Equal(first.RejectedBy, replay.RejectedBy);
         Assert.Single(await e.Audit.GetAuditHistoryAsync(r.TenantId, r.Id), a => a.EventType == nameof(ReviewRejected));
@@ -409,10 +410,10 @@ public sealed class ReviewWp08RTests
         await e.Lock(r, UserA);
         var rv = Env.Rv(r);
         var corr = Guid.NewGuid();
-        await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", false, rv, corr), default);
-        await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", false, rv, corr), default);
+        await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", rv, corr), default);
+        await e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserA, r.Id, false, "bad", "n", rv, corr), default);
         Assert.Single(await e.Audit.GetAuditHistoryAsync(r.TenantId, r.Id), a => a.EventType == nameof(ReviewRejected));
-        await Assert.ThrowsAnyAsync<Exception>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, true, "bad", "n", false, rv, corr), default));
+        await Assert.ThrowsAnyAsync<Exception>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, true, "bad", "n", rv, corr), default));
     }
 
     [Fact]
@@ -421,16 +422,18 @@ public sealed class ReviewWp08RTests
         // Without Review.Manage
         var e = Env.Create();
         var r = await e.SeedAsync();
-        await e.Lock(r, UserA); // UserA becomes the assignee
+        r.Assign(UserA, UserA, DateTime.UtcNow); // a manager assigns UserA
+        await e.Repo.UpdateAsync(r);
+        await e.Lock(r, UserA);
         var rv = Env.Rv(r);
         var a = await Assert.ThrowsAsync<ReviewDomainException>(() => e.Approve.Handle(new ApproveReviewCommand(r.TenantId, UserB, r.Id, false, null, null, rv), default));
         Assert.Equal(ReviewFailureKind.Forbidden, a.Kind);
-        var j = await Assert.ThrowsAsync<ReviewDomainException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, false, "x", "n", false, rv), default));
+        var j = await Assert.ThrowsAsync<ReviewDomainException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, false, "x", "n", rv), default));
         Assert.Equal(ReviewFailureKind.Forbidden, j.Kind);
         Assert.Equal(ReviewStatus.InReview, r.ReviewStatus);
 
         // With Review.Manage the assignment check is bypassed; the lock (held by UserA) is then what blocks: 423, never 403.
-        var m = await Assert.ThrowsAsync<ReviewDomainException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, true, "x", "n", false, rv), default));
+        var m = await Assert.ThrowsAsync<ReviewDomainException>(() => e.Reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, true, "x", "n", rv), default));
         Assert.Equal(ReviewFailureKind.LockNotHeld, m.Kind);
 
         // Manage user who owns the lock completes the action.
@@ -439,7 +442,7 @@ public sealed class ReviewWp08RTests
         await e2.Locks.AcquireAsync(r2.TenantId, r2.Id, UserA, false, default);
         await e2.Locks.ReleaseAsync(r2.TenantId, r2.Id, UserA, false, default);
         await e2.Locks.AcquireAsync(r2.TenantId, r2.Id, UserB, true, default);
-        var done = await e2.Reject.Handle(new RejectReviewCommand(r2.TenantId, UserB, r2.Id, true, "x", "n", false, Env.Rv(r2)), default);
+        var done = await e2.Reject.Handle(new RejectReviewCommand(r2.TenantId, UserB, r2.Id, true, "x", "n", Env.Rv(r2)), default);
         Assert.Equal(ReviewStatus.Rejected, done.ReviewStatus);
     }
 

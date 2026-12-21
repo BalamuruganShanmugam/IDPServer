@@ -82,11 +82,12 @@ public sealed class DatabaseMonitoringReadStore : IMonitoringReadStore
         var ids = reviews.Select(r => r.DocumentId).Distinct().ToArray();
         var documents = await db.Documents.AsNoTracking()
             .Where(x => x.TenantId == tenantId && ids.Contains(x.Id))
-            .Select(x => new { x.Id, x.ClassificationSource, x.SchemaName })
+            .Select(x => new { x.Id, x.ClassificationSource, x.DocumentType, x.SchemaName })
             .ToDictionaryAsync(x => x.Id, cancellationToken);
         return reviews
             .Select(r => MonitoringFacts.ToDecided(r,
                 documents.TryGetValue(r.DocumentId, out var d) && MonitoringFacts.IsTypeOverridden(d.ClassificationSource),
+                documents.TryGetValue(r.DocumentId, out var dc) && MonitoringFacts.IsClassified(dc.DocumentType),
                 documents.TryGetValue(r.DocumentId, out var doc) ? doc.SchemaName : null))
             .Where(r => r.DecidedAt >= from && r.DecidedAt < to)
             .ToArray();

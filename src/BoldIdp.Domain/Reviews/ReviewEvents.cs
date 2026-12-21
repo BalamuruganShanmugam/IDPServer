@@ -37,10 +37,24 @@ public sealed record ReviewStarted(Guid reviewId, Guid tenantId, Guid actor, Dat
     : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
 
 public sealed record ReviewLocked(Guid reviewId, Guid tenantId, Guid actor, DateTime ExpiresAt, bool Renewed, DateTime occurredAt)
-    : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
+    : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt)
+{
+    public Guid? SessionId { get; init; }
+
+    public long Generation { get; init; }
+
+    /// <summary>Set when this grant took over a lock that had expired without being released ("taken over").</summary>
+    public Guid? TakenOverFrom { get; init; }
+
+    public long? PreviousGeneration { get; init; }
+}
 
 public sealed record ReviewUnlocked(Guid reviewId, Guid tenantId, Guid actor, Guid PreviousOwner, bool Forced, bool Expired, DateTime occurredAt)
-    : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
+    : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt)
+{
+    /// <summary>exit, logout, pageClose, admin, expired or inactivity.</summary>
+    public string? Reason { get; init; }
+}
 
 public sealed record ReviewDraftSaved(Guid reviewId, Guid tenantId, Guid actor, int ChangedFieldCount, string? NotesBefore, string? NotesAfter, ReviewSummary UpdatedSummary, DateTime occurredAt)
     : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
@@ -71,7 +85,7 @@ public sealed record ReviewApproved(Guid reviewId, Guid tenantId, Guid actor, Re
 public sealed record ReviewApprovalOverridden(Guid reviewId, Guid tenantId, Guid actor, string Reason, IReadOnlyList<ApprovalRuleIssue> Issues, DateTime occurredAt)
     : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
 
-public sealed record ReviewRejected(Guid reviewId, Guid tenantId, Guid actor, string Reason, bool RequiresReExtraction, string Notes, DateTime occurredAt)
+public sealed record ReviewRejected(Guid reviewId, Guid tenantId, Guid actor, string Reason, string Notes, DateTime occurredAt)
     : ReviewDomainEvent(reviewId, tenantId, actor, occurredAt);
 
 /// <summary>The system closed the review because the document's schema changed; the document is processed again. No actor.</summary>

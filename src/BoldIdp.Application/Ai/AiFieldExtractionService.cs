@@ -181,14 +181,16 @@ public sealed class AiFieldExtractionService
         int rejected = 0;
         var arithmetic = AiTableExtraction.ArithmeticColumns(table.Columns);
         var kept = new List<AiGrounded?[]>();
-        foreach (var row in rows)
+        var used = new HashSet<(string Id, int Start)>();
+        foreach (var original in rows)
         {
+            var row = arithmetic is { } columns ? AiTableExtraction.Realign(original, columns) : original;
             var cells = new AiGrounded?[table.Columns.Count];
             for (var c = 0; c < cells.Length; c++)
             {
                 var value = mask.Unmask(row[c].Value);
                 if (value is null) continue;
-                var grounded = AiGrounding.Find(value, row[c].Source, entries);
+                var grounded = AiGrounding.Find(value, row[c].Source, entries, used);
                 if (grounded is null || !AiFieldChecks.FitsType(grounded.Value, table.Columns[c].Field.DataType))
                 {
                     rejected++;

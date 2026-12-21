@@ -85,8 +85,12 @@ public sealed class AiFieldExtractionTests
 
     private async Task TurnOnAsync() => await _settings.SaveAsync(new TenantAiSettings
     {
-        TenantId = DefaultTenant.Id, Enabled = true, Provider = AiProvider.OpenRouter, BaseUrl = "https://openrouter.ai/api/v1",
-        Model = "vendor/model", EncryptedApiKey = _protector.Protect("sk"),
+        TenantId = DefaultTenant.Id,
+        Enabled = true,
+        Provider = AiProvider.OpenRouter,
+        BaseUrl = "https://openrouter.ai/api/v1",
+        Model = "vendor/model",
+        EncryptedApiKey = _protector.Protect("sk"),
     });
 
     private static DocumentContext Document(params ExtractedField[] fields) => new()
@@ -416,6 +420,69 @@ public sealed class AiGroundingTests
         Assert.Null(AiGrounding.Find("INV-0234", "L1", Entries));
         Assert.Null(AiGrounding.Find("  ", "L1", Entries));
         Assert.Null(AiGrounding.Find(null, "L1", Entries));
+    }
+
+    [Fact]
+    public void Short_values_match_whole_tokens_in_their_own_line_only()
+    {
+        var lines = new[] { Entry("A", 1, "Inv5644 607302 14 Lake View"), Entry("B", 1, "02 A4 Copy Paper 4 $10.00") };
+        var qty = AiGrounding.Find("4", "B", lines)!;
+        Assert.Equal((AiGrounding.Exact, "B"), (qty.Score, qty.Entry.Id));
+        Assert.Null(AiGrounding.Find("5", "B", lines));
+        Assert.Equal("B", AiGrounding.Find("02", "A", lines)!.Entry.Id);
+        Assert.Equal("B", AiGrounding.Find("02", "B", lines)!.Entry.Id);
+    }
+
+    [Fact]
+    public void Item_codes_and_quantities_of_the_invoice_land_on_their_own_rows_even_when_the_cited_line_is_wrong()
+    {
+        var lines = new[]
+        {
+            Entry("a", 1, "14 Lake View Road, Chennai 600042"), Entry("b", 1, "Kurinjipadi, Tamil Nadu 607302"), Entry("c", 1, "Inv5644"),
+            Entry("r1", 1, "01 A4 Copy Paper - 500 Sheets 4 350.00 1,400.00"), Entry("r2", 1, "02 Premium Ballpoint Pens - Pack of 10 3 180.00 540.00"),
+            Entry("r3", 1, "03 Desk Organizer Set 2 625.00 1,250.00"), Entry("r4", 1, "04 Hardcover Notebook A5 5 120.00 600.00"),
+            Entry("r5", 1, "05 USB Flash Drive 32GB 2 450.00 900.00"),
+        };
+        var used = new HashSet<(string, int)>();
+        var found = new[] { "01", "4", "02", "3", "03", "2", "04", "5", "05", "2" }.Select(v => AiGrounding.Find(v, "wrong", lines, used)!.Entry.Id);
+        Assert.Equal(new[] { "r1", "r1", "r2", "r2", "r3", "r3", "r4", "r4", "r5", "r5" }, found);
+    }
+
+    [Fact]
+    public void A_row_shifted_by_one_column_is_realigned_only_when_the_arithmetic_fits()
+    {
+        var at = (Quantity: 2, Rate: 3, Amount: 4);
+        (string?, string?)[] shifted = [("01", "r1"), ("A4 Copy Paper", "r1"), ("4 350.00", "r1"), ("1,400.00", "r1"), (null, null)];
+
+        var row = AiTableExtraction.Realign(shifted, at);
+        Assert.Equal(new[] { "4", "350.00", "1,400.00" }, new[] { row[2].Item1, row[3].Item1, row[4].Item1 });
+
+        shifted[3] = ("9,999.00", "r1");
+        Assert.Same(shifted, AiTableExtraction.Realign(shifted, at));
+    }
+
+    [Fact]
+    public void A_repeated_value_takes_the_next_free_place()
+    {
+        var box = new AiBox(1, 0, 0, 300, 20, null, null);
+        var entry = new AiTextEntry("R", 1, "Setup $2,000.00 $2,000.00", box,
+            [new AiWord(0, 5, box with { X = 0, Width = 50 }), new AiWord(6, 9, box with { X = 60, Width = 90 }), new AiWord(16, 9, box with { X = 160, Width = 90 })]);
+        var used = new HashSet<(string, int)>();
+
+        var first = AiGrounding.Find("$2,000.00", "R", [entry], used)!;
+        var second = AiGrounding.Find("$2,000.00", "R", [entry], used)!;
+
+        Assert.NotEqual(first.Box!.X, second.Box!.X);
+    }
+
+    [Fact]
+    public void A_value_present_only_once_is_still_found_when_its_place_is_taken()
+    {
+        var entry = Entry("R", 1, "Setup $2,000.00");
+        var used = new HashSet<(string, int)>();
+
+        Assert.NotNull(AiGrounding.Find("$2,000.00", "R", [entry], used));
+        Assert.NotNull(AiGrounding.Find("$2,000.00", "other", [entry], used));
     }
 
     [Fact]

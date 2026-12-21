@@ -30,7 +30,7 @@ public sealed class ReviewRemediationTests
     public void Rejected_Carries_Notes()
     {
         var review = InReview();
-        review.Reject(UserA, "Bad scan", true, "unreadable", Now);
+        review.Reject(UserA, "Bad scan", "unreadable", Now);
         Assert.Equal("unreadable", review.DomainEvents.OfType<ReviewRejected>().Single().Notes);
     }
 
@@ -112,8 +112,9 @@ public sealed class ReviewRemediationTests
         var review = NewReview();
         review.ClearDomainEvents();
         review.Start(UserA, Now);
-        Assert.IsType<ReviewAssigned>(review.DomainEvents[0]);
-        Assert.IsType<ReviewStarted>(review.DomainEvents[1]);
+        // Phase 1: opening a review no longer assigns the opener.
+        Assert.IsType<ReviewStarted>(Assert.Single(review.DomainEvents));
+        Assert.Null(review.AssignedTo);
 
         var assigned = NewReview();
         assigned.Assign(UserB, UserB, Now);
@@ -142,7 +143,7 @@ public sealed class ReviewRemediationTests
         Assert.True(review.DomainEvents.Count > count);
         review.AcquireLock(UserA, LockDuration, Now);
         count = review.DomainEvents.Count;
-        review.Reject(UserA, "r", false, "n", Now);
+        review.Reject(UserA, "r", "n", Now);
         Assert.True(review.DomainEvents.Count > count);
     }
 

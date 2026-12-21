@@ -101,6 +101,31 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Two_Instances_Racing_For_A_Lock_Only_One_Wins_And_Session_Columns_Persist()
+    {
+        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set (TC-023)
+        var reviews = _services.GetRequiredService<IReviewRepository>();
+        var created = NewReview();
+        await reviews.SaveAsync(created);
+        var instanceB = new DatabaseReviewRepository(
+            _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(),
+            _services.GetRequiredService<PersistentStateStore>());
+        var a = (await reviews.GetAsync(created.TenantId, created.Id))!;
+        var b = (await instanceB.GetAsync(created.TenantId, created.Id))!;
+
+        a.AcquireLock(UserA, LockDuration, Now);
+        Assert.True(await reviews.UpdateAsync(a));
+        b.AcquireLock(UserB, LockDuration, Now);
+        await Assert.ThrowsAsync<BoldIdp.Application.Reviews.Errors.ReviewConcurrencyException>(() => instanceB.UpdateAsync(b));
+
+        var stored = (await reviews.GetAsync(created.TenantId, created.Id))!;
+        Assert.Equal(UserA, stored.Lock!.LockedBy);
+        Assert.Equal(a.Lock!.SessionId, stored.Lock.SessionId);
+        Assert.Equal(1, stored.Lock.Generation);
+        Assert.Contains(created.Id, (await reviews.ListLockedAsync()).Select(x => x.ReviewId));
+    }
+
+    [Fact]
     public async Task Audit_Sequence_Is_Unique_And_Ordered_And_Filters_By_Tenant()
     {
         if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set

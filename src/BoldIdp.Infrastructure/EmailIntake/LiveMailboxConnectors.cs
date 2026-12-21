@@ -172,7 +172,7 @@ public sealed class GraphMailboxConnector : LiveMailboxConnectorBase
 
         string? destination = action switch
         {
-            AfterImportAction.MarkReadAndMove or AfterImportAction.Move => await FolderIdAsync(credential, mailbox, importedFolder ?? throw new MailboxAccessException("No folder for imported emails."), cancellationToken),
+            AfterImportAction.MarkReadAndMove or AfterImportAction.Move => await EnsureFolderIdAsync(credential, mailbox, importedFolder ?? throw new MailboxAccessException("No folder for imported emails."), cancellationToken),
             AfterImportAction.MoveToDeletedItems => "deleteditems",
             AfterImportAction.MarkRead => null,
             _ => throw new MailboxAccessException($"{action} is not a Microsoft 365 action.")
@@ -186,11 +186,15 @@ public sealed class GraphMailboxConnector : LiveMailboxConnectorBase
 
     public override async Task MoveAsync(MailboxCredential credential, string mailbox, string fromFolder, string messageId, string toFolder, CancellationToken cancellationToken = default)
     {
-        var destination = await FolderIdAsync(credential, mailbox, toFolder, cancellationToken);
+        var destination = await EnsureFolderIdAsync(credential, mailbox, toFolder, cancellationToken);
         await SendAsync(credential, HttpMethod.Post, $"{Root(mailbox)}/messages/{Escape(messageId)}/move", new { destinationId = destination }, "move the email", cancellationToken);
     }
 
-    public override async Task EnsureFolderAsync(MailboxCredential credential, string mailbox, string folder, CancellationToken cancellationToken = default)
+    public override async Task EnsureFolderAsync(MailboxCredential credential, string mailbox, string folder, CancellationToken cancellationToken = default) =>
+        await EnsureFolderIdAsync(credential, mailbox, folder, cancellationToken);
+
+    /// <summary>Id of the folder (nested paths allowed), creating any missing level first.</summary>
+    private async Task<string> EnsureFolderIdAsync(MailboxCredential credential, string mailbox, string folder, CancellationToken cancellationToken)
     {
         var map = await FolderMapAsync(credential, mailbox, cancellationToken);
         string? parentId = null;
@@ -209,6 +213,8 @@ public sealed class GraphMailboxConnector : LiveMailboxConnectorBase
             parentId = Str(created, "id");
             map[path] = parentId;
         }
+
+        return parentId ?? throw new MailboxAccessException("No folder for imported emails.");
     }
 
     private async Task<string> FolderIdAsync(MailboxCredential credential, string mailbox, string folder, CancellationToken cancellationToken)
@@ -227,17 +233,23 @@ public sealed class GraphMailboxConnector : LiveMailboxConnectorBase
         while (pending.Count > 0)
         {
             var (parentId, prefix, depth) = pending.Dequeue();
-            var url = (parentId is null ? $"{Root(mailbox)}/mailFolders" : $"{Root(mailbox)}/mailFolders/{Escape(parentId)}/childFolders")
+            string? url = (parentId is null ? $"{Root(mailbox)}/mailFolders" : $"{Root(mailbox)}/mailFolders/{Escape(parentId)}/childFolders")
                 + "?$top=100&$select=id,displayName,childFolderCount";
-            var page = await SendJsonAsync(credential, HttpMethod.Get, url, null, $"open the mailbox {mailbox}", cancellationToken);
-            foreach (var f in Array(page, "value"))
+            while (url is not null)
             {
-                var path = prefix.Length == 0 ? Str(f, "displayName") : prefix + "/" + Str(f, "displayName");
-                map[path] = Str(f, "id");
-                if (depth < MaxFolderDepth && f.TryGetProperty("childFolderCount", out var c) && c.TryGetInt32(out var count) && count > 0)
+                var page = await SendJsonAsync(credential, HttpMethod.Get, url, null, $"open the mailbox {mailbox}", cancellationToken);
+                foreach (var f in Array(page, "value"))
                 {
-                    pending.Enqueue((Str(f, "id"), path, depth + 1));
+                    var path = prefix.Length == 0 ? Str(f, "displayName") : prefix + "/" + Str(f, "displayName");
+                    map[path] = Str(f, "id");
+                    if (depth < MaxFolderDepth && f.TryGetProperty("childFolderCount", out var c) && c.TryGetInt32(out var count) && count > 0)
+                    {
+                        pending.Enqueue((Str(f, "id"), path, depth + 1));
+                    }
                 }
+
+                var next = Str(page, "@odata.nextLink");
+                url = next.Length > 0 ? next : null;
             }
         }
 
@@ -328,6 +340,7 @@ public sealed class GmailMailboxConnector : LiveMailboxConnectorBase
     public override async Task MoveAsync(MailboxCredential credential, string mailbox, string fromFolder, string messageId, string toFolder, CancellationToken cancellationToken = default)
     {
         var from = await LabelIdAsync(credential, fromFolder, cancellationToken);
+        await EnsureFolderAsync(credential, mailbox, toFolder, cancellationToken);
         var to = await LabelIdAsync(credential, toFolder, cancellationToken);
         await ModifyAsync(credential, messageId, new[] { to }, new[] { from, Inbox }.Where(l => l != to).Distinct().ToArray(), cancellationToken);
     }
@@ -348,17 +361,21 @@ public sealed class GmailMailboxConnector : LiveMailboxConnectorBase
     private async Task<string> LabelIdAsync(MailboxCredential credential, string folder, CancellationToken cancellationToken) =>
         (await LabelMapAsync(credential, cancellationToken)).TryGetValue(folder.Trim(), out var id) ? id : throw new MailboxAccessException($"The label '{folder}' was not found.");
 
-    /// <summary>Label name to id: "Inbox" plus the user's own labels (other system labels are hidden).</summary>
+    /// <summary>Label name to id: "Inbox" plus every other label, system ones included (Sent, Starred, Spam, ...), except UNREAD and CHAT.</summary>
     private async Task<Dictionary<string, string>> LabelMapAsync(MailboxCredential credential, CancellationToken cancellationToken)
     {
         var json = await SendJsonAsync(credential, HttpMethod.Get, $"{Root}/labels", null, "read the Gmail labels", cancellationToken);
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Inbox"] = Inbox };
         foreach (var label in Array(json, "labels"))
         {
-            if (string.Equals(Str(label, "type"), "user", StringComparison.OrdinalIgnoreCase))
+            var id = Str(label, "id");
+            var name = Str(label, "name");
+            if (id.Length == 0 || name.Length == 0 || id is Inbox or Unread or "CHAT")
             {
-                map[Str(label, "name")] = Str(label, "id");
+                continue;
             }
+
+            map[name] = id;
         }
 
         return map;

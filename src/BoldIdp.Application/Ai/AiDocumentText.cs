@@ -18,7 +18,13 @@ public sealed record AiBox(int PageNumber, decimal X, decimal Y, decimal Width, 
 
     public string ToLocationMetadata() => System.Text.Json.JsonSerializer.Serialize(new LocationMetadata
     {
-        PageNumber = PageNumber, X = X, Y = Y, Width = Width, Height = Height, PageWidth = PageWidth, PageHeight = PageHeight,
+        PageNumber = PageNumber,
+        X = X,
+        Y = Y,
+        Width = Width,
+        Height = Height,
+        PageWidth = PageWidth,
+        PageHeight = PageHeight,
     });
 }
 

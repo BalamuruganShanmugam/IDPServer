@@ -23,10 +23,7 @@ public sealed class SchemaPackageValidator : ISchemaPackageValidator
     private const string ValidationFile = "validation.json";
     private const string TestAssetsFile = "test-assets.json";
     private const string ReadmeFile = "README.md";
-
-    // Platform vocabulary (FR-3.1).
-    private static readonly string[] Vocabulary =
-        ["Invoice", "Purchase Order", "Bank Statement", "Receipt", "Tax Document", "ID Card", "Passport", "Unknown"];
+    private const int MaxDocumentTypeLength = 300;
 
     // Nested quantifier shapes such as (a+)+ or (.*)* that cause catastrophic backtracking.
     private static readonly Regex NestedQuantifier =
@@ -384,16 +381,22 @@ public sealed class SchemaPackageValidator : ISchemaPackageValidator
 
     private static void CheckDocumentTypes(Meta? meta, SchemaDefinition? schema, List<(string, TestDefinition?)> tests, List<SchemaPackageValidationError> f)
     {
-        void InVocabulary(string? type, string target)
+        // Tenant-defined schemas use their own document types (the catalog's "Other" filter), and an export of one must
+        // import again. So a package's type is not limited to the built-in vocabulary; it only has to be present.
+        // Tests are already held to the package's own type by CheckTest.
+        void Present(string? type, string target)
         {
-            if (type is not null && !Vocabulary.Contains(type, StringComparer.OrdinalIgnoreCase))
-                f.Add(Error(Code.UnknownDocumentType, "The document type is not in the platform vocabulary.", target, Cat.DocumentType));
+            if (type is not null && string.IsNullOrWhiteSpace(type))
+                f.Add(Error(Code.UnknownDocumentType, "The document type is empty.", target, Cat.DocumentType));
+            // Extraction results store the document type in a 300-character column (document_type).
+            else if (type is { Length: > MaxDocumentTypeLength })
+                f.Add(Error(Code.UnknownDocumentType, $"The document type is longer than {MaxDocumentTypeLength} characters.", target, Cat.DocumentType));
         }
 
-        InVocabulary(meta?.DocumentType, MetadataFile);
-        InVocabulary(schema?.DocumentType, SchemaFile);
+        Present(meta?.DocumentType, MetadataFile);
+        Present(schema?.DocumentType, SchemaFile);
         foreach (var (path, t) in tests.Where(x => x.Item2 is not null))
-            InVocabulary(t!.ExpectedClassification, path);
+            Present(t!.ExpectedClassification, path);
 
         if (meta?.DocumentType is { } a && schema?.DocumentType is { } b && !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
             f.Add(Error(Code.DocumentTypeMismatch, "The document type differs between package.json and schema.json.", SchemaFile, Cat.DocumentType));

@@ -57,6 +57,28 @@ public sealed class RepositoryListReviewLinkTests
         var unlinked = items.Single(i => i.DocumentId == ready.Id);
         Assert.False(unlinked.HasReview);
         Assert.Null(unlinked.ReviewId);
+        Assert.Equal("NeedsReview", linked.ReviewStatus);
+        Assert.Null(unlinked.ReviewStatus);
+    }
+
+    [Fact]
+    public async Task Repository_List_Shows_InReview_While_A_Lock_Is_Held_And_NeedsReview_After_Release()
+    {
+        var tenant = Guid.NewGuid();
+        var doc = Doc(tenant, "claim.pdf", DocumentStatus.ReviewRequired);
+        var reviews = new InMemoryReviewRepository();
+        var review = ReviewFor(doc);
+        var user = Guid.NewGuid();
+        review.AcquireLock(user, TimeSpan.FromSeconds(90), DateTime.UtcNow);
+        await reviews.SaveAsync(review);
+        var handler = new GetDocumentRepositoryQueryHandler(new Docs(doc), reviews);
+
+        Assert.Equal("InReview", Assert.Single((await handler.Handle(new GetDocumentRepositoryQuery(tenant), default)).Data!.Items).ReviewStatus);
+
+        review.ReleaseLock(user, false, DateTime.UtcNow);
+        await reviews.UpdateAsync(review);
+
+        Assert.Equal("NeedsReview", Assert.Single((await handler.Handle(new GetDocumentRepositoryQuery(tenant), default)).Data!.Items).ReviewStatus);
     }
 
     [Fact]

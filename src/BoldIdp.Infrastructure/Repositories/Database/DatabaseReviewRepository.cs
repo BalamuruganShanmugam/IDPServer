@@ -181,6 +181,16 @@ public sealed class DatabaseReviewRepository : IReviewRepository
         return Loaded(rows);
     }
 
+    public async Task<IReadOnlyList<(Guid TenantId, Guid ReviewId)>> ListLockedAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        var rows = await db.Reviews.AsNoTracking()
+            .Where(x => x.Lock != null)
+            .Select(x => new { x.TenantId, x.Id })
+            .ToListAsync(cancellationToken);
+        return rows.Select(x => (x.TenantId, x.Id)).ToList();
+    }
+
     public async Task<bool> HasActiveForExtractionAsync(Guid tenantId, Guid extractionId, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);

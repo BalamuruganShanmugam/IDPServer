@@ -176,3 +176,4 @@ The cloud sandbox has `python3` but no `python`, no Docker, and no `dotnet` unti
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-14 | TASK-0001 | ADO 273473 | feature | Created the server harness spec with the INDEX navigation, SPEC-gate, done and lock-coverage rules | All |
+| 2026-10-22 | BUG-0022 | AB#571874 | bugfix | Set manually added table row cell confidence to 0m in ReviewRowEditor.Build | ReviewDraftCommands |

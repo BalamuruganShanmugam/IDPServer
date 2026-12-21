@@ -113,7 +113,11 @@ public sealed class AiDocumentClassifier
     public IReadOnlyList<TypeOption> Options()
     {
         var options = new List<TypeOption>();
-        foreach (var package in _packages.GetAll().Where(p => p.Enabled && !p.Classifier.NeverSendToAi))
+        // With several active schemas of one type, the type is listed once and resolves to the preferred package: custom first, then latest updated, then name.
+        foreach (var package in _packages.GetAll().Where(p => p.Enabled && !p.Classifier.NeverSendToAi)
+                     .OrderBy(p => p.SchemaSource == SchemaSource.System ? 1 : 0)
+                     .ThenByDescending(p => p.UpdatedDate)
+                     .ThenBy(p => p.SchemaName, StringComparer.OrdinalIgnoreCase))
         {
             var raw = package.DocumentType?.Trim() ?? string.Empty;
             if (raw.Length == 0 || string.Equals(raw, VocabularyNormalizer.Unknown, StringComparison.OrdinalIgnoreCase)) continue;

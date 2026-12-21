@@ -1,0 +1,126 @@
+using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Identity;
+using BoldIdp.Domain;
+using IDocumentRepository = BoldIdp.Domain.IDocumentRepository;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using ReviewStatus = BoldIdp.Domain.Reviews.ReviewStatus;
+using StorageService = Bold.IDP.Application.Abstractions.Storage.IDocumentStorageService;
+
+namespace BoldIdp.Application.Processing;
+
+public sealed record DocumentDeleteSkip(Guid DocumentId, string Reason);
+
+/// <summary>
+/// Result of a delete request. <see cref="FilesNotRemoved"/> lists deleted documents whose stored file could not be removed
+/// (for example the storage was unreachable); their data is gone and the orphaned file is reported in the log.
+/// </summary>
+public sealed record DocumentDeleteResult(IReadOnlyList<Guid> Deleted, IReadOnlyList<DocumentDeleteSkip> Skipped, IReadOnlyList<Guid> FilesNotRemoved);
+
+/// <summary>
+/// Permanent delete of documents. For each document: its reviews (which hold the field values), its extraction results and the
+/// document record (OCR, classification, extracted values, review fields, history) are removed, then the stored original file.
+/// Kept: the review audit entries (append-only and signed by design, with no update or delete), export and delivery history,
+/// and data already delivered to destinations (owned by those systems). Each delete writes one admin audit event.
+/// Documents still processing or being reviewed are skipped with a reason, as are documents of another tenant.
+/// </summary>
+public sealed class DocumentDeleteService
+{
+    public const int MaxDocumentsPerRequest = 500;
+
+    public const string NotFoundReason = "Document not found.";
+    public const string ProcessingReason = "The document is still being processed. Wait until it finishes, then delete it.";
+    public const string InReviewReason = "Someone is reviewing this document. Wait until the review is finished or released, then delete it.";
+    public const string FailedReason = "The document could not be deleted. Try again.";
+
+    private readonly IDocumentRepository _documents;
+    private readonly IDocumentExtractionRepository _extractions;
+    private readonly IReviewRepository _reviews;
+    private readonly StorageService _storage;
+    private readonly AdminAuditLog? _audit;
+    private readonly ILogger<DocumentDeleteService> _logger;
+
+    public DocumentDeleteService(IDocumentRepository documents, IDocumentExtractionRepository extractions, IReviewRepository reviews, StorageService storage,
+        AdminAuditLog? audit = null, ILogger<DocumentDeleteService>? logger = null)
+    {
+        _documents = documents;
+        _extractions = extractions;
+        _reviews = reviews;
+        _storage = storage;
+        _audit = audit;
+        _logger = logger ?? NullLogger<DocumentDeleteService>.Instance;
+    }
+
+    public async Task<DocumentDeleteResult> DeleteAsync(Guid tenantId, IReadOnlyCollection<Guid> documentIds, AdminActor actor, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        var deleted = new List<Guid>();
+        var skipped = new List<DocumentDeleteSkip>();
+        var filesNotRemoved = new List<Guid>();
+        foreach (var id in documentIds.Distinct())
+        {
+            try
+            {
+                var outcome = await DeleteOneAsync(tenantId, id, actor, ct);
+                if (outcome.Reason is not null)
+                {
+                    skipped.Add(new DocumentDeleteSkip(id, outcome.Reason));
+                    continue;
+                }
+
+                deleted.Add(id);
+                if (!outcome.FileRemoved) filesNotRemoved.Add(id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Delete of DocumentId={DocumentId} failed.", id);
+                skipped.Add(new DocumentDeleteSkip(id, FailedReason));
+            }
+        }
+
+        _logger.LogInformation("Document delete requested by {Actor}: {Deleted} deleted, {Skipped} skipped, {Orphans} stored files not removed.",
+            actor.Name, deleted.Count, skipped.Count, filesNotRemoved.Count);
+        return new DocumentDeleteResult(deleted, skipped, filesNotRemoved);
+    }
+
+    private async Task<(string? Reason, bool FileRemoved)> DeleteOneAsync(Guid tenantId, Guid documentId, AdminActor actor, CancellationToken ct)
+    {
+        var document = await _documents.GetByIdAsync(documentId, ct);
+        // Another tenant's document is reported as not found, so its existence is not revealed.
+        if (document is null || TenantGuard.EnsureTenant(document.TenantId) != tenantId) return (NotFoundReason, false);
+        if (document.Status is DocumentStatus.Processing or DocumentStatus.Uploaded) return (ProcessingReason, false);
+
+        var reviews = await _reviews.GetByDocumentIdAsync(tenantId, documentId, ct);
+        if (reviews.Any(r => r.ReviewStatus == ReviewStatus.InReview)) return (InReviewReason, false);
+
+        var storagePath = document.StoragePath;
+        var name = string.IsNullOrWhiteSpace(document.DisplayFileName) ? document.OriginalFileName : document.DisplayFileName;
+
+        // Data first, then the file: if the file cannot be removed the document is still fully gone from Bold IDP.
+        foreach (var review in reviews) await _reviews.DeleteAsync(tenantId, review.Id, ct);
+        await _extractions.DeleteByDocumentIdAsync(documentId, ct);
+        await _documents.DeleteAsync(documentId, ct);
+
+        var fileRemoved = true;
+        if (!string.IsNullOrWhiteSpace(storagePath))
+        {
+            try
+            {
+                await _storage.DeleteAsync(storagePath, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                fileRemoved = false;
+                _logger.LogError(ex, "DocumentId={DocumentId} was deleted but its stored file {StoragePath} could not be removed; remove it manually.", documentId, storagePath);
+            }
+        }
+
+        if (_audit is not null)
+        {
+            await _audit.WriteAsync(AdminAuditActions.DocumentDeleted, actor, AuditTarget.ForDocument(documentId, name),
+                fileRemoved ? null : "The stored file could not be removed.", ct);
+        }
+
+        return (null, fileRemoved);
+    }
+}

@@ -78,6 +78,16 @@ public sealed class DatabaseDocumentRepository : IDocumentRepository
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        var stored = await db.Documents.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (stored is null) return false;
+        db.Documents.Remove(stored);
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     private async Task<BoldIdpDbContext> OpenAsync(CancellationToken cancellationToken)
     {
         await _store.EnsureDatabaseReadyAsync(cancellationToken);

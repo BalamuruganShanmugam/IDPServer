@@ -116,7 +116,7 @@ public sealed class SelectionIssuesTests
     }
 
     [Fact]
-    public void An_Ocr_Label_Line_Beside_The_Value_Line_Stays_In_The_Highlight()
+    public void An_Ocr_Label_Line_Beside_The_Value_Line_Is_Not_In_The_Highlight()
     {
         var block = JsonSerializer.Serialize(new LocationMetadata { PageNumber = 1, X = 0, Y = 0, Width = 1860, Height = 2325, PageWidth = 1860, PageHeight = 2325 });
         var field = new ExtractedField { Name = "Pet deposit", Value = "$300.00", PageNumber = 1, LocationMetadata = block };
@@ -129,7 +129,7 @@ public sealed class SelectionIssuesTests
 
         OcrLineLocator.Refine([field], lines);
 
-        Assert.Equal((95m, 805m, 315m, 30m), (Box(field).X, Box(field).Y, Box(field).Width, Box(field).Height));
+        Assert.Equal((300m, 806m, 110m, 28m), (Box(field).X, Box(field).Y, Box(field).Width, Box(field).Height));
     }
 
     [Fact]

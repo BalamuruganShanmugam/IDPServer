@@ -66,12 +66,15 @@ internal static class InlinePairSplitter
             }
 
             var labelStart = LabelStart(text, colon);
-            if (labelStart < 0 || string.IsNullOrWhiteSpace(text[valueStart..labelStart]))
+            // A label with no value before the next label ("Tenant Signature: Date: 05/16/2023", the signature being handwritten) is split off too:
+            // it is dropped as a pair of its own, and the next label keeps only its own value.
+            // Only when what follows the next label is a number or date: "Subject: Re: Invoice 1234" is one pair.
+            if (labelStart < 0 || (string.IsNullOrWhiteSpace(text[valueStart..labelStart]) && !char.IsDigit(text[(colon + 1)..].TrimStart()[0])))
             {
                 continue;
             }
 
-            segments.Add(text[segmentStart..labelStart].Trim());
+            segments.Add(text[segmentStart..labelStart].Trim().TrimEnd('~', '|', '_').TrimEnd());
             segmentStart = labelStart;
             valueStart = colon + 1;
         }
@@ -115,6 +118,14 @@ internal static class InlinePairSplitter
         }
 
         var (previousStart, previous) = WordBefore(text, start);
+        // A mark the engine read from a line or border before the label ("~End Date:") is not part of it.
+        var mark = previous.Length - previous.TrimStart('~', '|', '_').Length;
+        if (mark > 0 && previous.Length > mark)
+        {
+            previousStart += mark;
+            previous = previous[mark..];
+        }
+
         if (previousStart > 0 && previous.Length > 0 && Connectors.Contains(previous))
         {
             var (firstStart, first) = WordBefore(text, previousStart);

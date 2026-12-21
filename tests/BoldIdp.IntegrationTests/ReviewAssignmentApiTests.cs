@@ -133,7 +133,7 @@ public sealed class ReviewAssignmentApiTests : IClassFixture<WebApplicationFacto
         var t = await SeedAsync();
         var owner = Guid.NewGuid();
         await PostAsync(t.Id, "lock", new { }, user: owner.ToString());
-        await PostAsync(t.Id, "reject", new { reason = "r", notes = "n", requiresReExtraction = false, rowVersion = await RowVersionAsync(t.Id) }, user: owner.ToString());
+        await PostAsync(t.Id, "reject", new { reason = "r", notes = "n", rowVersion = await RowVersionAsync(t.Id) }, user: owner.ToString());
         Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(t.Id, "assign", new { reviewerId = Guid.NewGuid(), rowVersion = await RowVersionAsync(t.Id) })).Response.StatusCode);
     }
 

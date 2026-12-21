@@ -108,6 +108,18 @@ public sealed class InvoiceLayoutShapesTests
     }
 
     [Fact]
+    public void A_Pair_Beside_Another_Pair_On_The_Ocr_Line_Keeps_Its_Own_Label()
+    {
+        // contract_01.png: "Agreement Type: Fixed-Term Services" and "Term: 24 Months" share one OCR line. The text before "24 Months" holds the
+        // first pair too, so it is not "Term" cut short.
+        var fields = new List<ExtractedField> { Field("Term", "24 Months", 1450, 723, 359, 35) };
+        OcrTextLine[] lines = [new(1, "Agreement Type: Fixed-Term Services Term: 24 Months", 1200, 722, 900, 36, 1860, 2325)];
+
+        Assert.Equal(0, OcrLineFields.RepairCutLabels(fields, lines, Pages));
+        Assert.Equal("Term", fields[0].Name);
+    }
+
+    [Fact]
     public void A_Different_Label_On_The_Ocr_Line_Does_Not_Rename_The_Field()
     {
         var fields = new List<ExtractedField> { Field("Balance", "$10,584.00", 1450, 723, 359, 35) };

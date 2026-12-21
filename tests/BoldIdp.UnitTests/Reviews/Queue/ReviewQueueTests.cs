@@ -58,6 +58,7 @@ public sealed class ReviewQueueTests
     {
         var a = await Add("Invoice A.pdf", new[] { ReviewReason.LowConfidence, ReviewReason.ValidationError });
         var b = await Add("Receipt B.pdf", new[] { ReviewReason.ManualReviewRequired }, Now.AddDays(-3));
+        a.Assign(UserA, UserA, Now);
         a.AcquireLock(UserA, LockDuration, Now);
         await _repo.UpdateAsync(a);
 
@@ -145,7 +146,7 @@ public sealed class ReviewQueueTests
         var names = typeof(ReviewQueueItemDto).GetProperties().Select(p => p.Name).OrderBy(n => n).ToArray();
         Assert.Equal(new[]
         {
-            "AssignedTo", "Confidence", "DocumentName", "DocumentType", "IssueCount", "LockedBy", "ReviewId", "ReviewReason", "ReviewStatus", "SchemaName", "SchemaVersion", "UpdatedAt"
+            "AssignedTo", "AssignedToName", "Confidence", "DocumentName", "DocumentType", "IssueCount", "LockedBy", "LockedByName", "ReviewId", "ReviewReason", "ReviewStatus", "SchemaName", "SchemaVersion", "UpdatedAt"
         }, names);
     }
 
@@ -184,10 +185,10 @@ public sealed class ReviewQueueTests
     public async Task Me_filters_to_the_caller_and_other_reviewers_are_excluded()
     {
         var mine = await Add("mine", new[] { ReviewReason.LowConfidence });
-        mine.Start(UserA, Now);
+        mine.Assign(UserA, UserA, Now);
         await _repo.UpdateAsync(mine);
         var theirs = await Add("theirs", new[] { ReviewReason.LowConfidence });
-        theirs.Start(UserB, Now);
+        theirs.Assign(UserB, UserB, Now);
         await _repo.UpdateAsync(theirs);
         var page = await Run(q => q with { AssignedTo = "me" });
         Assert.Equal("mine", page.Items.Single().DocumentName);

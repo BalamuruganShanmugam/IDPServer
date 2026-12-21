@@ -195,3 +195,4 @@ A replayed idempotent request returns the **same body** as the first time, statu
 | --- | --- | --- | --- |
 | S009E | 2026-11-27 | S-009E SRV-01..SRV-12 applied (migrations not generated) | build NOT RUN (no .NET SDK), unit NOT RUN, integration NOT RUN, lint NOT RUN |
 | TASK-0002 | 2026-12-14 | Migrated to leaf-v3 header (ADO 273473) | Header, Implementation Log |
+| IDP-0006 | 2026-12-16 | REST dispatcher sends POST only | unit PASS (known unrelated failures noted in PR) |

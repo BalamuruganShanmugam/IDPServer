@@ -437,6 +437,9 @@ namespace BoldIdp.Contracts.Documents
     {
         /// <summary>True when the document was approved automatically (Phase 1 auto approval, S-012).</summary>
         public bool AutoApproved { get; init; }
+
+        /// <summary>Why processing failed, shown on the Failed status; null unless the document is Failed.</summary>
+        public string? FailureReason { get; init; }
         public Guid DocumentId { get; init; }
 
         public Guid TenantId { get; init; }
@@ -499,6 +502,18 @@ namespace BoldIdp.Contracts.Documents
         public bool HasReview { get; init; }
 
         public Guid? ReviewId { get; init; }
+
+        /// <summary>Review status (NeedsReview, InReview, ...) of the document's newest review; null when it has none.</summary>
+        public string? ReviewStatus { get; init; }
+
+        /// <summary>The reason's explanation shown in the details view. Null when there is no file-level reason.</summary>
+        public string? FailureDescription { get; init; }
+
+        /// <summary>What the user should do next, for a file-level reason (for example "Upload a new valid document."). Null otherwise.</summary>
+        public string? FailureNextStep { get; init; }
+
+        /// <summary>False when reprocessing cannot help (blank or corrupted file). True otherwise.</summary>
+        public bool CanReprocess { get; init; } = true;
     }
 
     public sealed record DocumentRepositoryViewDto

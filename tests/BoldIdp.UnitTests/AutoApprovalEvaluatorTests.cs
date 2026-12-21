@@ -1,4 +1,5 @@
 using BoldIdp.Application.Reviews.Creation;
+using BoldIdp.Application.SchemaPackages;
 using BoldIdp.Domain.SchemaPackages;
 using Xunit;
 
@@ -89,5 +90,48 @@ public sealed class AutoApprovalEvaluatorTests
     public void No_schema_goes_to_review()
     {
         Assert.False(AutoApprovalEvaluator.Evaluate(null, [F("Total", "1", 1m)]).AutoApprove);
+    }
+
+    // A document no schema recognised lands on the Document Classifier (type Unknown) and always goes to review.
+    private static readonly SystemSchemaPackageLibrary Library = new();
+
+    private static SchemaPackage WithAllOptional(SchemaPackage p, string documentType) =>
+        new(p.Metadata, documentType, p.SchemaName, new SchemaDefinition(p.SchemaName, documentType, [Field("Total", false)]), p.Classifier,
+            p.Documentation, p.Mappings, [], p.ValidationRules, p.TestAssetFiles, p.ReviewSettings);
+
+    [Fact]
+    public void A_document_classified_as_Unknown_is_never_auto_approved()
+    {
+        // Every field confident: the field check alone would approve.
+        var package = WithAllOptional(Library.FindByDocumentType("Invoice")!, "Invoice");
+        Assert.True(AutoApprovalEvaluator.Evaluate(package.Schema, [F("Total", "10", 0.99m)]).AutoApprove);
+
+        var result = AutoApprovalEvaluator.Evaluate("Unknown", package, [F("Total", "10", 0.99m)]);
+        Assert.False(result.AutoApprove);
+        Assert.Contains(AutoApprovalEvaluator.UnclassifiedReason, result.Reasons);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" unknown ")]
+    public void A_missing_or_Unknown_type_is_unclassified(string? type) =>
+        Assert.False(AutoApprovalEvaluator.Evaluate(type, WithAllOptional(Library.FindByDocumentType("Invoice")!, "Invoice"), [F("Total", "10", 0.99m)]).AutoApprove);
+
+    [Fact]
+    public void A_document_extracted_with_an_Unknown_schema_is_never_auto_approved()
+    {
+        // The Document Classifier, or an older custom copy of it, even when edited so every field matches.
+        var classifier = WithAllOptional(Library.FindByDocumentType("Unknown")!, "Unknown");
+        Assert.False(AutoApprovalEvaluator.Evaluate("Other", classifier, [F("Total", "10", 0.99m)]).AutoApprove);
+    }
+
+    [Fact]
+    public void A_classified_document_is_still_judged_on_its_fields()
+    {
+        // A clone of the Document Classifier has the type "Other" and is auto approved like any other schema.
+        var clone = WithAllOptional(Library.FindByDocumentType("Unknown")!, "Other");
+        Assert.True(AutoApprovalEvaluator.Evaluate("Other", clone, [F("Total", "10", 0.99m)]).AutoApprove);
+        Assert.False(AutoApprovalEvaluator.Evaluate("Other", clone, [F("Total", "10", 0.50m)]).AutoApprove);
     }
 }

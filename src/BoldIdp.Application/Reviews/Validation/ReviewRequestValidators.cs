@@ -110,7 +110,8 @@ public sealed class RejectReviewRequestValidator : AbstractValidator<RejectRevie
     public RejectReviewRequestValidator()
     {
         RuleFor(x => x.Reason).NotEmpty().WithErrorCode("Required").MaximumLength(ReviewLimits.MaxReason).WithErrorCode("TooLong").WithName("reason");
-        RuleFor(x => x.Notes).NotEmpty().WithErrorCode("Required").MaximumLength(ReviewLimits.MaxNotes).WithErrorCode("TooLong").WithName("notes");
+        // Comments are optional: the reject dialog asks only for a reason.
+        RuleFor(x => x.Notes).MaximumLength(ReviewLimits.MaxNotes).WithErrorCode("TooLong").WithName("notes");
         RuleFor(x => x.RowVersion).MustBeRowVersion().WithName("rowVersion");
     }
 }

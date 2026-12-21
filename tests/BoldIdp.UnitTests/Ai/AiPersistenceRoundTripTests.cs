@@ -43,8 +43,14 @@ public sealed class AiPersistenceRoundTripTests
     {
         var usage = new AiUsageDay
         {
-            TenantId = Guid.NewGuid(), Day = new DateOnly(2026, 12, 14), Provider = AiProvider.Gemini, Model = "m",
-            Calls = 3, InputTokens = 3000, OutputTokens = 120, Failures = 1,
+            TenantId = Guid.NewGuid(),
+            Day = new DateOnly(2026, 12, 14),
+            Provider = AiProvider.Gemini,
+            Model = "m",
+            Calls = 3,
+            InputTokens = 3000,
+            OutputTokens = 120,
+            Failures = 1,
         };
 
         var back = (AiUsageDay)_serializer.Deserialize(_serializer.Serialize(usage), typeof(AiUsageDay));

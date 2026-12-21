@@ -630,7 +630,6 @@ public abstract class BoldIdpDbContext : DbContext
             e.Property(x => x.RejectedBy).HasColumnName("rejected_by");
             e.Property(x => x.RejectedAt).HasColumnName("rejected_at");
             e.Property(x => x.RejectionComments).HasColumnName("rejection_comments");
-            e.Property(x => x.RequiresReExtraction).HasColumnName("requires_re_extraction");
             e.Property(x => x.Notes).HasColumnName("notes");
             e.Property(x => x.RowVersion).HasColumnName("row_version");
 
@@ -659,7 +658,14 @@ public abstract class BoldIdpDbContext : DbContext
                 c.Property(l => l.LockedBy).HasColumnName("lock_locked_by");
                 c.Property(l => l.AcquiredAt).HasColumnName("lock_acquired_at");
                 c.Property(l => l.ExpiresAt).HasColumnName("lock_expires_at");
+                c.Property(l => l.SessionId).HasColumnName("lock_session_id");
+                c.Property(l => l.Generation).HasColumnName("lock_generation");
+                c.Property(l => l.LastActivityAt).HasColumnName("lock_last_activity_at");
             });
+
+            // Counter behind the lock generation: +1 on every grant, kept after the lock is released so an old session can be told apart from a new one.
+            e.Property(x => x.LockGeneration).HasColumnName("lock_generation_counter").HasDefaultValue(0L);
+            e.Property(x => x.LastReleaseReason).HasColumnName("last_release_reason").HasMaxLength(20);
 
             e.Ignore(x => x.Reasons);
             e.Ignore(x => x.OriginalFields);

@@ -35,12 +35,7 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
             return new RestDeliveryResult(false, null, "The endpoint host resolves to a loopback or private address and is not allowed.");
         }
 
-        var method = request.Method.ToUpperInvariant() switch
-        {
-            "PUT" => HttpMethod.Put,
-            "PATCH" => HttpMethod.Patch,
-            _ => HttpMethod.Post,
-        };
+        var method = HttpMethod.Post;
 
         var isXml = string.Equals(request.Format, "XML", StringComparison.OrdinalIgnoreCase);
         using var message = new HttpRequestMessage(method, uri)
@@ -85,6 +80,63 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return new RestDeliveryResult(false, null, "The endpoint did not answer in time.");
+        }
+    }
+
+    public async Task<RestDeliveryResult> TestAsync(Guid tenantId, RestTestRequest request, CancellationToken cancellationToken = default)
+    {
+        const string Unreachable = "Connection failed: The configured REST API endpoint is invalid or unreachable.";
+        if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            return new RestDeliveryResult(false, null, Unreachable + " The URL must be an absolute http or https URL.");
+        if (IsBlockedHost(uri) || await ResolvesToBlockedAddressAsync(uri, cancellationToken))
+            return new RestDeliveryResult(false, null, "The endpoint host is a loopback or private address and is not allowed.");
+
+        try
+        {
+            var secret = await _secrets.ResolveSecretAsync(tenantId, request.SecretReference, cancellationToken);
+            var client = _httpClientFactory.CreateClient(nameof(RestDestinationDispatcher));
+            string? bearer = null;
+            if (request.AuthType == OAuthClientCredentials)
+            {
+                var token = await FetchOAuthTokenAsync(client, request.TokenUrl, request.ClientId, secret, cancellationToken);
+                if (token.Error is not null) return new RestDeliveryResult(false, null, token.Error);
+                bearer = token.Value;
+            }
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var status = await ProbeAsync(HttpMethod.Head);
+            if (status is 405 or 501) status = await ProbeAsync(HttpMethod.Get);
+
+            return status switch
+            {
+                < 400 => new RestDeliveryResult(true, status, $"Connected. The endpoint answered {status}."),
+                405 or 501 => new RestDeliveryResult(true, status, $"Connected. The endpoint exists and accepts only other methods ({status})."),
+                401 or 403 => new RestDeliveryResult(false, status, $"The endpoint is reachable, but authentication was rejected ({status})."),
+                _ => new RestDeliveryResult(false, status, $"Connection failed: The endpoint answered {status}."),
+            };
+
+            async Task<int> ProbeAsync(HttpMethod method)
+            {
+                using var message = new HttpRequestMessage(method, uri);
+                foreach (var (name, value) in request.Headers) message.Headers.TryAddWithoutValidation(name, value);
+                if (bearer is not null) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+                else ApplyAuth(message, request.AuthType, secret);
+                using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                return (int)response.StatusCode;
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new RestDeliveryResult(false, null, ex.Message);
+        }
+        catch (HttpRequestException)
+        {
+            return new RestDeliveryResult(false, null, Unreachable);
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new RestDeliveryResult(false, null, "Connection failed: The endpoint did not answer in time.");
         }
     }
 

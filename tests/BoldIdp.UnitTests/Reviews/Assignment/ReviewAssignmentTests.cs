@@ -115,7 +115,7 @@ public sealed class ReviewAssignmentTests
     {
         var r = await SeedAsync();
         r.AcquireLock(UserA, TimeSpan.FromMinutes(5), Now);
-        r.Reject(UserA, "r", false, "n", Now, false);
+        r.Reject(UserA, "r", "n", Now, false);
         await _repo.UpdateAsync(r);
         var cur = (await _repo.GetAsync(r.TenantId, r.Id))!;
         await Assert.ThrowsAsync<ReviewDomainException>(() => _assign.Handle(new AssignReviewCommand(r.TenantId, UserA, r.Id, UserB, null, Rv(cur)), default));
@@ -254,7 +254,8 @@ public sealed class ReviewAssignmentRemediationTests
     public async Task Assign_While_InReview_Keeps_Status_And_Lock()
     {
         var r = await SeedAsync();
-        await _locks.AcquireAsync(r.TenantId, r.Id, UserA, false, default); // implicit assignment to UserA
+        await Assign(r, UserA, await Rv(r));
+        await _locks.AcquireAsync(r.TenantId, r.Id, UserA, false, default);
         var cur = (await _repo.GetAsync(r.TenantId, r.Id))!;
         Assert.Equal(UserA, cur.AssignedTo);
         await Assert.ThrowsAsync<ReviewDomainException>(() => Assign(r, UserB, ReviewRowVersion.Encode(cur.RowVersion))); // already assigned
@@ -280,7 +281,7 @@ public sealed class ReviewAssignmentRemediationTests
         await Assign(r, UserA, await Rv(r));
         r = (await _repo.GetAsync(r.TenantId, r.Id))!;
         r.AcquireLock(UserA, TimeSpan.FromMinutes(60), DateTime.UtcNow);
-        r.Reject(UserA, "r", false, "n", DateTime.UtcNow, false);
+        r.Reject(UserA, "r", "n", DateTime.UtcNow, false);
         await _repo.UpdateAsync(r);
         var rv = await Rv(r);
         await Assert.ThrowsAsync<ReviewDomainException>(() => Assign(r, UserB, rv));
@@ -305,13 +306,14 @@ public sealed class ReviewAssignmentRemediationTests
     {
         var r = await SeedAsync();
         var fieldId = r.OriginalFields.First().Id;
+        await Assign(r, UserA, await Rv(r));
         await _locks.AcquireAsync(r.TenantId, r.Id, UserA, false, default);
         await _draft.Handle(new SaveReviewDraftCommand(r.TenantId, UserA, r.Id, false, new[] { new ModifiedFieldDto(fieldId, "edited", null) }, "n", await Rv(r)), default);
         var res = await Reassign(r, UserB, await Rv(r), manage: true);
         var cur = (await _repo.GetAsync(r.TenantId, r.Id))!;
         Assert.Equal(UserB, res.NewReviewer);
         Assert.Null(cur.Lock);
-        Assert.Equal(ReviewStatus.InReview, cur.ReviewStatus);
+        Assert.Equal(ReviewStatus.NeedsReview, cur.ReviewStatus);
         Assert.Equal("edited", cur.GetEffectiveFields().First(f => f.Id == fieldId).FieldValue);
         var unlock = (await _audit.GetAuditHistoryAsync(r.TenantId, r.Id)).Last(a => a.EventType == nameof(ReviewUnlocked));
         Assert.Equal("True", unlock.Metadata["forced"], ignoreCase: true);
@@ -392,7 +394,7 @@ public sealed class ReviewAssignmentRemediationTests
         await _locks.AcquireAsync(r.TenantId, r.Id, UserA, false, default);
         var draftEx = await Assert.ThrowsAsync<ReviewDomainException>(async () => await _draft.Handle(new SaveReviewDraftCommand(r.TenantId, UserB, r.Id, false, null, "n", await Rv(r)), default));
         var approveEx = await Assert.ThrowsAsync<ReviewDomainException>(async () => await _approve.Handle(new ApproveReviewCommand(r.TenantId, UserB, r.Id, false, null, null, await Rv(r)), default));
-        var rejectEx = await Assert.ThrowsAsync<ReviewDomainException>(async () => await _reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, false, "r", "n", false, await Rv(r)), default));
+        var rejectEx = await Assert.ThrowsAsync<ReviewDomainException>(async () => await _reject.Handle(new RejectReviewCommand(r.TenantId, UserB, r.Id, false, "r", "n", await Rv(r)), default));
         Assert.All(new[] { draftEx, approveEx, rejectEx }, e => Assert.Equal(ReviewFailureKind.Forbidden, e.Kind));
 
         // Manage bypasses ownership only; the lock check still applies (423, not success).

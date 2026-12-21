@@ -11,21 +11,50 @@ using System.Text.Json.Serialization;
 
 namespace BoldIdp.Application.Reviews.Locking;
 
-/// <summary>Lock duration (S-004R §4.1): default 15 minutes, configurable within 5–60.</summary>
+/// <summary>
+/// Phase 1 lock settings (config section "Review:Lock"): a short lease renewed by a heartbeat, plus a separate inactivity timer.
+/// The former 5–60 minute duration setting is retired.
+/// </summary>
 public sealed class ReviewLockOptions
 {
-    public const int MinMinutes = 5;
-    public const int MaxMinutes = 60;
-    public const int DefaultMinutes = 15;
+    public int LeaseSeconds { get; set; } = 90;
+    public int HeartbeatSeconds { get; set; } = 30;
+    public int InactivityWarningSeconds { get; set; } = 900;
+    public int InactivityTimeoutSeconds { get; set; } = 1200;
+    public int CleanupIntervalSeconds { get; set; } = 30;
 
-    public int DurationMinutes { get; set; } = DefaultMinutes;
+    /// <summary>When true (default), lock calls and saves without a session id keep working as before (user-level ownership).</summary>
+    public bool AllowLegacyLockCalls { get; set; } = true;
 
-    public TimeSpan Duration => TimeSpan.FromMinutes(Math.Clamp(DurationMinutes, MinMinutes, MaxMinutes));
+    public TimeSpan Duration => TimeSpan.FromSeconds(LeaseSeconds);
+    public TimeSpan InactivityTimeout => TimeSpan.FromSeconds(InactivityTimeoutSeconds);
+
+    /// <summary>Returns the problems that would make the lease unusable; empty when valid.</summary>
+    public IReadOnlyList<string> Validate()
+    {
+        var problems = new List<string>();
+        if (HeartbeatSeconds <= 0) problems.Add("HeartbeatSeconds must be positive.");
+        if (LeaseSeconds < HeartbeatSeconds * 2) problems.Add("LeaseSeconds must be at least twice HeartbeatSeconds.");
+        if (InactivityWarningSeconds <= 0 || InactivityWarningSeconds >= InactivityTimeoutSeconds) problems.Add("InactivityWarningSeconds must be positive and lower than InactivityTimeoutSeconds.");
+        if (InactivityTimeoutSeconds <= LeaseSeconds) problems.Add("InactivityTimeoutSeconds must be greater than LeaseSeconds.");
+        if (CleanupIntervalSeconds <= 0) problems.Add("CleanupIntervalSeconds must be positive.");
+        return problems;
+    }
 }
 
 /// <summary>Optional body of POST /lock (S-004R §2.4).</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record AcquireReviewLockRequest(Guid? CorrelationId = null);
+public sealed record AcquireReviewLockRequest(Guid? CorrelationId = null, Guid? SessionId = null, long? LockGeneration = null, bool NewSession = false);
+
+/// <summary>Body of POST /lock/heartbeat.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record HeartbeatReviewLockRequest(Guid SessionId, long LockGeneration, bool UserActive);
+
+/// <summary>Optional body of POST /unlock. <c>Reason</c> is one of exit, logout, pageClose, admin.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ReleaseReviewLockRequest(Guid? SessionId = null, string? Reason = null);
+
+public sealed record HeartbeatReviewLockResponse(DateTime ExpiresAt, DateTime InactivityDeadline);
 
 public sealed record ReviewLockResponse(
     Guid ReviewId,
@@ -34,7 +63,18 @@ public sealed record ReviewLockResponse(
     DateTime AcquiredAt,
     DateTime ExpiresAt,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] ReviewStatus ReviewStatus,
-    string? RowVersion = null);
+    string? RowVersion = null,
+    Guid? SessionId = null,
+    long? LockGeneration = null,
+    int? LeaseSeconds = null,
+    int? HeartbeatSeconds = null,
+    int? InactivityWarningSeconds = null,
+    int? InactivityTimeoutSeconds = null);
+
+public static class ReviewUnlockReasons
+{
+    public static readonly string[] Allowed = ["exit", "logout", "pageClose", "admin"];
+}
 
 /// <summary>
 /// Acquire, renew and release (S-004R §4). Operations on one review are serialized so two simultaneous requests
@@ -87,25 +127,78 @@ public sealed class ReviewLockService
     private readonly IReviewRepository _reviews;
     private readonly ReviewLockOptions _options;
     private readonly ReviewEventDrain _drain;
+    private readonly BoldIdp.Application.Identity.ITenantUserRepository? _users;
 
-    public ReviewLockService(ReviewTenantGuard guard, IReviewRepository reviews, ReviewLockOptions options, ReviewEventDrain drain)
+    public ReviewLockService(ReviewTenantGuard guard, IReviewRepository reviews, ReviewLockOptions options, ReviewEventDrain drain,
+        BoldIdp.Application.Identity.ITenantUserRepository? users = null)
     {
         _guard = guard;
         _reviews = reviews;
         _options = options;
         _drain = drain;
+        _users = users;
     }
 
     public ReviewLockOptions Options => _options;
 
-    public async Task<Review> AcquireAsync(Guid tenantId, Guid reviewId, Guid userId, bool canManage, CancellationToken ct)
+    /// <summary>The claim a write must carry. Required when legacy (session-less) calls are switched off.</summary>
+    public ReviewSessionClaim? ClaimFor(Guid? sessionId, long? generation) =>
+        sessionId is null && generation is null && _options.AllowLegacyLockCalls
+            ? null
+            : new ReviewSessionClaim(sessionId, generation, Required: !_options.AllowLegacyLockCalls);
+
+    public async Task<string?> NameOfAsync(Guid tenantId, Guid userId, CancellationToken ct)
     {
-        return await WithGateAsync(tenantId, reviewId, ct, (review, now) => review.AcquireLock(userId, _options.Duration, now, canManage));
+        if (_users is null) return null;
+        try
+        {
+            var user = await _users.GetAsync(tenantId, userId, ct);
+            return user is { IsDeleted: false } ? user.Name : null;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // The name is display-only. A directory failure must not fail a lock that was already granted.
+            return null;
+        }
     }
 
-    public async Task<Review> ReleaseAsync(Guid tenantId, Guid reviewId, Guid userId, bool force, CancellationToken ct)
+    /// <summary>
+    /// Takes the lock. Two servers racing on one review are separated by the repository's conditional update: the loser reloads, sees the
+    /// winner's lock and gets "held by other" instead of a version conflict.
+    /// </summary>
+    public async Task<Review> AcquireAsync(Guid tenantId, Guid reviewId, Guid userId, bool canManage, CancellationToken ct, bool isolateSession = false, Guid? sessionId = null, long? generation = null)
     {
-        return await WithGateAsync(tenantId, reviewId, ct, (review, now) => review.ReleaseLock(userId, force, now));
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await WithGateAsync(tenantId, reviewId, ct, (review, now) =>
+                    review.AcquireLock(userId, _options.Duration, now, canManage, sessionId, generation, inactivityTimeout: _options.InactivityTimeout, allowLegacyRenewal: !isolateSession && _options.AllowLegacyLockCalls));
+            }
+            catch (ReviewConcurrencyException) when (attempt < 2)
+            {
+            }
+        }
+    }
+
+    public async Task<Review> ReleaseAsync(Guid tenantId, Guid reviewId, Guid userId, bool force, CancellationToken ct, Guid? sessionId = null, string? reason = null)
+    {
+        return await WithGateAsync(tenantId, reviewId, ct, (review, now) => review.ReleaseLock(userId, force, now, sessionId, reason, _options.InactivityTimeout));
+    }
+
+    public async Task<(Review Review, ReviewLock Lock)> HeartbeatAsync(Guid tenantId, Guid reviewId, Guid userId, ReviewSessionClaim claim, bool userActive, CancellationToken ct)
+    {
+        ReviewLock? result = null;
+        var review = await WithGateAsync(tenantId, reviewId, ct, (r, now) => result = r.Heartbeat(userId, claim, userActive, _options.Duration, now, _options.InactivityTimeout));
+        return (review, result!);
+    }
+
+    /// <summary>Releases one lock whose lease ended or whose holder was inactive. Returns false when nothing was released.</summary>
+    public async Task<bool> ReleaseExpiredAsync(Guid tenantId, Guid reviewId, CancellationToken ct)
+    {
+        var released = false;
+        await WithGateAsync(tenantId, reviewId, ct, (review, now) => released = review.ReleaseExpiredLock(Guid.Empty, now, _options.InactivityTimeout));
+        return released;
     }
 
     private async Task<Review> WithGateAsync(Guid tenantId, Guid reviewId, CancellationToken ct, Action<Review, DateTime> action)
@@ -144,6 +237,11 @@ public sealed class ReviewLockService
             var review = await _guard.GetReviewAsync(tenantId, reviewId, ct);
             return await work(review, DateTime.UtcNow);
         }
+        catch (ReviewDomainException e) when (e.Kind == ReviewFailureKind.LockNotHeld && e.LockedBy is { } holder && e.LockedByName is null)
+        {
+            e.LockedByName = await NameOfAsync(tenantId, holder, ct);
+            throw;
+        }
         finally
         {
             gate.Semaphore.Release();
@@ -164,12 +262,12 @@ public static class ReviewConcurrencyGuard
     }
 }
 
-public sealed record AcquireReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanManage, Guid? CorrelationId = null) : IRequest<ReviewLockResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+public sealed record AcquireReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanManage, Guid? CorrelationId = null, Guid? SessionId = null, long? LockGeneration = null, bool NewSession = false) : IRequest<ReviewLockResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
 
-public sealed record ReleaseReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanForceUnlock) : IRequest<Unit>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+public sealed record ReleaseReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, bool CanForceUnlock, Guid? SessionId = null, string? Reason = null) : IRequest<Unit>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
@@ -194,11 +292,13 @@ public sealed class AcquireReviewLockCommandHandler : IRequestHandler<AcquireRev
 
     public async Task<ReviewLockResponse> Handle(AcquireReviewLockCommand request, CancellationToken cancellationToken)
     {
-        var review = await _service.AcquireAsync(request.TenantId, request.ReviewId, request.UserId, request.CanManage, cancellationToken);
+        var review = await _service.AcquireAsync(request.TenantId, request.ReviewId, request.UserId, request.CanManage, cancellationToken, request.NewSession, request.SessionId, request.LockGeneration);
         var l = review.Lock!;
         // Acquiring or renewing a lock changes rowVersion (S-004R §8). Returning the new value lets a client that read the workspace before locking
         // send a current rowVersion on its first draft save, instead of getting a 409 for a change it made itself.
-        return new ReviewLockResponse(review.Id, l.LockedBy, null, l.AcquiredAt, l.ExpiresAt, review.ReviewStatus, ReviewRowVersion.Encode(review.RowVersion));
+        var o = _service.Options;
+        return new ReviewLockResponse(review.Id, l.LockedBy, await _service.NameOfAsync(request.TenantId, l.LockedBy, cancellationToken), l.AcquiredAt, l.ExpiresAt, review.ReviewStatus, ReviewRowVersion.Encode(review.RowVersion),
+            l.SessionId, l.Generation, o.LeaseSeconds, o.HeartbeatSeconds, o.InactivityWarningSeconds, o.InactivityTimeoutSeconds);
     }
 }
 
@@ -210,7 +310,30 @@ public sealed class ReleaseReviewLockCommandHandler : IRequestHandler<ReleaseRev
 
     public async Task<Unit> Handle(ReleaseReviewLockCommand request, CancellationToken cancellationToken)
     {
-        await _service.ReleaseAsync(request.TenantId, request.ReviewId, request.UserId, request.CanForceUnlock, cancellationToken);
+        if (request.Reason == "admin" && !request.CanForceUnlock)
+        {
+            throw new ReviewDomainException(ReviewFailureKind.Forbidden, "Releasing a review lock as an administrator requires the force-unlock permission.");
+        }
+
+        await _service.ReleaseAsync(request.TenantId, request.ReviewId, request.UserId, request.CanForceUnlock, cancellationToken, request.SessionId, request.Reason);
         return Unit.Value;
+    }
+}
+
+public sealed record HeartbeatReviewLockCommand(Guid TenantId, Guid UserId, Guid ReviewId, Guid SessionId, long LockGeneration, bool UserActive) : IRequest<HeartbeatReviewLockResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
+}
+
+public sealed class HeartbeatReviewLockCommandHandler : IRequestHandler<HeartbeatReviewLockCommand, HeartbeatReviewLockResponse>
+{
+    private readonly ReviewLockService _service;
+
+    public HeartbeatReviewLockCommandHandler(ReviewLockService service) => _service = service;
+
+    public async Task<HeartbeatReviewLockResponse> Handle(HeartbeatReviewLockCommand request, CancellationToken cancellationToken)
+    {
+        var (_, l) = await _service.HeartbeatAsync(request.TenantId, request.ReviewId, request.UserId, new ReviewSessionClaim(request.SessionId, request.LockGeneration, true), request.UserActive, cancellationToken);
+        return new HeartbeatReviewLockResponse(DateTime.SpecifyKind(l.ExpiresAt, DateTimeKind.Utc), DateTime.SpecifyKind((l.LastActivityAt ?? l.AcquiredAt).Add(_service.Options.InactivityTimeout), DateTimeKind.Utc));
     }
 }

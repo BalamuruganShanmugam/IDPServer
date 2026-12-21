@@ -48,7 +48,7 @@ public sealed class ReviewWp08R2ReliabilityTests
     private static Review ApprovedLikeRejected(out ReviewRejected evt)
     {
         var r = NewReview();
-        evt = new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now);
+        evt = new ReviewRejected(r.Id, r.TenantId, UserA, "x", "n", Now);
         return r;
     }
 
@@ -62,7 +62,7 @@ public sealed class ReviewWp08R2ReliabilityTests
         var publisher = new FlakyPublisher { FailuresLeft = 1 };
         var review = NewReview();
         review.AcquireLock(UserA, LockDuration, Now);
-        review.Reject(UserA, "bad", true, "n", Now);
+        review.Reject(UserA, "bad", "n", Now);
         var drain = new ReviewEventDrain(audit, publisher, TestIntegrity.Service, failed);
 
         await drain.DrainAsync(review, "corr-1");
@@ -80,7 +80,7 @@ public sealed class ReviewWp08R2ReliabilityTests
         var failed = new InMemoryReviewFailedEventStore();
         var review = NewReview();
         review.AcquireLock(UserA, LockDuration, Now);
-        review.Reject(UserA, "bad", true, "n", Now);
+        review.Reject(UserA, "bad", "n", Now);
         await new ReviewEventDrain(new InMemoryReviewAuditRepository(), new FlakyPublisher { FailuresLeft = 1 }, TestIntegrity.Service, failed).DrainAsync(review, "corr-7");
 
         var record = Assert.Single(await failed.GetFailedEventsAsync(review.TenantId));
@@ -99,7 +99,7 @@ public sealed class ReviewWp08R2ReliabilityTests
         var publisher = new FlakyPublisher { FailuresLeft = 2 }; // initial publish + first retry fail
         var review = NewReview();
         review.AcquireLock(UserA, LockDuration, Now);
-        review.Reject(UserA, "bad", true, "n", Now);
+        review.Reject(UserA, "bad", "n", Now);
         await new ReviewEventDrain(new InMemoryReviewAuditRepository(), publisher, TestIntegrity.Service, failed).DrainAsync(review, "c");
         var retrier = new ReviewFailedEventRetrier(failed, publisher, new InMemoryReviewDeadLetterStore(), new ReviewEventRetryOptions());
 
@@ -119,7 +119,7 @@ public sealed class ReviewWp08R2ReliabilityTests
     {
         var review = NewReview();
         review.AcquireLock(UserA, LockDuration, Now);
-        review.Reject(UserA, "bad", true, "n", Now);
+        review.Reject(UserA, "bad", "n", Now);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new ReviewEventDrain(new InMemoryReviewAuditRepository(), new FlakyPublisher { FailuresLeft = 1 }, TestIntegrity.Service).DrainAsync(review, "c"));
     }
@@ -157,7 +157,7 @@ public sealed class ReviewWp08R2ReliabilityTests
         await repo.SaveAsync(r);
         queue.FailuresLeft = 1;
         await host.StartAsync(default);
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         await WaitAsync(() => queue.Calls >= 2);
         await host.StopAsync(default);
         Assert.True(queue.Calls >= 2);
@@ -172,7 +172,7 @@ public sealed class ReviewWp08R2ReliabilityTests
         await repo.SaveAsync(r);
         queue.FailuresLeft = 2; // succeeds on attempt 3
         await host.StartAsync(default);
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         await WaitAsync(() => queue.Queued.Count == 1);
         await host.StopAsync(default);
         Assert.Single(queue.Queued);
@@ -188,7 +188,7 @@ public sealed class ReviewWp08R2ReliabilityTests
         await repo.SaveAsync(r);
         queue.FailuresLeft = int.MaxValue;
         await host.StartAsync(default);
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         await WaitAsync(() => dead.GetDeadLettersAsync(Tenant).Result.Count == 1);
         await host.StopAsync(default);
 
@@ -209,7 +209,7 @@ public sealed class ReviewWp08R2ReliabilityTests
         queue.FailuresLeft = int.MaxValue;
         queue.Failure = new ArgumentException("bad job");
         await host.StartAsync(default);
-        await publisher.PublishAsync(new ReviewRejected(r.Id, r.TenantId, UserA, "x", true, "n", Now));
+        await publisher.PublishAsync(new ReviewSuperseded(r.Id, r.TenantId, ReviewStatus.NeedsReview, Review.SchemaChangedReason, "n", Now));
         await WaitAsync(() => dead.GetDeadLettersAsync(Tenant).Result.Count == 1);
         await host.StopAsync(default);
         Assert.Equal(1, queue.Calls);
@@ -220,8 +220,8 @@ public sealed class ReviewWp08R2ReliabilityTests
     public async Task DeadLetterQueryable_By_Review()
     {
         var dead = new InMemoryReviewDeadLetterStore();
-        var a = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", false, null!, Now);
-        var b = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", false, null!, Now);
+        var a = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", null!, Now);
+        var b = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "x", null!, Now);
         await dead.AddAsync(new ReviewDeadLetter { Event = a, Reason = "RetriesExhausted", ErrorType = "E", LastError = "e", Attempts = 3 });
         await dead.AddAsync(new ReviewDeadLetter { Event = b, Reason = "RetriesExhausted", ErrorType = "E", LastError = "e", Attempts = 3 });
         Assert.Equal(2, (await dead.GetDeadLettersAsync(Tenant)).Count);

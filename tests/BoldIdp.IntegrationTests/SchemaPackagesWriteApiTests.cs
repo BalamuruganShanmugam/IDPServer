@@ -64,12 +64,12 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
     // ---- Duplicate / lifecycle -----------------------------------------------------------------------------
 
     [Fact]
-    public async Task Duplicate_Creates_Disabled_TenantDefined_Copy_That_Is_Editable()
+    public async Task Duplicate_Creates_Enabled_TenantDefined_Copy_That_Is_Editable()
     {
         var copy = await DuplicateAsync(await SystemPackageIdAsync(), "Dup Schema A");
         var summary = copy.GetProperty("summary");
         Assert.Equal("TenantDefined", summary.GetProperty("source").GetString());
-        Assert.Equal("Disabled", summary.GetProperty("status").GetString());
+        Assert.Equal("Enabled", summary.GetProperty("status").GetString());
         Assert.True(summary.GetProperty("canEdit").GetBoolean());
         Assert.Equal("1.0.0", summary.GetProperty("packageVersion").GetString());
         Assert.All(copy.GetProperty("tests").EnumerateArray(), t => Assert.Equal("Dup Schema A", t.GetProperty("expectedSchema").GetString()));
@@ -275,7 +275,6 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
             newPackageName = "Dup Schema Advanced A",
             newPackageDescription = "advanced copy",
             newPackageCategory = "Invoice",
-            newPackageBusinessArea = "Finance",
             newPackageTags = new[] { "advanced", "invoice" },
             copySchema = true,
             copyClassifier = false,
@@ -308,7 +307,6 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
             newPackageName = "??",
             newPackageDescription = new string('x', 600),
             newPackageCategory = "",
-            newPackageBusinessArea = "",
             newPackageTags = Enumerable.Range(1, 25).Select(i => $"tag-{i}").ToArray()
         });
 
@@ -327,7 +325,6 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
             packageName = "Blank Schema A",
             description = "A new blank schema package",
             documentCategory = "Invoice",
-            businessArea = "Finance",
             tags = new[] { "blank", "finance" }
         };
 
@@ -337,10 +334,9 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
 
         Assert.Equal("Blank Schema A", package.GetProperty("summary").GetProperty("schemaName").GetString());
         Assert.Equal("TenantDefined", package.GetProperty("summary").GetProperty("source").GetString());
-        // Schema.md: a new schema is always created inactive.
-        Assert.Equal("Disabled", package.GetProperty("summary").GetProperty("status").GetString());
+        Assert.Equal("Enabled", package.GetProperty("summary").GetProperty("status").GetString());
         Assert.Equal("A new blank schema package", package.GetProperty("summary").GetProperty("description").GetString());
-        Assert.Equal("Finance", package.GetProperty("summary").GetProperty("businessArea").GetString());
+        Assert.False(package.GetProperty("summary").TryGetProperty("businessArea", out _));
         Assert.Equal("Invoice", package.GetProperty("summary").GetProperty("category").GetString());
         Assert.Single(package.GetProperty("schema").GetProperty("fields").EnumerateArray());
     }
@@ -391,49 +387,36 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
         var stored = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{IdOf(copy)}"));
         Assert.Equal(name, stored.GetProperty("summary").GetProperty("schemaName").GetString());
         Assert.Equal("Copied for the UK team", stored.GetProperty("summary").GetProperty("description").GetString());
-        Assert.Equal("Disabled", stored.GetProperty("summary").GetProperty("status").GetString());
+        Assert.Equal("Enabled", stored.GetProperty("summary").GetProperty("status").GetString());
     }
 
     [Fact]
-    public async Task Create_Blank_Package_Is_Always_Inactive_And_Can_Be_Activated()
+    public async Task Create_Blank_Package_Is_Active_By_Default_And_Can_Be_Deactivated()
     {
-        // Schema.md: a new schema is created Inactive, even for a document type no other schema handles.
         var type = $"Contract {Guid.NewGuid():N}";
-        var created = await SendAsync(HttpMethod.Post, Base, new { packageName = $"Contract {Guid.NewGuid():N}"[..40], description = "", documentCategory = type, businessArea = "Legal", tags = Array.Empty<string>() });
+        var created = await SendAsync(HttpMethod.Post, Base, new { packageName = $"Contract {Guid.NewGuid():N}"[..40], description = "", documentCategory = type, tags = Array.Empty<string>() });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var package = await JsonAsync(created);
         var id = IdOf(package);
-        Assert.Equal("Disabled", package.GetProperty("summary").GetProperty("status").GetString());
+        Assert.Equal("Enabled", package.GetProperty("summary").GetProperty("status").GetString());
 
-        var enabled = await SendAsync(HttpMethod.Post, $"{Base}/{id}/enable");
-        Assert.Equal(HttpStatusCode.OK, enabled.StatusCode);
-        Assert.Equal("Enabled", (await JsonAsync(enabled)).GetProperty("summary").GetProperty("status").GetString());
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{id}/disable")).StatusCode);
         Assert.Equal("Disabled", (await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{id}"))).GetProperty("summary").GetProperty("status").GetString());
+        var enabled = await SendAsync(HttpMethod.Post, $"{Base}/{id}/enable");
+        Assert.Equal("Enabled", (await JsonAsync(enabled)).GetProperty("summary").GetProperty("status").GetString());
     }
 
     [Fact]
-    public async Task Enable_Deactivates_The_Package_That_Handled_The_Same_Type()
+    public async Task Enable_Keeps_Other_Active_Packages_Of_The_Same_Type_Active()
     {
         var systemId = await SystemPackageIdAsync();
         var copyId = IdOf(await DuplicateAsync(systemId, "Dup Schema E"));
-        try
-        {
-            var ok = await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/enable");
-            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-            Assert.Equal("Enabled", (await JsonAsync(ok)).GetProperty("summary").GetProperty("status").GetString());
-            var system = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{systemId}"));
-            Assert.Equal("Disabled", system.GetProperty("summary").GetProperty("status").GetString());
-
-            // Re-activating the prebuilt package works and switches the copy off again.
-            Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/enable")).StatusCode);
-            var copy = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{copyId}"));
-            Assert.Equal("Disabled", copy.GetProperty("summary").GetProperty("status").GetString());
-        }
-        finally
-        {
-            await SendAsync(HttpMethod.Post, $"{Base}/{systemId}/enable");
-        }
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/disable")).StatusCode);
+        var ok = await SendAsync(HttpMethod.Post, $"{Base}/{copyId}/enable");
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal("Enabled", (await JsonAsync(ok)).GetProperty("summary").GetProperty("status").GetString());
+        var system = await JsonAsync(await SendAsync(HttpMethod.Get, $"{Base}/{systemId}"));
+        Assert.Equal("Enabled", system.GetProperty("summary").GetProperty("status").GetString());
     }
 
     [Fact]
@@ -1220,7 +1203,7 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
         {
             packageIds = Array.Empty<string>(),
             allMatchingFilter = true,
-            filter = new { searchTerm = "Admin Filter Source", source = "TenantDefined", status = "Disabled" }
+            filter = new { searchTerm = "Admin Filter Source", source = "TenantDefined", status = "Enabled" }
         }));
 
         Assert.Equal(1, disable.GetProperty("successCount").GetInt32());

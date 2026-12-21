@@ -125,6 +125,13 @@ public sealed class MonitorController : MonitoringControllerBase
     public Task<ActionResult> Overview(CancellationToken cancellationToken) =>
         Run(() => Mediator.Send(new GetMonitorOverviewQuery(TenantId), cancellationToken));
 
+    /// <summary>Extraction accuracy, reviewed document count and health label (Healthy, NeedsAttention, Unhealthy, InsufficientData) per schema package, from approved reviews.</summary>
+    [HttpGet("schema-health")]
+    [Authorize(Policy = AnalyticsPermissions.Read)]
+    [ProducesResponseType(typeof(IReadOnlyList<SchemaHealthDto>), StatusCodes.Status200OK)]
+    public Task<ActionResult> SchemaHealth(CancellationToken cancellationToken) =>
+        Run(() => Mediator.Send(new GetSchemaHealthQuery(TenantId), cancellationToken));
+
     /// <summary>Processing errors and warnings, newest first. <c>format=csv</c> downloads up to 10,000 rows (<c>X-Truncated: true</c> when cut).</summary>
     [HttpGet("errors")]
     [Authorize(Policy = AnalyticsPermissions.Read)]

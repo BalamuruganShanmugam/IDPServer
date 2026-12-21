@@ -116,7 +116,7 @@ public sealed class ReviewQueueApiTests : IClassFixture<WebApplicationFactory<Pr
         var id = await SeedAsync("Mine-" + Guid.NewGuid() + ".pdf");
         var repo = _factory.Services.GetRequiredService<IReviewRepository>();
         var review = (await repo.GetAsync(Tenant, id))!;
-        review.Start(user, DateTime.UtcNow);
+        review.Assign(user, Guid.NewGuid(), DateTime.UtcNow, null);
         await repo.UpdateAsync(review);
         var (response, body) = await GetAsync("/api/v1/reviews?assignedTo=me", userId: user.ToString());
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

@@ -131,7 +131,7 @@ public sealed class SchemaChangeReprocessTests
     {
         var repo = new InMemorySchemaPackageRepository(new NoSystemPackages());
         var created = await new CreateBlankPackageCommandHandler(repo, TimeProvider.System, new GuidPackageIdGenerator())
-            .Handle(new CreateBlankPackageCommand(new CreateBlankPackageRequest("Statements", null, "Statement", "Finance", null), true), default);
+            .Handle(new CreateBlankPackageCommand(new CreateBlankPackageRequest("Statements", null, "Statement", null), true), default);
         var id = created.Package!.Summary.Id;
         var handler = new SaveArtifactCommandHandler(repo, TimeProvider.System);
         var first = await handler.Handle(new SaveArtifactCommand(id, created.Package.Summary.PackageVersion,

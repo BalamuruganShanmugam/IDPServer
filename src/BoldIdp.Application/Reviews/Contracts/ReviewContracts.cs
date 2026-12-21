@@ -78,7 +78,9 @@ public sealed record SaveReviewDraftRequest(
     string? Notes,
     string? RowVersion,
     Guid? CorrelationId = null,
-    IReadOnlyList<RowOperationDto>? RowOperations = null);
+    IReadOnlyList<RowOperationDto>? RowOperations = null,
+    Guid? SessionId = null,
+    long? LockGeneration = null);
 
 /// <summary>Add a row to, or delete a row from, a table of the review's schema. <c>Operation</c> is "Add" or "Delete"; <c>RowIndex</c> (1-based) is only for Delete.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -90,15 +92,18 @@ public sealed record ApproveReviewRequest(
     string? Notes,
     string? RowVersion,
     Guid? CorrelationId = null,
-    string? OverrideReason = null);
+    string? OverrideReason = null,
+    Guid? SessionId = null,
+    long? LockGeneration = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RejectReviewRequest(
     string? Reason,
     string? Notes,
-    bool RequiresReExtraction,
     string? RowVersion,
-    Guid? CorrelationId = null);
+    Guid? CorrelationId = null,
+    Guid? SessionId = null,
+    long? LockGeneration = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssignReviewRequest(Guid ReviewerId, string? Notes, string? RowVersion, Guid? CorrelationId = null);

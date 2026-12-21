@@ -194,7 +194,15 @@ public class FakeMailboxConnector : IMailboxConnector
                     MoveLocked(box, folder, message, ArchiveFolder);
                     break;
                 case AfterImportAction.Delete:
-                    box.Folders[folder].Remove(message);
+                    if (Type == EmailSourceType.Imap)
+                    {
+                        MoveLocked(box, folder, message, TrashFolder);
+                    }
+                    else
+                    {
+                        box.Folders[folder].Remove(message);
+                    }
+
                     break;
                 case AfterImportAction.MoveToTrash:
                     MoveLocked(box, folder, message, TrashFolder);

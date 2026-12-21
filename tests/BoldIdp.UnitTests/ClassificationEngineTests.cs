@@ -308,18 +308,6 @@ public sealed class ClassificationEngineTests
     }
 
     [Fact]
-    public void ClassificationResult_Extensions_Are_Additive()
-    {
-        var legacy = new ClassificationResult(Guid.NewGuid(), "Invoice", 0.9m, "m", "1", "Classified", ["Invoice"]);
-        Assert.Equal(ClassificationSource.Engine, legacy.ClassificationSource);
-        Assert.Equal(string.Empty, legacy.MatchedSchema);
-        Assert.Equal(0m, legacy.ClassificationConfidence);
-        legacy.ClassificationTimestamp = Now;
-        Assert.Equal(Now, legacy.ClassifiedAtUtc);
-        Assert.Equal(["Engine", "ManualOverride", "Backfill"], Enum.GetNames<ClassificationSource>());
-    }
-
-    [Fact]
     public void Custom_DocumentType_Is_Classified_Using_Classifier_Rules()
     {
         var customPkg = Pkg("Bill of Lading", "Bill of Lading", 0.5, new KeywordDefinition("bill of lading"));

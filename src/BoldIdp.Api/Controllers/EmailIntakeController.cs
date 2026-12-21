@@ -9,6 +9,7 @@ namespace BoldIdp.Api.Controllers;
 /// Sources themselves are created and updated through <c>/api/v1/integrations/sources</c> with sourceType "Email".
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
 [Route("api/v1/integrations/email")]
 public sealed class EmailIntakeController : ControllerBase
 {

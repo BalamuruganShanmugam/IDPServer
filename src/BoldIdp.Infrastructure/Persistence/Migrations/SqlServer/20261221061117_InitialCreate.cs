@@ -12,6 +12,101 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.CreateTable(
+                name: "bold_admin_audit_events",
+                columns: table => new
+                {
+                    sequence = table.Column<long>(type: "bigint", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    tenant_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    occurred_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    category = table.Column<string>(type: "nvarchar(32)", maxLength: 32, nullable: false),
+                    action = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    actor_user_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    actor_name = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    target_type = table.Column<string>(type: "nvarchar(64)", maxLength: 64, nullable: false),
+                    target_id = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: true),
+                    target_name = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
+                    details = table.Column<string>(type: "nvarchar(max)", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_bold_admin_audit_events", x => x.sequence);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "bold_api_idempotency",
+                columns: table => new
+                {
+                    source_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    idempotency_key = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    file_sha256 = table.Column<string>(type: "nvarchar(64)", maxLength: 64, nullable: false),
+                    document_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    response_json = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    created_at_utc = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_bold_api_idempotency", x => new { x.source_id, x.idempotency_key });
+                });
+
+            migrationBuilder.CreateTable(
+                name: "bold_api_requests",
+                columns: table => new
+                {
+                    sequence = table.Column<long>(type: "bigint", nullable: false)
+                        .Annotation("SqlServer:Identity", "1, 1"),
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    tenant_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    source_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    occurred_at_utc = table.Column<DateTime>(type: "datetime2", nullable: false),
+                    result_code = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
+                    http_status = table.Column<int>(type: "int", nullable: false),
+                    file_name = table.Column<string>(type: "nvarchar(260)", maxLength: 260, nullable: true),
+                    external_reference = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: true),
+                    document_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    pages = table.Column<int>(type: "int", nullable: false),
+                    caller_ip = table.Column<string>(type: "nvarchar(64)", maxLength: 64, nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_bold_api_requests", x => x.sequence);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "bold_api_sources",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    tenant_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    public_id = table.Column<string>(type: "nvarchar(40)", maxLength: 40, nullable: false),
+                    name = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                    payload = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    updated_at_utc = table.Column<DateTime>(type: "datetime2", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_bold_api_sources", x => x.id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "bold_auth_sessions",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    tenant_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    user_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    token_hash = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false),
+                    created_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    expires_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    revoked = table.Column<bool>(type: "bit", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_bold_auth_sessions", x => x.id);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "bold_delivery_attempts",
                 columns: table => new
                 {
@@ -224,6 +319,25 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_bold_entities", x => new { x.kind, x.id });
+                });
+
+            migrationBuilder.CreateTable(
+                name: "bold_environment_variables",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    tenant_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    name = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: false),
+                    encrypted_value = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    description = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
+                    created_by = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    created_at_utc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    updated_by = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    updated_at_utc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_bold_environment_variables", x => x.id);
                 });
 
             migrationBuilder.CreateTable(
@@ -483,11 +597,12 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                     rejected_by = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     rejected_at = table.Column<DateTime>(type: "datetime2", nullable: true),
                     rejection_comments = table.Column<string>(type: "nvarchar(max)", nullable: true),
-                    requires_re_extraction = table.Column<bool>(type: "bit", nullable: false),
                     notes = table.Column<string>(type: "nvarchar(max)", nullable: true),
                     row_version = table.Column<byte[]>(type: "varbinary(max)", nullable: false),
                     schema_name = table.Column<string>(type: "nvarchar(300)", maxLength: 300, nullable: true),
                     schema_version = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: true),
+                    lock_generation_counter = table.Column<long>(type: "bigint", nullable: false, defaultValue: 0L),
+                    last_release_reason = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: true),
                     active_extraction_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     reason_list = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
                     original_fields_json = table.Column<string>(type: "nvarchar(max)", nullable: false),
@@ -495,7 +610,10 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                     version = table.Column<long>(type: "bigint", nullable: false),
                     lock_acquired_at = table.Column<DateTime>(type: "datetime2", nullable: true),
                     lock_expires_at = table.Column<DateTime>(type: "datetime2", nullable: true),
-                    lock_locked_by = table.Column<Guid>(type: "uniqueidentifier", nullable: true)
+                    lock_generation = table.Column<long>(type: "bigint", nullable: true),
+                    lock_last_activity_at = table.Column<DateTime>(type: "datetime2", nullable: true),
+                    lock_locked_by = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    lock_session_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -533,6 +651,36 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                 });
 
             migrationBuilder.CreateTable(
+                name: "bold_users",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    tenant_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    name = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
+                    email = table.Column<string>(type: "nvarchar(320)", maxLength: 320, nullable: false),
+                    normalized_email = table.Column<string>(type: "nvarchar(320)", maxLength: 320, nullable: false),
+                    status = table.Column<string>(type: "nvarchar(32)", maxLength: 32, nullable: false),
+                    roles_json = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    password_hash = table.Column<string>(type: "nvarchar(512)", maxLength: 512, nullable: true),
+                    invitation_token_hash = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: true),
+                    invitation_expires_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    invited_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    password_reset_token_hash = table.Column<string>(type: "nvarchar(128)", maxLength: 128, nullable: true),
+                    password_reset_expires_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    password_reset_issued_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    accepted_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    last_login_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    created_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    updated_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    is_deleted = table.Column<bool>(type: "bit", nullable: false),
+                    deleted_on = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_bold_users", x => x.id);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "bold_document_extraction_fields",
                 columns: table => new
                 {
@@ -558,6 +706,54 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                         principalColumn: "id",
                         onDelete: ReferentialAction.Cascade);
                 });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_admin_audit_events_tenant_occurred",
+                table: "bold_admin_audit_events",
+                columns: new[] { "tenant_id", "occurred_on" });
+
+            migrationBuilder.CreateIndex(
+                name: "ux_bold_admin_audit_events_id",
+                table: "bold_admin_audit_events",
+                column: "id",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_api_requests_source_document",
+                table: "bold_api_requests",
+                columns: new[] { "source_id", "document_id" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_api_requests_source_time",
+                table: "bold_api_requests",
+                columns: new[] { "source_id", "occurred_at_utc" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_api_requests_tenant_time",
+                table: "bold_api_requests",
+                columns: new[] { "tenant_id", "occurred_at_utc" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_api_sources_public_id",
+                table: "bold_api_sources",
+                column: "public_id",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_api_sources_tenant_id",
+                table: "bold_api_sources",
+                column: "tenant_id");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_auth_sessions_user_id",
+                table: "bold_auth_sessions",
+                column: "user_id");
+
+            migrationBuilder.CreateIndex(
+                name: "ux_bold_auth_sessions_token_hash",
+                table: "bold_auth_sessions",
+                column: "token_hash",
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "ix_bold_delivery_attempts_job",
@@ -625,6 +821,12 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                 name: "ix_bold_entities_kind_tenant",
                 table: "bold_entities",
                 columns: new[] { "kind", "tenant_id" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_environment_variables_tenant_name",
+                table: "bold_environment_variables",
+                columns: new[] { "tenant_id", "name" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "ix_bold_export_events_job",
@@ -739,11 +941,43 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                 column: "active_name",
                 unique: true,
                 filter: "active_name IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_users_invitation_token_hash",
+                table: "bold_users",
+                column: "invitation_token_hash");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_bold_users_password_reset_token_hash",
+                table: "bold_users",
+                column: "password_reset_token_hash");
+
+            migrationBuilder.CreateIndex(
+                name: "ux_bold_users_tenant_email",
+                table: "bold_users",
+                columns: new[] { "tenant_id", "normalized_email" },
+                unique: true,
+                filter: "is_deleted = 0");
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.DropTable(
+                name: "bold_admin_audit_events");
+
+            migrationBuilder.DropTable(
+                name: "bold_api_idempotency");
+
+            migrationBuilder.DropTable(
+                name: "bold_api_requests");
+
+            migrationBuilder.DropTable(
+                name: "bold_api_sources");
+
+            migrationBuilder.DropTable(
+                name: "bold_auth_sessions");
+
             migrationBuilder.DropTable(
                 name: "bold_delivery_attempts");
 
@@ -770,6 +1004,9 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
 
             migrationBuilder.DropTable(
                 name: "bold_entities");
+
+            migrationBuilder.DropTable(
+                name: "bold_environment_variables");
 
             migrationBuilder.DropTable(
                 name: "bold_export_events");
@@ -809,6 +1046,9 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
 
             migrationBuilder.DropTable(
                 name: "bold_system_state");
+
+            migrationBuilder.DropTable(
+                name: "bold_users");
 
             migrationBuilder.DropTable(
                 name: "bold_document_extractions");

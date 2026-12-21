@@ -49,6 +49,25 @@ public sealed class EmailFilterTests
     public void Only_Pdf_Jpg_And_Png_Are_Supported(string fileName, string? contentType, bool expected) =>
         Assert.Equal(expected, EmailIntakeRules.IsSupportedAttachment(fileName, contentType));
 
+    [Theory]
+    [InlineData(true, 2_000, "SkipInlineImage")]
+    [InlineData(false, 2_000, "SkipInlineImage")]
+    [InlineData(false, 50_000, "Accept")]
+    public void Small_Images_Are_Skipped_Whether_Or_Not_They_Are_Inline(bool inline, int size, string expected)
+    {
+        var config = new BoldIdp.Application.EmailIntake.EmailSourceConfig { SkipInlineImagesUnderKb = 20, FileTypes = new[] { "pdf", "png" } };
+        var attachment = new BoldIdp.Application.EmailIntake.MailboxAttachment("a", "logo.png", "image/png", size, inline, new byte[size]);
+        Assert.Equal(expected, BoldIdp.Application.EmailIntake.EmailIntakeFilter.EvaluateAttachment(config, attachment).ToString());
+    }
+
+    [Fact]
+    public void Small_Pdf_Is_Still_Accepted()
+    {
+        var config = new BoldIdp.Application.EmailIntake.EmailSourceConfig { SkipInlineImagesUnderKb = 20, FileTypes = new[] { "pdf", "png" } };
+        var attachment = new BoldIdp.Application.EmailIntake.MailboxAttachment("a", "inv.pdf", "application/pdf", 2_000, false, new byte[2_000]);
+        Assert.Equal(BoldIdp.Application.EmailIntake.AttachmentDecision.Accept, BoldIdp.Application.EmailIntake.EmailIntakeFilter.EvaluateAttachment(config, attachment));
+    }
+
     [Fact]
     public void Parse_Senders_Splits_Trims_And_Drops_Duplicates() =>
         Assert.Equal(new[] { "*@a.com", "b@c.com" }, EmailIntakeRules.ParseSenders(new[] { " *@a.com ,b@c.com", "", "B@C.com" }));

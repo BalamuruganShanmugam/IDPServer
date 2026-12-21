@@ -10,6 +10,7 @@ public sealed class DestinationDeliveryTests
     private sealed class FakeRest : IRestDestinationDispatcher
     {
         public RestDeliveryRequest? Last;
+        public Task<RestDeliveryResult> TestAsync(Guid tenantId, RestTestRequest request, CancellationToken cancellationToken = default) => Task.FromResult(new RestDeliveryResult(true, 200, "ok"));
         public Task<RestDeliveryResult> SendAsync(Guid tenantId, RestDeliveryRequest request, CancellationToken cancellationToken = default)
         {
             Last = request;
@@ -20,6 +21,7 @@ public sealed class DestinationDeliveryTests
     private sealed class FakeSftp : ISftpDestinationDispatcher
     {
         public SftpDeliveryRequest? Last;
+        public Task<SftpResult> EnsureFolderAsync(Guid tenantId, SftpTarget target, CancellationToken cancellationToken = default) => Task.FromResult(new SftpResult(true, "ok", []));
         public Task<SftpResult> TestAsync(Guid tenantId, SftpTarget target, CancellationToken cancellationToken = default) => Task.FromResult(new SftpResult(true, "ok", []));
         public Task<SftpResult> SendAsync(Guid tenantId, SftpDeliveryRequest request, CancellationToken cancellationToken = default)
         {

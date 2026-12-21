@@ -19,6 +19,28 @@ public static class AutoApprovalEvaluator
 {
     public const decimal DefaultThreshold = 0.90m;
 
+    /// <summary>The reason given when a document is not auto approved because no schema recognised it.</summary>
+    public const string UnclassifiedReason = "Document type is Unknown: no schema recognised the document";
+
+    /// <summary>
+    /// True when the document landed on the Document Classifier fallback: its classified type is Unknown (or missing), or the schema
+    /// it was extracted with has the Unknown type. Such a document is never auto approved, however well its fields were extracted:
+    /// the classifier never scores an Unknown package, so nothing confirmed what the document is, and a person must check it.
+    /// </summary>
+    public static bool IsUnclassified(string? classifiedType, string? schemaDocumentType) =>
+        string.IsNullOrWhiteSpace(classifiedType)
+        || string.Equals(classifiedType.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(schemaDocumentType?.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <see cref="Evaluate(SchemaDefinition?, IEnumerable{ValueTuple{string, string?, decimal}})"/> for a classified document: an
+    /// unclassified one (see <see cref="IsUnclassified"/>) is refused before its fields are looked at.
+    /// </summary>
+    public static AutoApprovalResult Evaluate(string? classifiedType, SchemaPackage? package, IEnumerable<(string Name, string? Value, decimal Confidence)> fields) =>
+        IsUnclassified(classifiedType, package?.DocumentType)
+            ? new AutoApprovalResult(false, [UnclassifiedReason])
+            : Evaluate(package?.Schema, fields);
+
     public static AutoApprovalResult Evaluate(SchemaDefinition? schema, IEnumerable<(string Name, string? Value, decimal Confidence)> fields)
     {
         if (schema is null)

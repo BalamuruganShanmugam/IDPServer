@@ -8,6 +8,7 @@ namespace BoldIdp.Api.Controllers;
 /// Handles Phase 1 application-only connection tests and file fetches.
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
 [Route("api/v1/onedrive")]
 public sealed class OneDriveController : ControllerBase
 {

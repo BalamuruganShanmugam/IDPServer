@@ -760,6 +760,14 @@ public sealed class ExtractedField
 
     /// <summary>REQ-3: groups the cells of one grid table on the document, so its headers are matched only to one schema table's columns.</summary>
     public string? TableId { get; set; }
+
+    /// <summary>Groups the label/value pairs read from the rows of one two-column table, so that table can be placed as a schema table's rows when its first row names that table's columns.</summary>
+    public string? KeyValueTableId { get; set; }
+
+    /// <summary>For a pair read from a table row: the location of the label's own cell and of the value's own cell, each narrowed to its words, so a placed table row highlights each cell on its own.</summary>
+    public string? LabelLocationMetadata { get; set; }
+
+    public string? ValueLocationMetadata { get; set; }
 }
 
 public sealed class AuditEntry
@@ -819,6 +827,10 @@ public interface IDocumentRepository
     Task<IReadOnlyCollection<DocumentContext>> GetAllAsync(CancellationToken cancellationToken = default);
 
     Task UpsertAsync(DocumentContext document, CancellationToken cancellationToken = default);
+
+    /// <summary>Removes the document permanently. False when it did not exist. Stores that cannot delete keep the default, which throws.</summary>
+    Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This document store cannot delete documents.");
 
     /// <summary>True when at least one document was processed with the named schema. A store that can ask the question directly overrides this.</summary>
     async Task<bool> AnyForSchemaAsync(string schemaName, CancellationToken cancellationToken = default) =>
@@ -917,4 +929,8 @@ public interface IDocumentExtractionRepository
     Task<DocumentExtractionField?> UpdateValidationStatusAsync(Guid extractionId, Guid fieldId, string validationStatus, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyCollection<FieldHighlight>> GetHighlightsAsync(Guid documentId, CancellationToken cancellationToken = default);
+
+    /// <summary>Removes every extraction (and its fields) of the document. Returns how many were removed. Stores that cannot delete keep the default, which throws.</summary>
+    Task<int> DeleteByDocumentIdAsync(Guid documentId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This extraction store cannot delete extractions.");
 }

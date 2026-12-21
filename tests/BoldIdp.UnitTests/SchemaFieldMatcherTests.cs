@@ -155,4 +155,62 @@ public sealed class SchemaFieldMatcherTests
     [Fact]
     public void A_Misspelled_Label_Outside_A_Table_Is_Not_Guessed() =>
         Assert.Equal([null], Match(new Label("Invoce Numbr", null)));
+
+    private static readonly SchemaDefinition ContractSchema = new("Contract", "Contract",
+    [
+        Leaf("effectiveDate", 1),
+        new FieldDefinition("contractTable", FieldDataType.Table, false, null, 2, children: [Leaf("Field", 1), Leaf("Value", 2)]),
+    ]);
+
+    private static ExtractedField Pair(string name, string value, string? table) =>
+        new() { Name = name, Value = value, Confidence = 0.95m, LocationMetadata = "{\"x\":1}", KeyValueTableId = table };
+
+    [Fact]
+    public void A_Two_Column_Table_Whose_First_Row_Names_A_Schema_Tables_Columns_Becomes_Its_Rows()
+    {
+        var fields = new List<ExtractedField>
+        {
+            Pair("Field", "Value", "t1"),
+            Pair("Effective Date", "September 01, 2026", "t1"),
+            Pair("Purpose", "Services", "t1"),
+        };
+
+        var placed = SchemaFieldMatcher.PlaceTableRows(fields, ContractSchema);
+
+        Assert.Equal(2, placed);
+        Assert.Equal(["contractTable.Field", "contractTable.Value", "contractTable.Field", "contractTable.Value"], fields.Select(f => f.Name));
+        Assert.Equal(["Effective Date", "September 01, 2026", "Purpose", "Services"], fields.Select(f => f.Value));
+        Assert.DoesNotContain(fields, f => f.Name == "effectiveDate");
+    }
+
+    [Fact]
+    public void A_Placed_Table_Row_Highlights_Its_Label_Cell_And_Its_Value_Cell_Separately()
+    {
+        var pair = Pair("Purpose", "Services", "t1");
+        pair.LabelLocationMetadata = "{\"label\":1}";
+        pair.ValueLocationMetadata = "{\"value\":1}";
+        var fields = new List<ExtractedField> { Pair("Field", "Value", "t1"), pair };
+
+        SchemaFieldMatcher.PlaceTableRows(fields, ContractSchema);
+
+        Assert.Equal(["{\"label\":1}", "{\"value\":1}"], fields.Select(f => f.LocationMetadata));
+    }
+
+    [Fact]
+    public void A_Two_Column_Table_Without_A_Matching_Header_Row_Stays_Plain_Pairs()
+    {
+        var fields = new List<ExtractedField> { Pair("Effective Date", "September 01, 2026", "t1"), Pair("Purpose", "Services", "t1") };
+
+        Assert.Equal(0, SchemaFieldMatcher.PlaceTableRows(fields, ContractSchema));
+        Assert.Equal(["Effective Date", "Purpose"], fields.Select(f => f.Name));
+    }
+
+    [Fact]
+    public void Pairs_Outside_Tables_Are_Left_Alone_By_Table_Row_Placement()
+    {
+        var fields = new List<ExtractedField> { Pair("Field", "Value", null), Pair("Effective Date", "X", null) };
+
+        Assert.Equal(0, SchemaFieldMatcher.PlaceTableRows(fields, ContractSchema));
+        Assert.Equal(["Field", "Effective Date"], fields.Select(f => f.Name));
+    }
 }

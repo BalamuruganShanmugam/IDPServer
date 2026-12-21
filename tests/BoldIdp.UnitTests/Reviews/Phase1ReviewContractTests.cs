@@ -247,7 +247,7 @@ public sealed class Phase1ReviewContractTests
         var env = new Env();
         var review = await env.SeedLockedAsync();
 
-        await env.Reject.Handle(new RejectReviewCommand(review.TenantId, UserA, review.Id, false, "Unreadable", "bad scan", true, Env.Rv(review)), default);
+        await env.Reject.Handle(new RejectReviewCommand(review.TenantId, UserA, review.Id, false, "Unreadable", "bad scan", Env.Rv(review)), default);
 
         Assert.Equal(ReviewStatus.Rejected, (await env.Repo.GetAsync(review.TenantId, review.Id))!.ReviewStatus);
         var entry = Assert.Single(env.RejectLog.Entries, e => e.Level == LogLevel.Information);

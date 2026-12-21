@@ -71,7 +71,8 @@ public sealed class DocumentReprocessService
     {
         var documents = (await _documents.GetAllAsync(ct))
             .Where(d => TenantGuard.EnsureTenant(d.TenantId) == tenantId)
-            .Where(d => d.Status is DocumentStatus.ReviewRequired or DocumentStatus.Failed);
+            .Where(d => d.Status is DocumentStatus.ReviewRequired or DocumentStatus.Failed)
+            .Where(d => DocumentFailureInfo.FileLevelReason(d) is null);
         documents = scope.ToLowerInvariant() switch
         {
             "unclassified" => documents.Where(d => d.Status != DocumentStatus.Failed && IsUnclassified(d)),
@@ -121,6 +122,9 @@ public sealed class DocumentReprocessService
                 return RejectedReason;
             case DocumentStatus.Processing or DocumentStatus.Uploaded:
                 return ProcessingReason;
+            case DocumentStatus.Failed when DocumentFailureInfo.FileLevelReason(document) is { } fileReason:
+                // IDP-273473: a blank or corrupted file reads the same on every attempt; only a new upload helps.
+                return fileReason.NextStep;
         }
 
         var notes = reextract

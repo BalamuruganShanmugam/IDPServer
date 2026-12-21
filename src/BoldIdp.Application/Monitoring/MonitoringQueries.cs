@@ -173,7 +173,7 @@ public sealed class AnalyticsQueryHandlers :
             .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .Select(g => new FieldCorrectionDto(g.Key, DisplayName(g.Key), g.Count(x => x.Corrected), g.Count(), MetricDefinitions.Rate(g.Count(x => x.Corrected), g.Count())))
             .Where(x => x.CorrectedCount > 0)
-            .OrderByDescending(x => x.Share).ThenByDescending(x => x.CorrectedCount).ThenBy(x => x.FieldName, StringComparer.Ordinal)
+            .OrderByDescending(x => x.CorrectedCount).ThenBy(x => x.FieldName, StringComparer.Ordinal)
             .Take(top)
             .ToArray();
     }
@@ -235,7 +235,7 @@ public sealed class AnalyticsQueryHandlers :
         }).ToArray());
     }
 
-    public static ReviewedDocument ToReviewed(DecidedReviewRow r) => new(r.Approved, r.TypeOverridden, r.Fields.Count, r.Fields.Count(f => f.Corrected));
+    public static ReviewedDocument ToReviewed(DecidedReviewRow r) => new(r.Approved, r.TypeOverridden, r.Fields.Count, r.Fields.Count(f => f.Corrected), r.Classified);
 
     private static double? AverageCompleteSeconds(IEnumerable<FinishedDocumentRow> rows)
     {
@@ -278,6 +278,8 @@ public sealed record GetPipelineQuery(Guid TenantId) : IRequest<IReadOnlyList<Pi
 
 public sealed record GetMonitorOverviewQuery(Guid TenantId) : IRequest<MonitorOverviewDto>;
 
+public sealed record GetSchemaHealthQuery(Guid TenantId) : IRequest<IReadOnlyList<SchemaHealthDto>>;
+
 public sealed record GetErrorLogQuery(
     Guid TenantId,
     string? Search,
@@ -294,6 +296,7 @@ public sealed record ErrorLogResult(ErrorLogPageDto Page, string? Csv, bool Trun
 public sealed class MonitorQueryHandlers :
     IRequestHandler<GetPipelineQuery, IReadOnlyList<PipelineStageCountDto>>,
     IRequestHandler<GetMonitorOverviewQuery, MonitorOverviewDto>,
+    IRequestHandler<GetSchemaHealthQuery, IReadOnlyList<SchemaHealthDto>>,
     IRequestHandler<GetErrorLogQuery, ErrorLogResult>
 {
     public const int CsvRowLimit = 10_000;
@@ -379,6 +382,32 @@ public sealed class MonitorQueryHandlers :
         });
 
         return new MonitorOverviewDto { Rows = rows, GeneratedAt = now };
+    }
+
+    /// <summary>Extraction accuracy and health label per schema package, from every approved review of the tenant (no time range).</summary>
+    public async Task<IReadOnlyList<SchemaHealthDto>> Handle(GetSchemaHealthQuery request, CancellationToken cancellationToken)
+    {
+        var reviews = await _store.GetDecidedReviewsAsync(request.TenantId, DateTimeOffset.UnixEpoch, _time.GetUtcNow().AddTicks(1), cancellationToken);
+        var latest = reviews.Where(r => r.Approved).GroupBy(r => r.DocumentId).Select(g => g.OrderByDescending(r => r.DecidedAt).First()).ToArray();
+        return (await _packages.ListAsync(false, cancellationToken))
+            .Select(p => p.Package)
+            .Where(p => _store is not ScopedMonitoringReadStore scoped || scoped.Covers(p.SchemaName))
+            .OrderBy(p => p.SchemaName, StringComparer.OrdinalIgnoreCase)
+            .Select(p =>
+            {
+                var own = latest.Where(r => string.Equals(r.SchemaName, p.SchemaName, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var accuracy = MetricDefinitions.SchemaAccuracy(own);
+                return new SchemaHealthDto
+                {
+                    SchemaPackageId = p.Metadata.PackageId.Value,
+                    SchemaName = p.SchemaName,
+                    DocumentType = p.DocumentType,
+                    Source = p.SchemaSource == BoldIdp.Domain.SchemaPackages.SchemaSource.System ? "Prebuilt" : "Custom",
+                    Accuracy = accuracy,
+                    ReviewedDocuments = own.Length,
+                    Label = MetricDefinitions.SchemaHealth(accuracy, own.Length).ToString()
+                };
+            }).ToArray();
     }
 
     public async Task<ErrorLogResult> Handle(GetErrorLogQuery request, CancellationToken cancellationToken)

@@ -205,7 +205,8 @@ public sealed class SchemaDesignerConfigurationTests
     {
         var weakKeyword = new KeywordDefinition("zzz-unmatched", 0.8);
         SchemaPackage Pkg(bool auto) => Invoice().WithReviewSettings(null) is var inv
-            ? new SchemaPackage(inv.Metadata, inv.DocumentType, inv.SchemaName, inv.Schema,
+            ? new SchemaPackage(inv.Metadata, inv.DocumentType, inv.SchemaName,
+                new SchemaDefinition(inv.SchemaName, inv.DocumentType, [new FieldDefinition("InvoiceNumber", FieldDataType.String, false, null, 1, "Invoice Number"), new FieldDefinition("VendorName", FieldDataType.String, false, null, 2, "Vendor Name")]),
                 new ClassifierDefinition([weakKeyword], [], [], 0.5, [], LlmEscalationDefinition.Disabled, null, auto,
                     [new ClassificationFieldDefinition("InvoiceNumber", true, ClassificationWeight.High), new ClassificationFieldDefinition("VendorName", true, ClassificationWeight.High)]),
                 inv.Documentation)
@@ -221,10 +222,36 @@ public sealed class SchemaDesignerConfigurationTests
         Assert.Equal("Invoice", manual.DocumentType);
         Assert.NotEqual(Invoice().SchemaName, manual.MatchedSchema);
 
-        var disabled = new RuleBasedClassificationEngine(new FixedSource(new SchemaPackage(Pkg(true).Metadata, "Invoice", Invoice().SchemaName, Invoice().Schema,
+        var disabled = new RuleBasedClassificationEngine(new FixedSource(new SchemaPackage(Pkg(true).Metadata, "Invoice", Invoice().SchemaName, Pkg(true).Schema,
             new ClassifierDefinition([weakKeyword], [], [], 0.5, [], LlmEscalationDefinition.Disabled, null, true, [new ClassificationFieldDefinition("InvoiceNumber", false, ClassificationWeight.High)]),
             Invoice().Documentation)), Options.Create(new ClassificationOptions { MinConfidence = 0.5 }), new Clock()).Classify(doc);
-        Assert.Equal("Unknown", disabled.DocumentType);
+        // Schema field names count even when the classification field is unticked.
+        Assert.Equal("Invoice", disabled.DocumentType);
+    }
+
+    [Fact]
+    public void Engine_Picks_The_Schema_Whose_Field_Names_Match_Among_Same_Type_Packages()
+    {
+        var inv = Invoice();
+        SchemaPackage Custom(string name, string field) => new(
+            inv.Metadata with { Source = SchemaSource.TenantDefined, Enabled = true },
+            inv.DocumentType, name, new SchemaDefinition(name, inv.DocumentType, [new FieldDefinition(field, FieldDataType.String, false, null, 1, field)]),
+            new ClassifierDefinition([new KeywordDefinition("zzz-unmatched")], [], [], 0.5, [], LlmEscalationDefinition.Disabled), inv.Documentation);
+        var a = Custom("Custom Alpha", "PurchaseOrderRef");
+        var b = Custom("Custom Beta", "ContractCode");
+        var doc = new NormalizedExtractionResult("", [new NormalizedField("Contract Code", "C-9", 0.9m)], null, null, null);
+
+        var result = new RuleBasedClassificationEngine(new ListSource(a, b), Options.Create(new ClassificationOptions { MinConfidence = 0.5 }), new Clock()).Classify(doc);
+
+        Assert.Equal(inv.DocumentType, result.DocumentType);
+        Assert.Equal("Custom Beta", result.MatchedSchema);
+    }
+
+    private sealed class ListSource(params SchemaPackage[] packages) : ISchemaPackageSource
+    {
+        public IReadOnlyList<SchemaPackage> GetAll() => packages;
+        public SchemaPackage? FindByDocumentType(string documentType) => packages.FirstOrDefault(p => string.Equals(p.DocumentType, documentType, StringComparison.OrdinalIgnoreCase));
+        public SchemaPackage? FindBySchemaName(string schemaName) => packages.FirstOrDefault(p => string.Equals(p.SchemaName, schemaName, StringComparison.OrdinalIgnoreCase));
     }
 
     private sealed class FixedSource(SchemaPackage package) : ISchemaPackageSource

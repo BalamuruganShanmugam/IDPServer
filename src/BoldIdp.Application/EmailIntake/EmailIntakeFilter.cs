@@ -66,7 +66,7 @@ public static class EmailIntakeFilter
 
         var extension = EmailSourceConfig.NormalizeExtension(Path.GetExtension(attachment.Name ?? string.Empty));
 
-        if (config.SkipInlineImagesUnderKb > 0 && attachment.IsInline && IsImage(extension, attachment.ContentType) &&
+        if (config.SkipInlineImagesUnderKb > 0 && IsImage(extension, attachment.ContentType) &&
             size < config.SkipInlineImagesUnderKb * 1024L)
         {
             return AttachmentDecision.SkipInlineImage;

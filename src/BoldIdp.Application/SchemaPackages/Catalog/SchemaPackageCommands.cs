@@ -64,7 +64,6 @@ public sealed record DuplicatePackageAdvancedRequest(
     string NewPackageName,
     string? NewPackageDescription,
     string? NewPackageCategory,
-    string? NewPackageBusinessArea,
     IReadOnlyList<string>? NewPackageTags,
     bool CopySchema = true,
     bool CopyClassifier = true,
@@ -126,7 +125,6 @@ public sealed record CreateBlankPackageRequest(
     string PackageName,
     string? Description,
     string DocumentCategory,
-    string BusinessArea,
     IReadOnlyList<string>? Tags);
 
 public sealed record AddSchemaFieldRequest(FieldDefinition Field);
@@ -205,7 +203,7 @@ public sealed record SchemaArtifactChange(SchemaDefinition Schema) : PackageArti
         var syncedFields = Schema.Fields
             .Select(f => existingByName.TryGetValue(f.Name, out var existing)
                 ? existing
-                : new ClassificationFieldDefinition(f.Name, f.Required, ClassificationWeight.Medium))
+                : new ClassificationFieldDefinition(f.Name, true, ClassificationWeight.Medium))
             .ToArray();
         if (syncedFields.Length > 0 && !syncedFields.Any(f => f.Enabled))
             syncedFields[0] = new ClassificationFieldDefinition(syncedFields[0].FieldName, true, syncedFields[0].Weight);
@@ -391,7 +389,8 @@ public sealed record UpdateSchemaFieldArtifactChange(string FieldId, UpdateSchem
             Request.DisplayName ?? (existing.DisplayName == SchemaFieldMetadata.DisplayNameFrom(existing.Name) ? null : existing.DisplayName),
             Request.Children ?? existing.Children,
             existing.ConfidenceThreshold,
-            existing.Id) { Sensitive = Request.Sensitive ?? existing.Sensitive };
+            existing.Id)
+        { Sensitive = Request.Sensitive ?? existing.Sensitive };
 
         if (!string.Equals(existing.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)
             && fields.Where((_, i) => i != index).Any(x => string.Equals(x.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)))
@@ -782,6 +781,33 @@ internal static class PackageRules
     public const int MaxTags = 20;
 
     /// <summary>Whole-package consistency checks shared by every save and by enable. Returns failure reasons; never throws for invalid content.</summary>
+    /// <summary>
+    /// The document type a custom package (a duplicate or an import) gets. "Unknown" belongs to the built-in Document Classifier,
+    /// the fallback for documents no schema recognises, and the classifier never scores an Unknown package. So a custom copy of it
+    /// becomes "Other", a normal custom type that is classified like any other, and only the built-in package is ever the fallback.
+    /// </summary>
+    public static string CustomDocumentType(string documentType) =>
+        string.Equals(documentType?.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase) ? "Other" : documentType!;
+
+    /// <summary>
+    /// The classifier a custom copy of the Document Classifier gets. The built-in one matches on nothing by design (it is the
+    /// fallback), and only it is exempt from needing a keyword, pattern or rule; a copy is a normal schema and must have one to be
+    /// saved, activated, exported and imported again. So when the source is the fallback type and its classifier has no signal,
+    /// the copy starts with its own schema name as a keyword, which the user then refines. Any other classifier is kept as is.
+    /// </summary>
+    public static ClassifierDefinition CustomClassifier(ClassifierDefinition classifier, string sourceDocumentType, string schemaName)
+    {
+        var fallbackType = string.Equals(sourceDocumentType?.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase);
+        if (!fallbackType || !ClassifierDefinitionChecks.Check(classifier).Contains(ClassifierDefinitionChecks.NoSignalMessage)) return classifier;
+        return new ClassifierDefinition([new KeywordDefinition(schemaName)], classifier.RegexPatterns, classifier.ExamplePhrases, classifier.Threshold,
+            classifier.ConfidenceRules, classifier.LlmEscalation, null, classifier.AutoAssignSchema, classifier.ClassificationFields, classifier.NeverSendToAi);
+    }
+
+    /// <summary>Copies a test for a custom package: it follows the copy's schema name and, when the type changed, its document type.</summary>
+    public static TestDefinition DuplicateTest(TestDefinition t, string schemaName, string fromType, string toType) =>
+        new(t.SampleFile, string.Equals(t.ExpectedClassification, fromType, StringComparison.OrdinalIgnoreCase) ? toType : t.ExpectedClassification,
+            schemaName, t.ExpectedFields, t.ExpectedJson, t.Id, t.Name, t.Description, t.ExpectedConfidence, t.Tags, t.Enabled);
+
     /// <summary>The prebuilt fallback package for unknown documents.</summary>
     private static bool IsFallbackClassifier(SchemaPackage p) =>
         p.SchemaSource == SchemaSource.System && string.Equals(p.DocumentType, "Unknown", StringComparison.OrdinalIgnoreCase);
@@ -884,8 +910,6 @@ internal static class PackageRules
             errors.Add($"Tags are limited to {MaxTags} items.");
         if (string.IsNullOrWhiteSpace(request.DocumentCategory))
             errors.Add("Document category is required.");
-        if (string.IsNullOrWhiteSpace(request.BusinessArea))
-            errors.Add("Business area is required.");
         return errors;
     }
 
@@ -914,8 +938,6 @@ internal static class PackageRules
             errors.Add($"Tags are limited to {MaxTags} items.");
         if (string.IsNullOrWhiteSpace(request.NewPackageCategory))
             errors.Add("Document category is required.");
-        if (string.IsNullOrWhiteSpace(request.NewPackageBusinessArea))
-            errors.Add("Business area is required.");
 
         return errors;
     }
@@ -1033,7 +1055,7 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
 
         var now = _clock.GetUtcNow();
         var documentType = request.Request.DocumentCategory.Trim();
-        // Schema.md: a new schema is always created inactive; the designer activates it when it is ready.
+        // A new custom schema is active by default and leaves other schemas of the same type unchanged.
         var metadata = new PackageMetadata(
             _ids.Next(),
             new PackageVersion("1.0.0"),
@@ -1041,10 +1063,9 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
             now,
             now,
             SchemaSource.TenantDefined,
-            false,
+            true,
             request.Request.Description?.Trim() ?? string.Empty,
             request.Request.DocumentCategory.Trim(),
-            request.Request.BusinessArea.Trim(),
             request.Request.Tags?.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [],
             "user",
             "user");
@@ -1189,18 +1210,6 @@ public sealed class SetPackageEnabledCommandHandler : IRequestHandler<SetPackage
         {
             var errors = PackageRules.Check(existing);
             if (errors.Count > 0) return new SchemaPackageResult(SchemaPackageOutcome.Conflict, null, errors);
-
-            // One active package per document type: activating this one deactivates the package that currently handles the type.
-            var clashes = (await _packages.ListAsync(false, ct)).Where(r =>
-                r.Package.Enabled && r.Package.PackageId != existing.PackageId
-                && string.Equals(r.Package.DocumentType, existing.DocumentType, StringComparison.OrdinalIgnoreCase)).ToList();
-            foreach (var clash in clashes)
-            {
-                var other = clash.Package;
-                var disabled = new SchemaPackage(other.Metadata with { Enabled = false, UpdatedDate = now },
-                    other.DocumentType, other.SchemaName, other.Schema, other.Classifier, other.Documentation, other.Mappings, other.Tests, other.ValidationRules, other.TestAssetFiles, other.ReviewSettings);
-                if (!await _packages.ReplaceAsync(clash, clash with { Package = disabled }, ct)) return PackageRules.ConcurrentChange();
-            }
         }
 
         var updated = new SchemaPackage(existing.Metadata with { Enabled = request.Enabled, UpdatedDate = now },
@@ -1245,18 +1254,20 @@ public sealed class DuplicatePackageCommandHandler : IRequestHandler<DuplicatePa
                 return SchemaPackageResult.Fail(SchemaPackageOutcome.Conflict, $"A package named '{name}' already exists.");
 
             var now = _clock.GetUtcNow();
-            // The copy is tenant-defined and starts disabled so it cannot silently take over classification of the original.
-            var metadata = new PackageMetadata(_ids.Next(), new PackageVersion("1.0.0"), source.SchemaVersion, now, now, SchemaSource.TenantDefined, false,
+            // The copy is tenant-defined and active by default; same-type packages are left unchanged.
+            var metadata = new PackageMetadata(_ids.Next(), new PackageVersion("1.0.0"), source.SchemaVersion, now, now, SchemaSource.TenantDefined, true,
                 string.IsNullOrWhiteSpace(request.Request?.Description) ? source.Metadata.Description : request.Request!.Description!.Trim(),
-                source.Metadata.Category, source.Metadata.BusinessArea, source.Metadata.Tags, source.Metadata.CreatedBy, source.Metadata.UpdatedBy,
+                source.Metadata.Category, source.Metadata.Tags, source.Metadata.CreatedBy, source.Metadata.UpdatedBy,
                 source.PackageId, now);
             SchemaPackage copy;
             try
             {
-                var schema = new SchemaDefinition(name, source.DocumentType, source.Schema.Fields, source.Schema.Rules);
-                // Tests name the schema they expect, so they follow the copy's new name.
-                var tests = source.Tests.Select(t => new TestDefinition(t.SampleFile, t.ExpectedClassification, name, t.ExpectedFields, t.ExpectedJson, t.Id, t.Name, t.Description, t.ExpectedConfidence, t.Tags, t.Enabled)).ToList();
-                copy = new SchemaPackage(metadata, source.DocumentType, name, schema, source.Classifier, source.Documentation, source.Mappings, tests, source.ValidationRules, source.TestAssetFiles, source.ReviewSettings);
+                var documentType = PackageRules.CustomDocumentType(source.DocumentType);
+                var schema = new SchemaDefinition(name, documentType, source.Schema.Fields, source.Schema.Rules);
+                // Tests name the schema they expect, so they follow the copy's new name (and its type, when that changed).
+                var tests = source.Tests.Select(t => PackageRules.DuplicateTest(t, name, source.DocumentType, documentType)).ToList();
+                var classifier = PackageRules.CustomClassifier(source.Classifier, source.DocumentType, name);
+                copy = new SchemaPackage(metadata, documentType, name, schema, classifier, source.Documentation, source.Mappings, tests, source.ValidationRules, source.TestAssetFiles, source.ReviewSettings);
             }
             catch (ArgumentException ex)
             {
@@ -1321,10 +1332,9 @@ public sealed class DuplicatePackageAdvancedCommandHandler : IRequestHandler<Dup
             now,
             now,
             SchemaSource.TenantDefined,
-            false,
+            true,
             request.Request.NewPackageDescription?.Trim() ?? source.Metadata.Description,
             request.Request.NewPackageCategory?.Trim() ?? source.Metadata.Category,
-            request.Request.NewPackageBusinessArea?.Trim() ?? source.Metadata.BusinessArea,
             request.Request.NewPackageTags?.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? source.Metadata.Tags,
             request.Request.ResetMetadata ? "user" : source.Metadata.CreatedBy,
             request.Request.ResetMetadata ? "user" : source.Metadata.UpdatedBy,
@@ -1339,15 +1349,16 @@ public sealed class DuplicatePackageAdvancedCommandHandler : IRequestHandler<Dup
         IReadOnlyList<TestDefinition> tests;
         IReadOnlyList<TestAssetFileDefinition> testAssetFiles;
 
+        var documentType = PackageRules.CustomDocumentType(source.DocumentType);
         if (request.Request.CopySchema)
-            schema = new SchemaDefinition(name, source.DocumentType, source.Schema.Fields, source.Schema.Rules);
+            schema = new SchemaDefinition(name, documentType, source.Schema.Fields, source.Schema.Rules);
         else
-            schema = new SchemaDefinition(name, source.DocumentType, []);
+            schema = new SchemaDefinition(name, documentType, []);
 
         // Without a copied classifier the new package still needs one signal to be valid, so it starts from its document type.
         classifier = request.Request.CopyClassifier
-            ? source.Classifier
-            : new ClassifierDefinition([new KeywordDefinition(source.DocumentType)], [], [], 0.5, [], LlmEscalationDefinition.Disabled);
+            ? PackageRules.CustomClassifier(source.Classifier, source.DocumentType, name)
+            : new ClassifierDefinition([new KeywordDefinition(documentType)], [], [], 0.5, [], LlmEscalationDefinition.Disabled);
 
         mappings = request.Request.CopyMapping ? source.Mappings : [];
         validationRules = request.Request.CopyValidation ? source.ValidationRules : [];
@@ -1355,9 +1366,7 @@ public sealed class DuplicatePackageAdvancedCommandHandler : IRequestHandler<Dup
 
         if (request.Request.CopyTests)
         {
-            tests = source.Tests
-                .Select(t => new TestDefinition(t.SampleFile, t.ExpectedClassification, name, t.ExpectedFields, t.ExpectedJson, t.Id, t.Name, t.Description, t.ExpectedConfidence, t.Tags, t.Enabled))
-                .ToList();
+            tests = source.Tests.Select(t => PackageRules.DuplicateTest(t, name, source.DocumentType, documentType)).ToList();
         }
         else tests = [];
 
@@ -1366,7 +1375,7 @@ public sealed class DuplicatePackageAdvancedCommandHandler : IRequestHandler<Dup
         SchemaPackage copy;
         try
         {
-            copy = new SchemaPackage(metadata, source.DocumentType, name, schema, classifier, documentation, mappings, tests, validationRules, testAssetFiles, request.Request.CopyValidation ? source.ReviewSettings : null);
+            copy = new SchemaPackage(metadata, documentType, name, schema, classifier, documentation, mappings, tests, validationRules, testAssetFiles, request.Request.CopyValidation ? source.ReviewSettings : null);
         }
         catch (ArgumentException ex)
         {

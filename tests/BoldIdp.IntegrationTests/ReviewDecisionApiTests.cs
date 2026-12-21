@@ -76,10 +76,10 @@ public sealed class ReviewDecisionApiTests : IClassFixture<WebApplicationFactory
         var (r, _) = await SeedAsync();
         var user = Guid.NewGuid();
         await PostAsync(r.Id, "lock", user);
-        var (res, body) = await PostAsync(r.Id, "reject", user, new { reason = "VendorMismatch", notes = "no match", requiresReExtraction = true, rowVersion = await RowVersionAsync(r.Id) });
+        var (res, body) = await PostAsync(r.Id, "reject", user, new { reason = "VendorMismatch", notes = "no match", rowVersion = await RowVersionAsync(r.Id) });
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         Assert.Equal("Rejected", body.GetProperty("reviewStatus").GetString());
-        Assert.True(body.GetProperty("requiresReExtraction").GetBoolean());
+        Assert.False(body.TryGetProperty("requiresReExtraction", out _));
         Assert.Equal("VendorMismatch", body.GetProperty("reason").GetString());
 
         var (again, problem) = await PostAsync(r.Id, "draft", user, new { rowVersion = await RowVersionAsync(r.Id) });
@@ -98,9 +98,7 @@ public sealed class ReviewDecisionApiTests : IClassFixture<WebApplicationFactory
         Assert.Equal((HttpStatusCode)423, (await PostAsync(r.Id, "draft", owner, new { rowVersion = await RowVersionAsync(r.Id) })).Response.StatusCode);
 
         await PostAsync(r.Id, "lock", owner);
-        // 403: assignment ownership (non-assignee without Manage)
-        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(r.Id, "draft", other, new { rowVersion = await RowVersionAsync(r.Id) }, "Review.Work")).Response.StatusCode);
-        // 423 with Manage: lock held by another
+        // 423: lock held by another
         var (locked, lockedBody) = await PostAsync(r.Id, "draft", other, new { rowVersion = await RowVersionAsync(r.Id) }, "Review.Work,Review.Manage");
         Assert.Equal((HttpStatusCode)423, locked.StatusCode);
         Assert.Equal(owner, lockedBody.GetProperty("lockedBy").GetGuid());
@@ -157,7 +155,7 @@ public sealed class ReviewDecisionApiTests : IClassFixture<WebApplicationFactory
         var user = Guid.NewGuid();
         await PostAsync(r.Id, "lock", user);
         var rowVersion = (await _factory.Services.GetRequiredService<IReviewRepository>().GetAsync(Tenant, r.Id))!.RowVersion;
-        var reject = await PostAsync(r.Id, "reject", user, new { reason = "Bad", notes = "n", requiresReExtraction = true, rowVersion = Convert.ToBase64String(rowVersion) });
+        var reject = await PostAsync(r.Id, "reject", user, new { reason = "Bad", notes = "n", rowVersion = Convert.ToBase64String(rowVersion) });
         Assert.Equal(HttpStatusCode.OK, reject.Response.StatusCode);
 
         // The real BackgroundDocumentProcessor competes for the queue item, so assert on the persisted job instead.

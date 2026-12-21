@@ -582,7 +582,7 @@ public sealed class GetDocumentDetailQueryHandler : IRequestHandler<GetDocumentD
         }
 
         var review = await RepositoryInvestigation.FindReviewAsync(_reviewRepository, document, cancellationToken);
-        var dto = DocumentMappingProfile.ToRepositoryDto(document) with { HasReview = review is not null, ReviewId = review?.Id };
+        var dto = DocumentMappingProfile.ToRepositoryDto(document) with { HasReview = review is not null, ReviewId = review?.Id, ReviewStatus = review?.ReviewStatus.ToString() };
         return ApiResponse<DocumentRepositoryDto>.Success(dto);
     }
 }

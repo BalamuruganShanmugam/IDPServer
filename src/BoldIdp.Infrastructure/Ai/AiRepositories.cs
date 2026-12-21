@@ -74,7 +74,13 @@ internal static class AiUsageIds
 
     public static AiUsageDay Copy(AiUsageDay r) => new()
     {
-        TenantId = r.TenantId, Day = r.Day, Provider = r.Provider, Model = r.Model,
-        Calls = r.Calls, InputTokens = r.InputTokens, OutputTokens = r.OutputTokens, Failures = r.Failures,
+        TenantId = r.TenantId,
+        Day = r.Day,
+        Provider = r.Provider,
+        Model = r.Model,
+        Calls = r.Calls,
+        InputTokens = r.InputTokens,
+        OutputTokens = r.OutputTokens,
+        Failures = r.Failures,
     };
 }

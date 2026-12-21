@@ -9,6 +9,7 @@ namespace BoldIdp.Api.Controllers;
 /// Environment Variables API — manage write-only encrypted secrets for integration destinations
 /// </summary>
 [ApiController]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Read)]
 [Route("api/v1/integrations/environment-variables")]
 public sealed class EnvironmentVariablesController : ControllerBase
 {
@@ -42,6 +43,7 @@ public sealed class EnvironmentVariablesController : ControllerBase
     /// <summary>
     /// Create or update an environment variable
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPost]
     [ProducesResponseType(typeof(EnvironmentVariableDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -74,6 +76,7 @@ public sealed class EnvironmentVariablesController : ControllerBase
     /// <summary>
     /// Update an existing environment variable's value or description
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpPut("{id:guid}")]
     [ProducesResponseType(typeof(EnvironmentVariableDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -117,6 +120,7 @@ public sealed class EnvironmentVariablesController : ControllerBase
     /// <summary>
     /// Delete an environment variable. Blocked if referenced by any destination.
     /// </summary>
+    [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpDelete("{id:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

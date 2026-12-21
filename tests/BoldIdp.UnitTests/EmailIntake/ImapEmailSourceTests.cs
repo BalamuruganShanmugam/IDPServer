@@ -110,6 +110,22 @@ public sealed class ImapEmailSourceTests
         Assert.Equal(EmailActivityResult.Imported, entry.Result);
     }
 
+    [Fact]
+    public async Task DeleteEmail_MovesToTrashFolder_InsteadOfPermanentDelete()
+    {
+        var store = new FakeMailboxStore();
+        var sources = new InMemoryEmailSourceRepository();
+        var activity = new InMemoryEmailActivityRepository();
+        var source = EmailSource.Create(Tenant, Imap(s => s with { AfterImport = AfterImportAction.Delete }), Now);
+        await sources.SaveAsync(source);
+        store.Deliver(EmailSourceType.Imap, source.MailboxToOpen, "Inbox", "billing@northwind.com", "Invoice 9", new[] { new MailAttachment("a.pdf", "application/pdf", new byte[20_000]) }, Now);
+
+        await Processor(store, sources, activity, new Ingestor()).RunAsync(source);
+
+        Assert.Empty(store.Messages(EmailSourceType.Imap, source.MailboxToOpen, "Inbox"));
+        Assert.Single(store.Messages(EmailSourceType.Imap, source.MailboxToOpen, "Trash"));
+    }
+
     [Theory]
     [InlineData("10.0.0.5", false, true)]
     [InlineData("10.0.0.5", true, false)]

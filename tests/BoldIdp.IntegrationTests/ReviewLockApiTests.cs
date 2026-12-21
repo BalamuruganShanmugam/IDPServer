@@ -59,6 +59,64 @@ public sealed class ReviewLockApiTests : IClassFixture<WebApplicationFactory<Pro
         Assert.NotEqual(before, await RowVersionAsync(r.Id));
     }
 
+    private static StringContent Json(object o) => new(JsonSerializer.Serialize(o), System.Text.Encoding.UTF8, "application/json");
+
+    [Fact]
+    public async Task Lock_returns_session_and_timings_and_heartbeat_keeps_it_alive()
+    {
+        var r = await SeedAsync();
+        var user = Guid.NewGuid();
+        var d = Data((await PostAsync(r.Id, "lock", user)).Body);
+        Assert.NotEqual(Guid.Empty, d.GetProperty("sessionId").GetGuid());
+        Assert.Equal(90, d.GetProperty("leaseSeconds").GetInt32());
+        Assert.Equal(30, d.GetProperty("heartbeatSeconds").GetInt32());
+        var session = d.GetProperty("sessionId").GetGuid();
+        var gen = d.GetProperty("lockGeneration").GetInt64();
+
+        var (ok, hb) = await PostAsync(r.Id, "lock/heartbeat", user, null, Json(new { sessionId = session, lockGeneration = gen, userActive = true }));
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.True(Data(hb).GetProperty("expiresAt").GetDateTime() > DateTime.UtcNow);
+
+        var (stale, body) = await PostAsync(r.Id, "lock/heartbeat", user, null, Json(new { sessionId = Guid.NewGuid(), lockGeneration = gen, userActive = true }));
+        Assert.Equal((HttpStatusCode)423, stale.StatusCode);
+        Assert.Equal("held-by-other", body.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task Second_tab_of_same_user_with_new_session_is_refused_and_unlock_reason_is_validated()
+    {
+        var r = await SeedAsync();
+        var user = Guid.NewGuid();
+        await PostAsync(r.Id, "lock", user, null, Json(new { newSession = true }));
+        var (second, body) = await PostAsync(r.Id, "lock", user, null, Json(new { newSession = true }));
+        Assert.Equal((HttpStatusCode)423, second.StatusCode);
+        Assert.Equal("held-by-other", body.GetProperty("reason").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(r.Id, "unlock", user, null, Json(new { reason = "bogus" }))).Response.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(r.Id, "unlock", user, null, Json(new { reason = "pageClose" }))).Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Tc003_Parallel_lock_requests_give_exactly_one_owner()
+    {
+        var r = await SeedAsync();
+        var users = Enumerable.Range(0, 8).Select(_ => Guid.NewGuid()).ToList();
+        var results = await Task.WhenAll(users.Select(u => PostAsync(r.Id, "lock", u, "Review.Work,Review.Manage")));
+        Assert.Equal(1, results.Count(x => x.Response.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(7, results.Count(x => (int)x.Response.StatusCode == 423));
+    }
+
+    [Fact]
+    public async Task Admin_unlock_reason_requires_force_unlock_permission()
+    {
+        var r = await SeedAsync();
+        var owner = Guid.NewGuid();
+        await PostAsync(r.Id, "lock", owner);
+        var (denied, _) = await PostAsync(r.Id, "unlock", Guid.NewGuid(), "Review.Work", Json(new { reason = "admin" }));
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        var (ok, _) = await PostAsync(r.Id, "unlock", Guid.NewGuid(), "Review.Work,Review.ForceUnlock", Json(new { reason = "admin" }));
+        Assert.Equal(HttpStatusCode.NoContent, ok.StatusCode);
+    }
+
     [Fact]
     public async Task Lock_held_by_other_is_423_with_locked_by_and_expires_at()
     {
@@ -101,7 +159,7 @@ public sealed class ReviewLockApiTests : IClassFixture<WebApplicationFactory<Pro
         Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(r.Id, "unlock", user)).Response.StatusCode);
         var stored = (await _factory.Services.GetRequiredService<IReviewRepository>().GetAsync(Tenant, r.Id))!;
         Assert.Null(stored.Lock);
-        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.InReview, stored.ReviewStatus);
+        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.NeedsReview, stored.ReviewStatus);
     }
 
     [Fact]
@@ -119,7 +177,7 @@ public sealed class ReviewLockApiTests : IClassFixture<WebApplicationFactory<Pro
         var r = await SeedAsync();
         var u = Guid.NewGuid();
         r.AcquireLock(u, TimeSpan.FromMinutes(15), DateTime.UtcNow);
-        r.Reject(u, "x", false, "n", DateTime.UtcNow);
+        r.Reject(u, "x", "n", DateTime.UtcNow);
         await _factory.Services.GetRequiredService<IReviewRepository>().UpdateAsync(r);
         Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(r.Id, "lock", u)).Response.StatusCode);
     }

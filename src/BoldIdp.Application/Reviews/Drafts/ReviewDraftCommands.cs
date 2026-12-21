@@ -72,7 +72,7 @@ public static class ReviewRowEditor
                         ExtractionId = extractionId,
                         FieldName = $"{column} ({row})",
                         FieldValue = string.Empty,
-                        Confidence = 1m,
+                        Confidence = 0m,
                         Source = ReviewerSource,
                         ValidationStatus = nameof(FieldValidationStatus.Validated),
                         CreatedAtUtc = now,
@@ -152,7 +152,9 @@ public sealed record SaveReviewDraftCommand(
     string? Notes,
     string? RowVersion,
     Guid? CorrelationId = null,
-    IReadOnlyList<RowOperationDto>? RowOperations = null) : IRequest<SaveReviewDraftResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
+    IReadOnlyList<RowOperationDto>? RowOperations = null,
+    Guid? SessionId = null,
+    long? LockGeneration = null) : IRequest<SaveReviewDraftResponse>, BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
@@ -207,7 +209,7 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
             var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
             var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
             var rows = request.RowOperations is { Count: > 0 } ops ? ReviewRowEditor.Build(review.GetEffectiveFields(), package?.Schema, ops, now) : null;
-            review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage, scope, rows);
+            review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage, scope, rows, _locks.ClaimFor(request.SessionId, request.LockGeneration));
             if (rows is not null)
             {
                 // Added and deleted cells change what the reviewer sees, so the stored counts are judged on the new set.

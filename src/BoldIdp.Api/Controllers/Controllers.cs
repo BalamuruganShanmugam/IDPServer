@@ -124,6 +124,9 @@ public sealed class DocumentsController : ControllerBase
     [HttpPost("upload")]
     [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Upload)]
     [Consumes("multipart/form-data")]
+    // The Upload page allows 50 MB per file; the server default (30 MB) rejected larger files. The extra MB covers the form fields.
+    [RequestSizeLimit(MaxUploadBytes + 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxUploadBytes + 1024 * 1024)]
     [ProducesResponseType(typeof(UploadDocumentResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<UploadDocumentResponse>> Upload([FromForm] UploadDocumentForm form, CancellationToken cancellationToken)
@@ -133,8 +136,17 @@ public sealed class DocumentsController : ControllerBase
             return BadRequest("A document file is required.");
         }
 
-        await using var memory = new MemoryStream();
-        await form.Document.CopyToAsync(memory, cancellationToken);
+        if (form.Document.Length > MaxUploadBytes)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, "The file is larger than 50 MB.");
+        }
+
+        // Read once into an array of the exact size (a MemoryStream plus ToArray held the file twice).
+        var content = new byte[form.Document.Length];
+        await using (var stream = form.Document.OpenReadStream())
+        {
+            await stream.ReadExactlyAsync(content, cancellationToken);
+        }
 
         var request = new UploadDocumentRequest
         {
@@ -145,7 +157,7 @@ public sealed class DocumentsController : ControllerBase
             ContentType = string.IsNullOrWhiteSpace(form.Document.ContentType)
                 ? "application/octet-stream"
                 : form.Document.ContentType,
-            ContentBytes = memory.ToArray(),
+            ContentBytes = content,
             SourceSystem = form.SourceSystem,
             SourceDocumentType = form.SourceDocumentType
         };
@@ -418,6 +430,49 @@ public sealed class DocumentsController : ControllerBase
         return Accepted(await reprocess.RequestAsync(tenantId, ids, request!.Reextract, User.Identity?.Name, cancellationToken));
     }
 
+    /// <summary>Largest file the web upload accepts (matches the Upload page: 50 MB each).</summary>
+    public const long MaxUploadBytes = 50L * 1024 * 1024;
+
+    /// <summary>
+    /// Permanently deletes one document: its data in Bold IDP (record, extraction, reviews) and its stored file. Review audit entries
+    /// and export history are kept. A document still processing or being reviewed is not deleted (409).
+    /// </summary>
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Upload)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Processing.DocumentDeleteResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Delete([FromRoute] Guid id, [FromServices] BoldIdp.Application.Processing.DocumentDeleteService delete, CancellationToken cancellationToken)
+    {
+        var tenantId = BoldIdp.Application.TenantGuard.EnsureTenant(_viewerContextResolver.Resolve(User).TenantId);
+        var result = await delete.DeleteAsync(tenantId, [id], DeleteActor(), cancellationToken);
+        if (result.Deleted.Count == 1) return Ok(result);
+        var reason = result.Skipped.FirstOrDefault()?.Reason ?? BoldIdp.Application.Processing.DocumentDeleteService.FailedReason;
+        return reason == BoldIdp.Application.Processing.DocumentDeleteService.NotFoundReason ? NotFound(new { error = reason }) : Conflict(new { error = reason });
+    }
+
+    /// <summary>Permanently deletes several documents (at most 500). Documents that cannot be deleted are skipped and listed with the reason.</summary>
+    [HttpPost("delete")]
+    [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Upload)]
+    [ProducesResponseType(typeof(BoldIdp.Application.Processing.DocumentDeleteResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> DeleteMany([FromBody] DeleteDocumentsRequest request, [FromServices] BoldIdp.Application.Processing.DocumentDeleteService delete, CancellationToken cancellationToken)
+    {
+        var ids = request?.DocumentIds ?? [];
+        if (ids.Count == 0) return BadRequest(new { error = "Select at least one document." });
+        if (ids.Count > BoldIdp.Application.Processing.DocumentDeleteService.MaxDocumentsPerRequest)
+            return BadRequest(new { error = $"At most {BoldIdp.Application.Processing.DocumentDeleteService.MaxDocumentsPerRequest} documents can be deleted at once." });
+        var tenantId = BoldIdp.Application.TenantGuard.EnsureTenant(_viewerContextResolver.Resolve(User).TenantId);
+        return Ok(await delete.DeleteAsync(tenantId, ids, DeleteActor(), cancellationToken));
+    }
+
+    private BoldIdp.Application.Identity.AdminActor DeleteActor()
+    {
+        var id = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        return new BoldIdp.Application.Identity.AdminActor(Guid.TryParse(id, out var g) && g != Guid.Empty ? g : null,
+            User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value ?? User.Identity?.Name ?? "Unknown user");
+    }
+
     /// <summary>How many documents a Reprocess menu group would reprocess now (unclassified, failed, notApproved).</summary>
     [HttpGet("reprocess/candidates")]
     [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
@@ -660,3 +715,5 @@ public sealed class DashboardController : ControllerBase
 /// <see cref="Reextract"/> also runs OCR and extraction again.
 /// </summary>
 public sealed record ReprocessDocumentsRequest(IReadOnlyList<Guid>? DocumentIds, bool Reextract = false, string? Scope = null);
+
+public sealed record DeleteDocumentsRequest(IReadOnlyList<Guid>? DocumentIds);

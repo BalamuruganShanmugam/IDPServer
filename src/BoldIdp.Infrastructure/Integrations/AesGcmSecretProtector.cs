@@ -38,8 +38,12 @@ public sealed class AesGcmSecretProtector : ISecretProtector
         }
     }
 
-    /// <summary>Creates a protector from configuration or falls back to a stable development key.</summary>
-    public static AesGcmSecretProtector Create(Microsoft.Extensions.Configuration.IConfiguration configuration)
+    /// <summary>
+    /// Creates a protector from configuration (Integrations:SecretEncryptionKey or Security:EncryptionKey). Without a key, a fixed
+    /// development key is used only when <paramref name="allowDevelopmentKey"/> is true (local development); otherwise this throws,
+    /// because that key is public and would let anyone with the database decrypt every stored secret.
+    /// </summary>
+    public static AesGcmSecretProtector Create(Microsoft.Extensions.Configuration.IConfiguration configuration, bool allowDevelopmentKey = true)
     {
         var keyStr = configuration["Integrations:SecretEncryptionKey"]
             ?? configuration["Security:EncryptionKey"];
@@ -51,6 +55,12 @@ public sealed class AesGcmSecretProtector : ISecretProtector
             }
             using var sha = SHA256.Create();
             return new AesGcmSecretProtector(sha.ComputeHash(Encoding.UTF8.GetBytes(keyStr)));
+        }
+
+        if (!allowDevelopmentKey)
+        {
+            throw new InvalidOperationException(
+                "Integrations:SecretEncryptionKey is not set. Set it to a base64-encoded 32-byte key before storing integration secrets outside development.");
         }
 
         var devSeed = "BoldIdp.DefaultIntegrationsKey.DevMode";

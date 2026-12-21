@@ -20,6 +20,7 @@ public sealed class AuthService
     private readonly IOptions<IdentitySettings> _settings;
     private readonly TimeProvider _clock;
     private readonly ILogger<AuthService> _logger;
+    private readonly AuthenticationCache? _authenticationCache;
 
     public AuthService(
         ITenantUserRepository users,
@@ -31,8 +32,10 @@ public sealed class AuthService
         ITenantProvider tenant,
         IOptions<IdentitySettings> settings,
         TimeProvider clock,
-        ILogger<AuthService> logger)
+        ILogger<AuthService> logger,
+        AuthenticationCache? authenticationCache = null)
     {
+        _authenticationCache = authenticationCache;
         _users = users;
         _sessions = sessions;
         _hasher = hasher;
@@ -87,6 +90,7 @@ public sealed class AuthService
 
         user.RecordSuccessfulLogin(now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
 
         var token = _tokens.Create();
         var session = new AuthSession(Guid.NewGuid(), TenantId, user.Id, token.Hash, now, now.AddHours(Math.Max(1, _settings.Value.SessionLifetimeHours)), false);
@@ -97,8 +101,11 @@ public sealed class AuthService
         return new LoginResponse(token.Token, session.ExpiresOn, SessionUserDto.From(user), Tenant);
     }
 
-    public Task LogoutAsync(Guid sessionId, CancellationToken cancellationToken = default) =>
-        _sessions.RevokeAsync(sessionId, cancellationToken);
+    public async Task LogoutAsync(Guid sessionId, CancellationToken cancellationToken = default)
+    {
+        await _sessions.RevokeAsync(sessionId, cancellationToken);
+        _authenticationCache?.Clear();
+    }
 
     public async Task<SessionResponse> GetSessionAsync(Guid userId, CancellationToken cancellationToken = default)
     {
@@ -114,7 +121,13 @@ public sealed class AuthService
             return null;
         }
 
-        var session = await _sessions.FindByTokenHashAsync(_tokens.Hash(token), cancellationToken);
+        var tokenHash = _tokens.Hash(token);
+        if (_authenticationCache is not null && _authenticationCache.TryGet(tokenHash, out var cached) && _clock.GetUtcNow() <= cached.Session.ExpiresOn)
+        {
+            return cached;
+        }
+
+        var session = await _sessions.FindByTokenHashAsync(tokenHash, cancellationToken);
         if (session is null || session.Revoked || _clock.GetUtcNow() > session.ExpiresOn)
         {
             return null;
@@ -126,6 +139,7 @@ public sealed class AuthService
             return null;
         }
 
+        _authenticationCache?.Set(tokenHash, user, session);
         return (user, session);
     }
 
@@ -179,6 +193,7 @@ public sealed class AuthService
 
         user.AcceptInvitation(_hasher.Hash(request.Password), now);
         await _users.SaveAsync(user, cancellationToken);
+        _authenticationCache?.Clear();
         _logger.LogInformation("User {UserId} accepted the invitation.", user.Id);
         return new AcceptInvitationResponse(user.Email);
     }

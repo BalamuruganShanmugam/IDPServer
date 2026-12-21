@@ -64,9 +64,50 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
             using var client = await ConnectAsync(tenantId, target, ct);
             if (!client.Exists(target.Directory))
             {
-                return new SftpResult(false, $"Remote directory '{target.Directory}' was not found.", Array.Empty<string>());
+                return new SftpResult(false, $"Destination folder '{target.Directory}' does not exist; it can be created on save if \"Create folder if it does not exist\" is enabled.", Array.Empty<string>());
             }
             return new SftpResult(true, $"Connected to {target.Host} and found {target.Directory}.", Array.Empty<string>());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new SftpResult(false, Describe(ex), Array.Empty<string>());
+        }
+    }
+
+    public static SftpFolderResult EnsureFolder(string directory, bool createIfMissing, Func<string, bool> exists, Action<string> create)
+    {
+        if (exists(directory)) return new SftpFolderResult(SftpFolderStatus.Exists, $"Destination folder '{directory}' exists.");
+        if (!createIfMissing) return new SftpFolderResult(SftpFolderStatus.Missing, $"Destination folder '{directory}' does not exist.");
+        try
+        {
+            var path = string.Empty;
+            foreach (var part in directory.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                path += "/" + part;
+                if (!exists(path)) create(path);
+            }
+
+            return new SftpFolderResult(SftpFolderStatus.Created, $"Destination folder '{directory}' was created.");
+        }
+        catch (Renci.SshNet.Common.SftpPermissionDeniedException)
+        {
+            return new SftpFolderResult(SftpFolderStatus.Failed, $"Destination folder '{directory}' does not exist and could not be created: permission denied.");
+        }
+        catch (Renci.SshNet.Common.SshException ex)
+        {
+            return new SftpFolderResult(SftpFolderStatus.Failed, $"Destination folder '{directory}' does not exist and could not be created: {ex.Message}");
+        }
+    }
+
+    public async Task<SftpResult> EnsureFolderAsync(Guid tenantId, SftpTarget target, CancellationToken ct = default)
+    {
+        var problem = await ValidateAsync(target);
+        if (problem is not null) return new SftpResult(false, problem, Array.Empty<string>());
+        try
+        {
+            using var client = await ConnectAsync(tenantId, target, ct);
+            var folder = EnsureFolder(target.Directory, target.CreateFolderIfMissing, client.Exists, client.CreateDirectory);
+            return new SftpResult(folder.Status is SftpFolderStatus.Exists or SftpFolderStatus.Created, folder.Message, Array.Empty<string>());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -89,6 +130,9 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
         try
         {
             using var client = await ConnectAsync(tenantId, request.Target, ct);
+            var folder = EnsureFolder(request.Target.Directory, request.Target.CreateFolderIfMissing, client.Exists, client.CreateDirectory);
+            if (folder.Status is SftpFolderStatus.Missing or SftpFolderStatus.Failed)
+                return new SftpResult(false, folder.Message, Array.Empty<string>());
             var dir = request.Target.Directory.TrimEnd('/');
             var sent = new List<string>();
 

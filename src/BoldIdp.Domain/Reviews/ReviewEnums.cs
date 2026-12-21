@@ -76,9 +76,10 @@ public sealed record ApprovalOverride(string Reason);
 public sealed class ReviewDomainException : BoldIdp.SharedKernel.BoldIdpException
 {
     public ReviewDomainException(ReviewFailureKind kind, string message, Guid? lockedBy = null, DateTime? lockExpiresAt = null, IReadOnlyList<UnresolvedRequiredField>? unresolvedFields = null,
-        IReadOnlyList<ApprovalRuleIssue>? ruleIssues = null)
+        IReadOnlyList<ApprovalRuleIssue>? ruleIssues = null, string? lockReason = null)
         : base(message)
     {
+        LockReason = lockReason;
         Kind = kind;
         LockedBy = lockedBy;
         LockExpiresAt = lockExpiresAt;
@@ -95,6 +96,12 @@ public sealed class ReviewDomainException : BoldIdp.SharedKernel.BoldIdpExceptio
     public ReviewFailureKind Kind { get; }
 
     public Guid? LockedBy { get; }
+
+    /// <summary>One of <see cref="ReviewLockReasons"/> on a lock failure.</summary>
+    public string? LockReason { get; }
+
+    /// <summary>Display name of <see cref="LockedBy"/>, filled in by the application layer when it is known.</summary>
+    public string? LockedByName { get; set; }
 
     public DateTime? LockExpiresAt { get; }
 }

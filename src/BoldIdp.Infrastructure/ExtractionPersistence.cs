@@ -78,6 +78,18 @@ public sealed class InMemoryDocumentExtractionRepository : IDocumentExtractionRe
         return extraction;
     }
 
+    public async Task<int> DeleteByDocumentIdAsync(Guid documentId, CancellationToken cancellationToken = default)
+    {
+        await EnsureInitializedAsync(cancellationToken);
+        var removed = 0;
+        foreach (var id in _extractions.Values.Where(x => x.DocumentId == documentId).Select(x => x.Id).ToArray())
+        {
+            if (_extractions.TryRemove(id, out _)) removed++;
+        }
+
+        return removed;
+    }
+
     public Task<DocumentExtraction?> GetByDocumentIdAsync(Guid documentId, CancellationToken cancellationToken = default)
     {
         return GetByDocumentIdCoreAsync(documentId, cancellationToken);

@@ -47,6 +47,17 @@ public sealed class DatabaseDocumentExtractionRepository : IDocumentExtractionRe
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<int> DeleteByDocumentIdAsync(Guid documentId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        // Fields are configured to cascade-delete with their extraction.
+        var extractions = await db.DocumentExtractions.Where(x => x.DocumentId == documentId).ToListAsync(cancellationToken);
+        if (extractions.Count == 0) return 0;
+        db.DocumentExtractions.RemoveRange(extractions);
+        await db.SaveChangesAsync(cancellationToken);
+        return extractions.Count;
+    }
+
     public async Task<DocumentExtraction?> GetExtractionAsync(Guid extractionId, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);

@@ -305,11 +305,20 @@ public static class ReviewAuditMapper
             case ReviewLocked x:
                 meta["expiresAt"] = x.ExpiresAt.ToString("O");
                 meta["renewed"] = x.Renewed.ToString();
+                if (x.SessionId is { } sid) meta["sessionId"] = sid.ToString();
+                if (x.Generation > 0) meta["lockGeneration"] = x.Generation.ToString();
+                if (x.TakenOverFrom is { } from)
+                {
+                    meta["takenOverFrom"] = from.ToString();
+                    meta["previousGeneration"] = x.PreviousGeneration?.ToString() ?? string.Empty;
+                }
+
                 break;
             case ReviewUnlocked x:
                 meta["previousOwner"] = x.PreviousOwner.ToString();
                 meta["forced"] = x.Forced.ToString();
                 meta["expired"] = x.Expired.ToString();
+                if (x.Reason is not null) meta["reason"] = x.Reason;
                 break;
             case ReviewDraftSaved x:
                 meta["changedFieldCount"] = x.ChangedFieldCount.ToString();
@@ -352,7 +361,6 @@ public static class ReviewAuditMapper
                 meta["statusBefore"] = nameof(ReviewStatus.InReview);
                 meta["statusAfter"] = nameof(ReviewStatus.Rejected);
                 meta["reason"] = x.Reason;
-                meta["requiresReExtraction"] = x.RequiresReExtraction.ToString();
                 meta["notes"] = x.Notes;
                 break;
         }

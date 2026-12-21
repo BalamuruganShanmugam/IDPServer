@@ -13,7 +13,6 @@ public sealed record PackageMetadata
         bool enabled,
         string description = "",
         string category = "",
-        string businessArea = "",
         IReadOnlyList<string>? tags = null,
         string createdBy = "system",
         string updatedBy = "system",
@@ -32,7 +31,6 @@ public sealed record PackageMetadata
         Enabled = enabled;
         Description = description ?? string.Empty;
         Category = category ?? string.Empty;
-        BusinessArea = businessArea ?? string.Empty;
         Tags = tags?.ToArray() ?? [];
         CreatedBy = string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy;
         UpdatedBy = string.IsNullOrWhiteSpace(updatedBy) ? "system" : updatedBy;
@@ -52,7 +50,6 @@ public sealed record PackageMetadata
     public bool Enabled { get; init; }
     public string Description { get; init; }
     public string Category { get; init; }
-    public string BusinessArea { get; init; }
     public IReadOnlyList<string> Tags { get; init; }
     public string CreatedBy { get; init; }
     public string UpdatedBy { get; init; }

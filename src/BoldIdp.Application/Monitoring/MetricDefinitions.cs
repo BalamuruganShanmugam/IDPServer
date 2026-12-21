@@ -41,7 +41,15 @@ public sealed class MonitoringOptions
 public sealed record FinishedDocument(DocumentStatus Status, bool HasReview, bool ReviewApproved, bool ReviewCorrected);
 
 /// <summary>A decided review: whether it was approved, the document type was overridden, and how many fields were reviewed and corrected.</summary>
-public sealed record ReviewedDocument(bool Approved, bool TypeOverridden, int ReviewedFields, int CorrectedFields);
+public sealed record ReviewedDocument(bool Approved, bool TypeOverridden, int ReviewedFields, int CorrectedFields, bool Classified = true);
+
+public enum SchemaHealthLabel
+{
+    InsufficientData = 0,
+    Healthy = 1,
+    NeedsAttention = 2,
+    Unhealthy = 3
+}
 
 public sealed record TimePoint(DateTimeOffset Bucket, double Value);
 
@@ -67,13 +75,32 @@ public static class MetricDefinitions
         d.Status == DocumentStatus.Completed && (!d.HasReview || (d.ReviewApproved && !d.ReviewCorrected));
 
     public static double? ClassifierAccuracy(IReadOnlyCollection<ReviewedDocument> reviews) =>
-        Rate(reviews.Count(r => !r.TypeOverridden), reviews.Count);
+        Rate(reviews.Count(r => r.Classified && !r.TypeOverridden), reviews.Count);
 
     public static double? FieldAccuracy(IReadOnlyCollection<ReviewedDocument> reviews)
     {
         var approved = reviews.Where(r => r.Approved).ToArray();
         var fields = approved.Sum(r => r.ReviewedFields);
         return Rate(fields - approved.Sum(r => Math.Min(r.CorrectedFields, r.ReviewedFields)), fields);
+    }
+
+    public const double HealthyAccuracy = 80;
+    public const double NeedsAttentionAccuracy = 50;
+    public const int MinReviewedDocuments = 5;
+
+    /// <summary>Field accuracy of a schema package from its approved reviews. A field empty before and after review has nothing to extract and is left out; a filled-in missing field counts as incorrect.</summary>
+    public static double? SchemaAccuracy(IReadOnlyCollection<DecidedReviewRow> reviews)
+    {
+        var fields = reviews.Where(r => r.Approved).SelectMany(r => r.Fields).Where(f => !f.Empty).ToArray();
+        return Rate(fields.Count(f => !f.Corrected), fields.Length);
+    }
+
+    public static SchemaHealthLabel SchemaHealth(double? accuracy, int reviewedDocuments)
+    {
+        if (reviewedDocuments < MinReviewedDocuments || accuracy is null) return SchemaHealthLabel.InsufficientData;
+        return accuracy >= HealthyAccuracy ? SchemaHealthLabel.Healthy
+            : accuracy >= NeedsAttentionAccuracy ? SchemaHealthLabel.NeedsAttention
+            : SchemaHealthLabel.Unhealthy;
     }
 
     public static double? DocumentsWithoutCorrections(IReadOnlyCollection<ReviewedDocument> reviews)

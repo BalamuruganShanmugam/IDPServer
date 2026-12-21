@@ -19,7 +19,14 @@ public static class AiGrounding
     public const decimal Loose = 0.90m;
     public const decimal OtherLine = 0.80m;
 
-    public static AiGrounded? Find(string? value, string? sourceId, IReadOnlyList<AiTextEntry> entries)
+    /// <summary>
+    /// Finds <paramref name="value"/> as a whole token (no letter or digit right before or after it). <paramref name="used"/> holds the places
+    /// already taken by other cells of the same table: a repeated value takes the next free place, so two cells never share a box.
+    /// </summary>
+    public static AiGrounded? Find(string? value, string? sourceId, IReadOnlyList<AiTextEntry> entries, ISet<(string Id, int Start)>? used = null) =>
+        FindFree(value, sourceId, entries, used) ?? (used is { Count: > 0 } ? FindFree(value, sourceId, entries, null) : null);
+
+    private static AiGrounded? FindFree(string? value, string? sourceId, IReadOnlyList<AiTextEntry> entries, ISet<(string Id, int Start)>? used)
     {
         var wanted = (value ?? string.Empty).Trim();
         if (wanted.Length == 0) return null;
@@ -27,8 +34,13 @@ public static class AiGrounding
         var cited = sourceId is null ? null : entries.FirstOrDefault(e => string.Equals(e.Id, sourceId.Trim(), StringComparison.OrdinalIgnoreCase));
         if (cited is not null)
         {
-            var at = cited.Text.IndexOf(wanted, StringComparison.Ordinal);
-            if (at >= 0) return new AiGrounded(wanted, Exact, cited, BoxOf(cited, at, wanted.Length));
+            var at = IndexOfToken(cited, wanted, used);
+            if (at >= 0)
+            {
+                used?.Add((cited.Id, at));
+                return new AiGrounded(wanted, Exact, cited, BoxOf(cited, at, wanted.Length));
+            }
+
             if (LooseFind(cited.Text, wanted) is { } loose)
             {
                 var text = cited.Text.Substring(loose.Start, loose.Length);
@@ -39,11 +51,27 @@ public static class AiGrounding
         foreach (var entry in entries)
         {
             if (ReferenceEquals(entry, cited) || (cited is not null && entry.PageNumber != cited.PageNumber)) continue;
-            var at = entry.Text.IndexOf(wanted, StringComparison.Ordinal);
-            if (at >= 0) return new AiGrounded(wanted, OtherLine, entry, BoxOf(entry, at, wanted.Length));
+            var at = IndexOfToken(entry, wanted, used);
+            if (at < 0) continue;
+            used?.Add((entry.Id, at));
+            return new AiGrounded(wanted, OtherLine, entry, BoxOf(entry, at, wanted.Length));
         }
 
         return null;
+    }
+
+    private static int IndexOfToken(AiTextEntry entry, string wanted, ISet<(string Id, int Start)>? used)
+    {
+        var text = entry.Text;
+        for (var at = text.IndexOf(wanted, StringComparison.Ordinal); at >= 0; at = text.IndexOf(wanted, at + 1, StringComparison.Ordinal))
+        {
+            var before = at > 0 && char.IsLetterOrDigit(text[at - 1]) && char.IsLetterOrDigit(wanted[0]);
+            var end = at + wanted.Length;
+            var after = end < text.Length && char.IsLetterOrDigit(text[end]) && char.IsLetterOrDigit(wanted[^1]);
+            if (!before && !after && used?.Contains((entry.Id, at)) != true) return at;
+        }
+
+        return -1;
     }
 
     /// <summary>Where <paramref name="value"/> is in <paramref name="text"/> when only letters and digits are compared, ignoring case.</summary>
@@ -52,11 +80,19 @@ public static class AiGrounding
         var (key, map) = Key(text);
         var (wanted, _) = Key(value);
         if (wanted.Length == 0) return null;
-        var at = key.IndexOf(wanted, StringComparison.Ordinal);
-        if (at < 0) return null;
-        var start = map[at];
-        var end = map[at + wanted.Length - 1] + 1;
-        return (start, end - start);
+        for (var at = key.IndexOf(wanted, StringComparison.Ordinal); at >= 0; at = key.IndexOf(wanted, at + 1, StringComparison.Ordinal))
+        {
+            // Whole tokens only: the match must not begin or end inside a longer run of letters and digits.
+            var startsToken = at == 0 || map[at - 1] != map[at] - 1;
+            var last = at + wanted.Length - 1;
+            var endsToken = last == map.Length - 1 || map[last + 1] != map[last] + 1;
+            if (!startsToken || !endsToken) continue;
+            var start = map[at];
+            var end = map[last] + 1;
+            return (start, end - start);
+        }
+
+        return null;
     }
 
     private static (string Key, int[] Map) Key(string text)

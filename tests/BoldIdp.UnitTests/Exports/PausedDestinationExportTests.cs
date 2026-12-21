@@ -42,6 +42,7 @@ public sealed class PausedDestinationExportTests
     private sealed class Rest : IRestDestinationDispatcher
     {
         public int Sent;
+        public Task<RestDeliveryResult> TestAsync(Guid tenantId, RestTestRequest request, CancellationToken cancellationToken = default) => Task.FromResult(new RestDeliveryResult(true, 200, "ok"));
         public Task<RestDeliveryResult> SendAsync(Guid tenantId, RestDeliveryRequest request, CancellationToken cancellationToken = default)
         {
             Sent++;
@@ -58,6 +59,7 @@ public sealed class PausedDestinationExportTests
         public Task<DatabaseOperationResult> WriteAsync(Guid tenantId, DatabaseTarget target, DatabaseWrite write, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<DatabaseOperationResult> ApplyChangesAsync(Guid tenantId, DatabaseTarget target, IReadOnlyList<DatabaseSchemaChange> changes, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<SftpResult> TestAsync(Guid tenantId, SftpTarget target, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<SftpResult> EnsureFolderAsync(Guid tenantId, SftpTarget target, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<SftpResult> SendAsync(Guid tenantId, SftpDeliveryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 

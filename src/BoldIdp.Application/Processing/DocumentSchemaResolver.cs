@@ -12,6 +12,9 @@ public interface ISchemaResolver
 {
     /// <summary>Resolves the schema for a document type (case-insensitive). Never returns null; unresolved input gives Document Classifier.</summary>
     SchemaMetadata Resolve(string? documentType);
+
+    /// <summary>Resolves the schema the classifier matched first, then falls back to the document type.</summary>
+    SchemaMetadata Resolve(string? documentType, string? matchedSchema) => Resolve(documentType);
 }
 
 /// <summary>
@@ -28,4 +31,7 @@ public sealed class DocumentSchemaResolver : ISchemaResolver
 
     /// <inheritdoc />
     public SchemaMetadata Resolve(string? documentType) => _engine.Match(documentType).Schema;
+
+    /// <inheritdoc />
+    public SchemaMetadata Resolve(string? documentType, string? matchedSchema) => _engine.Match(documentType, matchedSchema).Schema;
 }

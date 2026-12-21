@@ -10,6 +10,7 @@ public static class IdentityApplicationRegistration
     {
         services.AddOptions<IdentitySettings>().BindConfiguration(IdentitySettings.SectionName);
         services.AddSingleton<UserMutationGate>();
+        services.AddSingleton(sp => new AuthenticationCache(sp.GetService<TimeProvider>()));
         services.AddScoped<ISchemaOptionsSource, MediatorSchemaOptionsSource>();
         services.AddScoped<AdminAuditLog>();
         services.AddScoped<AdminAuditQueryService>();

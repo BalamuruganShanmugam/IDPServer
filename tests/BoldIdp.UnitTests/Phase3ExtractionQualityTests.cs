@@ -309,11 +309,11 @@ public sealed class Phase3ExtractionQualityTests
         new() { Id = Guid.NewGuid(), FileName = name, DisplayFileName = name, ContentType = type, ContentBytes = bytes, ContentLength = bytes.Length };
 
     [Fact]
-    public async Task A_Pdf_Is_Reported_As_Unsupported_Not_Given_Invented_Text()
+    public async Task An_Unreadable_Pdf_Is_Reported_Not_Given_Invented_Text()
     {
         var ex = await Assert.ThrowsAsync<OcrUnavailableException>(() => Ocr().ProcessAsync(Doc(Encoding.ASCII.GetBytes("%PDF-1.4 x"), "a.pdf", "application/pdf")));
 
-        Assert.Contains("PDF", ex.Message);
+        Assert.Contains("OCR failed for 'a.pdf'", ex.Message);
     }
 
     [Fact]

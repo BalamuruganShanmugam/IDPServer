@@ -139,7 +139,10 @@ public static class OcrLineFields
                 var label = line.Text[..at].Trim().TrimEnd(':').Trim();
                 var full = Key(label);
                 var completes = full.EndsWith(name, StringComparison.Ordinal) || (allowGaps && full[0] == name[0] && InOrder(name, full));
-                if (label.Length > 40 || label.Any(char.IsDigit) || full.Length <= name.Length || !completes)
+                // A colon inside the text means an earlier "Label: value" pair shares the line; that pair's label is not part of this one.
+                // A cut takes letters off a word, never whole words: "Acme Corporation Date" (the line above the label, joined by the OCR) is not "Date".
+                var sameWords = label.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length == field.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                if (label.Length > 40 || label.Contains(':') || label.Any(char.IsDigit) || full.Length <= name.Length || !completes || !sameWords)
                 {
                     continue;
                 }
@@ -166,7 +169,7 @@ public static class OcrLineFields
         }
 
         var words = field.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return words.Length >= 2 && words[^1].Length == 1 && char.IsLetter(words[^1][0]);
+        return words.Length >= 2 && ((words[^1].Length == 1 && char.IsLetter(words[^1][0])) || (words[0].Length == 1 && char.IsLetter(words[0][0])));
     }
 
     /// <summary>
@@ -223,6 +226,8 @@ public static class OcrLineFields
 
         return lines.Select(l => l with
         {
+            ImageWidth = reference.FirstOrDefault(r => r.PageNumber == l.PageNumber)?.ImageWidth ?? l.ImageWidth,
+            ImageHeight = reference.FirstOrDefault(r => r.PageNumber == l.PageNumber)?.ImageHeight ?? l.ImageHeight,
             X = l.X * rx,
             Y = l.Y * ry,
             Width = l.Width * rx,

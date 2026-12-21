@@ -77,24 +77,24 @@ internal static class RepositoryInvestigation
     /// Looks up the reviews of the given documents with one query per tenant (not per row) and returns the newest review id
     /// per document. Documents without a review are absent from the result.
     /// </summary>
-    public static async Task<IReadOnlyDictionary<Guid, Guid>> ReviewIdsByDocumentAsync(IReviewRepository reviews, IEnumerable<DocumentContext> documents, CancellationToken ct)
+    public static async Task<IReadOnlyDictionary<Guid, (Guid Id, string Status)>> ReviewIdsByDocumentAsync(IReviewRepository reviews, IEnumerable<DocumentContext> documents, CancellationToken ct)
     {
         var wanted = documents.Select(d => d.Id).ToHashSet();
-        var result = new Dictionary<Guid, Guid>();
+        var result = new Dictionary<Guid, (Guid Id, string Status)>();
         foreach (var tenantId in documents.Select(d => d.TenantId).Distinct())
         {
             // ListAsync is newest first, so the first review seen for a document is the one FindReviewAsync would return.
             foreach (var review in await reviews.ListAsync(tenantId, null, ct))
             {
-                if (wanted.Contains(review.DocumentId)) result.TryAdd(review.DocumentId, review.Id);
+                if (wanted.Contains(review.DocumentId)) result.TryAdd(review.DocumentId, (review.Id, review.ReviewStatus.ToString()));
             }
         }
 
         return result;
     }
 
-    public static DocumentRepositoryDto WithReview(DocumentRepositoryDto dto, IReadOnlyDictionary<Guid, Guid> reviewIds) =>
-        reviewIds.TryGetValue(dto.DocumentId, out var reviewId) ? dto with { HasReview = true, ReviewId = reviewId } : dto;
+    public static DocumentRepositoryDto WithReview(DocumentRepositoryDto dto, IReadOnlyDictionary<Guid, (Guid Id, string Status)> reviewIds) =>
+        reviewIds.TryGetValue(dto.DocumentId, out var review) ? dto with { HasReview = true, ReviewId = review.Id, ReviewStatus = review.Status } : dto;
 
     public static DocumentLifecycleState ResolveState(DocumentContext document, Review? review)
     {

@@ -69,6 +69,32 @@ internal static class TextTableReader
                 rows.Add((j, row.Lead, row.Numbers));
             }
 
+            if (rows.Count == 0)
+            {
+                // A two-column list ("ITEM  AMOUNT" over "NOODLES  11.98", a receipt) has one number per row. One number alone is a weak signal, so it
+                // counts only as three or more rows in a row, after the rule line (-----) that receipts print under the header.
+                j = i + 1;
+                for (; j < lines.Count; j++)
+                {
+                    if (rows.Count == 0 && IsRule(lines[j]))
+                    {
+                        continue;
+                    }
+
+                    if (ParseRow(lines[j], allowSingle: true) is not { } single)
+                    {
+                        break;
+                    }
+
+                    rows.Add((j, single.Lead, single.Numbers));
+                }
+
+                if (rows.Count < 3)
+                {
+                    rows.Clear();
+                }
+            }
+
             var table = rows.Count > 0 ? Build(lines[i], rows) : null;
             if (table is not null)
             {
@@ -176,7 +202,9 @@ internal static class TextTableReader
     }
 
     /// <summary>A row: leading text, then at least one numeric value at the end. Lines with a colon or footer lines are not rows.</summary>
-    private static (string Lead, List<string> Numbers)? ParseRow(string line)
+    private static bool IsRule(string line) => line.Trim().Length >= 3 && line.Trim().All(c => c is '-' or '=' or '_' or '*' or '.');
+
+    private static (string Lead, List<string> Numbers)? ParseRow(string line, bool allowSingle = false)
     {
         if (line.Contains(':') || LayoutTableReader.FooterLabel.IsMatch(line))
         {
@@ -200,7 +228,7 @@ internal static class TextTableReader
         }
 
         // One number is too weak a signal (an address ending in a zip code, a reference): a row needs at least two values (quantity, price, amount).
-        if (numbers.Count(n => Numeric.IsMatch(n)) < 2)
+        if (numbers.Count(n => Numeric.IsMatch(n)) < (allowSingle ? 1 : 2) || (allowSingle && k < 0))
         {
             return null;
         }

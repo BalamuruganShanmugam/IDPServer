@@ -17,6 +17,10 @@ public interface IReviewRepository
     /// <summary>Returns false when the review does not exist for the tenant.</summary>
     Task<bool> DeleteAsync(Guid tenantId, Guid reviewId, CancellationToken cancellationToken = default);
 
+    /// <summary>Ids of reviews (all tenants) that currently hold a lock. Used by the expiry job; each is re-checked under its own gate.</summary>
+    Task<IReadOnlyList<(Guid TenantId, Guid ReviewId)>> ListLockedAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<(Guid, Guid)>>(Array.Empty<(Guid, Guid)>());
+
     Task<bool> ExistsAsync(Guid tenantId, Guid reviewId, CancellationToken cancellationToken = default);
 
     /// <summary>Reviews of one document (tenant-scoped), newest first. Avoids enumerating the tenant's whole review set at call sites.</summary>

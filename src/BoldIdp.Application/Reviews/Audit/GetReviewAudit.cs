@@ -1,4 +1,5 @@
 using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Identity;
 using BoldIdp.Application.Reviews.Authorization;
 using BoldIdp.Application.Reviews.Contracts;
 using BoldIdp.Application.Reviews.Validation;
@@ -56,11 +57,13 @@ public sealed class GetReviewAuditQueryHandler : IRequestHandler<GetReviewAuditQ
 {
     private readonly ReviewTenantGuard _guard;
     private readonly IReviewAuditRepository _audit;
+    private readonly ITenantUserRepository? _users;
 
-    public GetReviewAuditQueryHandler(ReviewTenantGuard guard, IReviewAuditRepository audit)
+    public GetReviewAuditQueryHandler(ReviewTenantGuard guard, IReviewAuditRepository audit, ITenantUserRepository? users = null)
     {
         _guard = guard;
         _audit = audit;
+        _users = users;
     }
 
     public async Task<ReviewAuditResponse> Handle(GetReviewAuditQuery request, CancellationToken cancellationToken)
@@ -73,10 +76,11 @@ public sealed class GetReviewAuditQueryHandler : IRequestHandler<GetReviewAuditQ
         var total = await _audit.CountAuditEntriesAsync(request.TenantId, query, cancellationToken);
         var page = await _audit.GetAuditEntriesAsync(request.TenantId,
             query with { Skip = (request.Page - 1) * request.PageSize, Take = request.PageSize }, cancellationToken);
-        return new ReviewAuditResponse(page.Select(ToDto).ToArray(), total, request.Page, request.PageSize, (long)request.Page * request.PageSize < total);
+        var items = await WithPeopleNamesAsync(page.Select(ToDto).ToList(), request.TenantId, _users, cancellationToken);
+        return new ReviewAuditResponse(items, total, request.Page, request.PageSize, (long)request.Page * request.PageSize < total);
     }
 
-    internal static ReviewAuditEntryDto ToDto(BoldIdp.Domain.Reviews.ReviewAudit e)
+    public static ReviewAuditEntryDto ToDto(BoldIdp.Domain.Reviews.ReviewAudit e)
     {
         string? Get(string k) => e.Metadata.TryGetValue(k, out var v) ? v : null;
         static string? NullIfEmpty(string? v) => string.IsNullOrEmpty(v) ? null : v;
@@ -104,15 +108,19 @@ public sealed class GetReviewAuditQueryHandler : IRequestHandler<GetReviewAuditQ
                 break;
             case nameof(ReviewAssigned):
                 changes["assignedTo"] = new(null, Get("assignedTo"));
+                AddIfPresent(changes, "notes", Get("notes"));
                 break;
             case nameof(ReviewReassigned):
                 changes["assignedTo"] = new(NullIfEmpty(Get("previousReviewer")), Get("newReviewer"));
+                AddIfPresent(changes, "reason", Get("reason"));
+                AddIfPresent(changes, "notes", Get("notes"));
                 break;
             case nameof(ReviewLocked):
                 changes["lockOwner"] = new(null, e.UserId?.ToString());
                 break;
             case nameof(ReviewUnlocked):
                 changes["lockOwner"] = new(Get("previousOwner"), null);
+                AddIfPresent(changes, "reason", Get("reason"));
                 break;
             case nameof(ReviewApprovalOverridden):
                 changes["overrideReason"] = new(null, Get("reason"));
@@ -126,5 +134,67 @@ public sealed class GetReviewAuditQueryHandler : IRequestHandler<GetReviewAuditQ
             new ReviewAuditActorDto(e.UserId, Get(ReviewAuditMapper.ActorNameKey), Get(ReviewAuditMapper.ActorRoleKey)),
             fieldChanges, changes, new ReviewAuditContextDto(Get(ReviewAuditMapper.CorrelationKey), Get(ReviewAuditMapper.IpAddressKey)),
             e.Metadata, e.Signature, e.SignatureKeyId);
+    }
+
+    private static void AddIfPresent(Dictionary<string, ReviewAuditChangeDto> changes, string key, string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            changes[key] = new(null, value);
+        }
+    }
+
+    /// <summary>
+    /// Adds readable names next to the user ids in assignment and lock changes ("assignedToName", "lockOwnerName"),
+    /// looking each user up once per page. The ids are kept unchanged.
+    /// </summary>
+    public static async Task<IReadOnlyList<ReviewAuditEntryDto>> WithPeopleNamesAsync(
+        IReadOnlyList<ReviewAuditEntryDto> entries, Guid tenantId, ITenantUserRepository? users, CancellationToken cancellationToken)
+    {
+        if (users is null)
+        {
+            return entries;
+        }
+
+        var names = new Dictionary<string, string?>();
+        async Task<string?> NameOf(string? id)
+        {
+            if (id is null || !Guid.TryParse(id, out var userId))
+            {
+                return null;
+            }
+
+            if (!names.TryGetValue(id, out var name))
+            {
+                // History keeps the name even if the user was later deleted.
+                name = (await users.GetAsync(tenantId, userId, cancellationToken))?.Name;
+                names[id] = name;
+            }
+
+            return name;
+        }
+
+        var result = new List<ReviewAuditEntryDto>(entries.Count);
+        foreach (var entry in entries)
+        {
+            Dictionary<string, ReviewAuditChangeDto>? extra = null;
+            foreach (var (key, nameKey) in new[] { ("assignedTo", "assignedToName"), ("lockOwner", "lockOwnerName") })
+            {
+                if (entry.Changes.TryGetValue(key, out var change))
+                {
+                    var before = await NameOf(change.Before);
+                    var after = await NameOf(change.After);
+                    if (before is not null || after is not null)
+                    {
+                        extra ??= new Dictionary<string, ReviewAuditChangeDto>(entry.Changes);
+                        extra[nameKey] = new(before, after);
+                    }
+                }
+            }
+
+            result.Add(extra is null ? entry : entry with { Changes = extra });
+        }
+
+        return result;
     }
 }

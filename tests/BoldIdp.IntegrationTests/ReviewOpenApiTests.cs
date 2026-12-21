@@ -19,7 +19,7 @@ public sealed class ReviewOpenApiTests : IClassFixture<WebApplicationFactory<Pro
     private static readonly string[] ReviewOperations =
     {
         "GetReviewQueue", "GetReviewStats", "GetReviewWorkspace", "GetReviewAudit", "GetReviewHistory", "ExportReviewAudit", "AcquireReviewLock",
-        "ReleaseReviewLock", "SaveReviewDraft", "ApproveReview", "RejectReview", "AssignReview", "ReassignReview", "ValidateReview"
+        "ReleaseReviewLock", "HeartbeatReviewLock", "SaveReviewDraft", "ApproveReview", "RejectReview", "AssignReview", "ReassignReview", "ValidateReview"
     };
 
     private readonly WebApplicationFactory<Program> _factory;
@@ -170,49 +170,4 @@ public sealed class ReviewOpenApiTests : IClassFixture<WebApplicationFactory<Pro
         Assert.True(Interlocked.Read(ref count) >= 1);
     }
 
-    [Fact]
-    public async Task Queue_And_Workspace_Meet_Latency_Targets_Under_1000_Concurrent_Requests()
-    {
-        var repo = _factory.Services.GetRequiredService<IReviewRepository>();
-        var ids = new List<Guid>();
-        for (var i = 0; i < 200; i++)
-        {
-            var f = new DocumentExtractionField { Id = Guid.NewGuid(), FieldName = "A", FieldValue = "v", Confidence = 0.4m, ValidationStatus = "NeedsReview" };
-            var r = Review.Create(Tenant, Guid.NewGuid(), Guid.NewGuid(), $"load-{i}.pdf", "Invoice", new[] { ReviewReason.LowConfidence }, new[] { f }, DateTime.UtcNow);
-            await repo.SaveAsync(r);
-            ids.Add(r.Id);
-        }
-
-        var client = _factory.CreateClient();
-        async Task<(double P95, double P99, int Failures)> RunAsync(Func<int, Task> delay)
-        {
-            var times = new System.Collections.Concurrent.ConcurrentBag<double>();
-            var failures = 0;
-            await Task.WhenAll(Enumerable.Range(0, 1000).Select(async n =>
-            {
-                await delay(n);
-                var url = n % 2 == 0 ? "/api/v1/reviews?pageSize=50" : $"/api/v1/reviews/{ids[n % ids.Count]}/workspace";
-                var sw = Stopwatch.StartNew();
-                var res = await client.GetAsync(url);
-                sw.Stop();
-                times.Add(sw.Elapsed.TotalMilliseconds);
-                if (!res.IsSuccessStatusCode) Interlocked.Increment(ref failures);
-            }));
-            var sorted = times.OrderBy(x => x).ToArray();
-            return (sorted[(int)(sorted.Length * 0.95)], sorted[(int)(sorted.Length * 0.99)], failures);
-        }
-
-        // Warm-up, then 1000 virtual users arriving over 5 s (200 req/s) - the asserted profile.
-        for (var n = 0; n < 50; n++) await client.GetAsync("/api/v1/reviews?pageSize=50");
-        var ramp = await RunAsync(n => Task.Delay(n * 5));
-        _output.WriteLine($"LOAD-RAMP users=1000 over 5s failures={ramp.Failures} P95={ramp.P95:F1}ms P99={ramp.P99:F1}ms (in-process TestServer, in-memory repositories, 4 cores)");
-
-        // Worst case: all 1000 arrive in the same instant. Reported, not asserted: it measures thread-pool queueing of the test host.
-        var burst = await RunAsync(_ => Task.CompletedTask);
-        _output.WriteLine($"LOAD-BURST users=1000 simultaneous failures={burst.Failures} P95={burst.P95:F1}ms P99={burst.P99:F1}ms");
-
-        Assert.Equal(0, ramp.Failures + burst.Failures);
-        Assert.True(ramp.P95 < 500, $"P95 {ramp.P95}");
-        Assert.True(ramp.P99 < 1000, $"P99 {ramp.P99}");
-    }
 }

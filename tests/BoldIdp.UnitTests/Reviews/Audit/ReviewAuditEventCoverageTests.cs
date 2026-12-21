@@ -96,5 +96,5 @@ public class ReviewAuditEventCoverageTests
 
     [Fact]
     public void ReviewRejected_Is_Audited() =>
-        Assert.Equal("bad scan", Check(new ReviewRejected(Rid, Tenant, UserA, "bad scan", true, "n", Now), "ReviewRejected", UserA).Metadata["reason"]);
+        Assert.Equal("bad scan", Check(new ReviewRejected(Rid, Tenant, UserA, "bad scan", "n", Now), "ReviewRejected", UserA).Metadata["reason"]);
 }
