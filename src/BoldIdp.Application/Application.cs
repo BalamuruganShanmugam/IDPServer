@@ -65,6 +65,7 @@ public static class DependencyInjection
         services.AddOptions<BoldIdp.Application.Reviews.Audit.AuditRetentionOptions>().BindConfiguration(BoldIdp.Application.Reviews.Audit.AuditRetentionOptions.SectionName).ValidateOnStart();
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Reviews.Audit.AuditRetentionOptions>, BoldIdp.Application.Reviews.Audit.AuditRetentionOptionsValidator>();
         services.AddOptions<BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions>().BindConfiguration(BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions>, BoldIdp.Application.Reviews.Audit.AuditIntegrityDerivedKey>();
         services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions>, BoldIdp.Application.Reviews.Audit.AuditIntegrityOptionsValidator>();
         services.AddOptions<BoldIdp.Application.MetadataBackfillOptions>().BindConfiguration(BoldIdp.Application.MetadataBackfillOptions.SectionName).ValidateOnStart();
         services.AddSingleton<BoldIdp.Application.Reviews.Audit.IAuditRetentionPolicy, BoldIdp.Application.Reviews.Audit.AuditRetentionPolicy>();

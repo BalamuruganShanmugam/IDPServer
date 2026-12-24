@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Gate: 06-image-smoke (outer lane, runs after 05-docker-build)
 #
-# Starts bold-idp-server:harness with the in-memory database, local storage and an
-# ephemeral audit key (Production refuses to start without an audit key; no real
-# key goes into this script), then requires /health/live and /health/ready to return 200.
+# Starts bold-idp-server:harness with the in-memory database, local storage and a
+# random encryption key made for this run (Production refuses to start without one;
+# the audit key is derived from it), then requires /health/live and /health/ready to return 200.
 # The runtime image has no curl, so the requests go through a published host port.
 #
 # Exit 0 = pass. Exit 1 = fail. Exit 127 = docker or curl not installed (NOT RUN).
@@ -27,7 +27,7 @@ trap cleanup EXIT
 
 if ! docker run -d --name "$NAME" -p 127.0.0.1::8080 \
      -e Database__Provider=InMemory -e Storage__Provider=Local \
-     -e Audit__Integrity__AllowEphemeralKey=true "$IMAGE" >/dev/null; then
+     -e Integrations__SecretEncryptionKey="$(head -c 32 /dev/urandom | base64)" "$IMAGE" >/dev/null; then
   echo "FAIL: the container did not start." >&2
   exit 1
 fi

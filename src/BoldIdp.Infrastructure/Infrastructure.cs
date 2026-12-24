@@ -22,15 +22,6 @@ using Syncfusion.SmartDataExtractor;
 
 namespace BoldIdp.Infrastructure;
 
-public sealed class StorageOptions
-{
-    public bool UseBlobStorage { get; init; }
-
-    public string BlobContainerName { get; init; } = "boldidp-documents";
-
-    public string RootPath { get; init; } = Path.Combine("storage", "documents");
-}
-
 /// <summary>
 /// Where Bold IDP keeps its own data. Bound to the <c>Database</c> section.
 /// Docker example: <c>Database__Provider=PostgreSql</c>, <c>Database__ConnectionString=Host=db;Database=boldidp;...</c>.
@@ -60,13 +51,6 @@ public sealed class DatabaseOptions
     public bool ApplyMigrationsOnStartup { get; init; } = true;
 }
 
-public sealed class QueueOptions
-{
-    public bool UseQueue { get; init; }
-
-    public string QueueName { get; init; } = "boldidp-processing";
-}
-
 public static class DependencyInjection
 {
     /// <summary>REST destinations stay at the configured address: a redirect is reported as an error (0001).</summary>
@@ -74,10 +58,8 @@ public static class DependencyInjection
 
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<StorageOptions>(configuration.GetSection("Storage"));
         services.Configure<Bold.IDP.Infrastructure.Options.StorageOptions>(configuration.GetSection("Storage"));
         services.Configure<DatabaseOptions>(configuration.GetSection("Database"));
-        services.Configure<QueueOptions>(configuration.GetSection("Queue"));
 
         // Repositories stay the in-process working set; when Database:Provider is PostgreSql or SqlServer each one is
         // restored from the database at first use and changes are written back (see Persistence/).

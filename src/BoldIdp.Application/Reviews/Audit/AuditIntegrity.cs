@@ -7,12 +7,14 @@ namespace BoldIdp.Application.Reviews.Audit;
 
 /// <summary>
 /// HMAC integrity configuration (S-004R §8.4). Keys come from configuration / environment only
-/// (<c>Audit__Integrity__Keys__{keyId}</c>, base64, at least 32 bytes); there is no built-in key.
+/// (<c>Audit__Integrity__Keys__{keyId}</c>, base64, at least 32 bytes) or, when none is set, from <see cref="AuditIntegrityDerivedKey"/>;
+/// there is no built-in key.
 /// </summary>
 public sealed class AuditIntegrityOptions
 {
     public const string SectionName = "Audit:Integrity";
     public const int MinKeyBytes = 32;
+    internal const string NoKeyMessage = "No audit integrity key is available. Set Integrations:SecretEncryptionKey to a base64-encoded key of at least 32 bytes, or set Audit:Integrity:Keys and Audit:Integrity:ActiveKeyId.";
 
     /// <summary>Key identifier used for new signatures.</summary>
     public string? ActiveKeyId { get; set; }
@@ -35,7 +37,7 @@ public sealed class AuditIntegrityOptionsValidator : IValidateOptions<AuditInteg
         {
             if (!options.AllowEphemeralKey)
             {
-                errors.Add("No audit integrity key is configured. Set Audit:Integrity:Keys and Audit:Integrity:ActiveKeyId.");
+                errors.Add(AuditIntegrityOptions.NoKeyMessage);
             }
 
             return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
@@ -130,7 +132,7 @@ public sealed class AuditIntegrityService : IAuditIntegrityService
         {
             if (!o.AllowEphemeralKey)
             {
-                throw new InvalidOperationException("No audit integrity key is configured. Set Audit:Integrity:Keys and Audit:Integrity:ActiveKeyId.");
+                throw new InvalidOperationException(AuditIntegrityOptions.NoKeyMessage);
             }
 
             _keys["ephemeral"] = RandomNumberGenerator.GetBytes(AuditIntegrityOptions.MinKeyBytes);

@@ -89,8 +89,8 @@ With a database the job table is the queue: a job is claimed with a 10 minute le
 | Setting | If missing |
 |---|---|
 | `Database:Provider`, `Database:ConnectionString` | data lives in memory |
-| `Audit:Integrity:Keys` and `ActiveKeyId` (base64, 32 bytes or more) | start-up fails |
-| `Integrations:SecretEncryptionKey` | start-up or the first use of secrets fails; `deploy/DEPLOYMENT.md` still says a development key is used |
+| `Audit:Integrity:Keys` and `ActiveKeyId` (base64, 32 bytes or more), optional | when neither is set, the key is derived from `Integrations:SecretEncryptionKey` (HKDF-SHA256, id `derived-<fingerprint>`); start-up fails when that is not base64 of 32 bytes or more, or when only one of the two is set |
+| `Integrations:SecretEncryptionKey` | start-up fails. Covers Environment Variables and the AI key only; intake secrets use the Data Protection key ring below |
 | `Identity:BootstrapAdmin` | nobody can sign in to an empty database |
 | `Identity:InvitationBaseUrl` | links point to `http://localhost:5173` |
 | `Email:Host`, `Email:FromAddress` | no mail is sent; links are only written to the log |
@@ -113,7 +113,7 @@ Health: `/health/live`, `/health/ready` (text), `/health/details` (JSON per chec
 
 - AC-1 An endpoint without `[AllowAnonymous]` answers 401 without a session.
 - AC-2 Outside development no exception text reaches the caller.
-- AC-3 Start-up fails without an audit key unless `AllowEphemeralKey` is true; that setting is honoured only in the Development environment.
+- AC-3 Start-up fails when no audit key is configured and none can be derived from `Integrations:SecretEncryptionKey`, unless `AllowEphemeralKey` is true; that setting is honoured only in the Development environment.
 
 Tests: `tests/BoldIdp.IntegrationTests/` (`ApiSmokeTests`, `CorsTests`, `Phase4HealthApiTests`), `tests/BoldIdp.ArchitectureTests/`.
 
@@ -122,3 +122,5 @@ Tests: `tests/BoldIdp.IntegrationTests/` (`ApiSmokeTests`, `CorsTests`, `Phase4H
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
+| 2026-12-24 | not assigned | not assigned | feature | Audit key derived from `Integrations:SecretEncryptionKey` when no audit key is configured; configured keys unchanged. `AuditIntegrityDerivedKeyTests`, `EncryptionKeyStartupTests` | 8, AC-3 |
+| 2026-12-24 | not assigned | not assigned | feature | Removed the settings nothing read: `Queue:*`, `Storage:UseBlobStorage`, `Storage:BlobContainerName`. Deployment guides corrected (key ring, client secrets, source storage, web app licence) | 8 |

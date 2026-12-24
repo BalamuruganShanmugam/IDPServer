@@ -108,7 +108,7 @@ Default statuses are NeedsReview and InReview. Filters: `status`, `reason`, `ass
 
 ## 11. Audit
 
-Entries are append-only and signed with HMAC (`Audit:Integrity`). Exporting a trail with an invalid entry fails with 500. Keep retired keys, or old entries no longer verify. Retention: `Audit:Retention:RetentionYears` (7).
+Entries are append-only and signed with HMAC (`Audit:Integrity`; when no key is configured, a key derived from `Integrations:SecretEncryptionKey`). Exporting a trail with an invalid entry fails with 500. Keep retired keys, or old entries no longer verify. Retention: `Audit:Retention:RetentionYears` (7).
 
 ## 12. Legacy review API
 
@@ -131,3 +131,4 @@ Tests: `Review*ApiTests`, `RuleBasedApprovalApiTests`, `ValidationReviewRoutingT
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
 | 2026-12-23 | 0001 | 0001 | feature | Values filled by AI need a person before approval, also in open reviews; no automatic approval with them; `filledByAi`; the older approve address uses the normal approval. `AiValueConfirmationTests`, `AiValueConfirmationApiTests`, `OlderApproveAddressTests`, `AutoApprovalEvaluatorTests` | 4, 12 |
+| 2026-12-24 | not assigned | not assigned | feature | Audit key derived from `Integrations:SecretEncryptionKey` when no audit key is configured; configured keys unchanged. `AuditIntegrityDerivedKeyTests`, `EncryptionKeyStartupTests` | 11 |

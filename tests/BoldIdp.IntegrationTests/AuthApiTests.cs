@@ -281,7 +281,8 @@ public sealed class AuthApiTests : IClassFixture<WebApplicationFactory<Program>>
             b.UseEnvironment("Staging");
             b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Integrations:SecretEncryptionKey"] = Convert.ToBase64String(new byte[32]),
+                // Plain text: enough for the encryption setting, but no audit key is derived from it.
+                ["Integrations:SecretEncryptionKey"] = "a plain text password",
                 ["Audit:Integrity:AllowEphemeralKey"] = "true",
             }));
         });

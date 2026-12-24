@@ -11,8 +11,8 @@ Everything is in `C:\BoldIDP`:
 | `server` | the server | yes, except `appsettings.Production.json` |
 | `web` | the web app | yes |
 | `nginx` | nginx | no |
-| `config` | start script and certificate | no |
-| `data` | documents, keys, email state | **never: back it up** |
+| `config` | start script, certificate and web app settings (`config.js`) | no |
+| `data` | documents, keys, SFTP and Email sources | **never: back it up** |
 | `logs` | server log | no |
 
 ## 1. Build the packages (on a build computer, once per version)
@@ -28,8 +28,6 @@ Copy-Item deploy\Set-ManualReview.ps1 $out\config
 
 cd <bold-idp>
 npm ci
-$env:VITE_BOLD_IDP_API_BASE_URL = ''
-$env:VITE_BOLD_IDP_PDF_VIEWER_RESOURCE_URL = 'https://cdn.syncfusion.com/ej2/35.1.37/dist/ej2-pdfviewer-lib'
 npx vite build --outDir $out\web --emptyOutDir
 ```
 
@@ -53,16 +51,18 @@ The server package contains .NET, so the pilot computer does not need it.
    port in `appsettings.Production.json` (`Urls`) and in both `proxy_pass` lines of `nginx.conf`.
 
 ## 3. Settings
-Copy `config\appsettings.Production.template.json` to `server\appsettings.Production.json` and replace every `<...>`. Run this twice for the two keys:
+Copy `config\appsettings.Production.template.json` to `server\appsettings.Production.json` and replace every `<...>`. Run this once for the key:
 
 ```powershell
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
 ```
 
-Keep a copy of both keys in a safe place, apart from the backups. Without key 1 the server does not start; if it changes, saved secrets must be
-entered again.
+Keep a copy of the key in a safe place, apart from the backups. Without it the server does not start; if it changes, saved secrets must be
+entered again and older audit entries no longer verify. An `appsettings.Production.json` that already has an `Audit` section must keep it.
 
-**The Syncfusion licence key is required.** Without it the words "Created with a trial version of Syncfusion ..." are written into the values read
+**The Syncfusion licence key is required, in two places:** `Syncfusion.LicenseKey` in `appsettings.Production.json` for the server, and
+`config\config.js` for the web app. Browsers can read `config.js`, so put nothing else in it. Without the web app's key the pages can show a licence
+message. Without the server's key the words "Created with a trial version of Syncfusion ..." are written into the values read
 from documents, for example `+25,000.00 Syncfusion`.
 
 ## 4. Start
@@ -109,7 +109,7 @@ if the documents may be sent there. The server needs access to the provider's ad
 
 To turn AI off, clear "Use AI when the rules are unsure" and save. Documents are then read by the rules only.
 
-The browsers need access to `cdn.syncfusion.com` (document viewer), `fonts.googleapis.com` and `fonts.gstatic.com` (fonts). The document viewer also
+The browsers need access to `fonts.googleapis.com` and `fonts.gstatic.com` (fonts). The document viewer also
 sends usage data to `*.applicationinsights.azure.com`; this address can be blocked.
 
 ## Update, stop and backup
@@ -120,4 +120,4 @@ sends usage data to `*.applicationinsights.azure.com`; this address can be block
   ```
 - **Start:** `Start-ScheduledTask 'BoldIDP Server'; Start-ScheduledTask 'BoldIDP Web'`
 - **Update:** stop, make a backup, replace `server` (keep `appsettings.Production.json`) and `web`, then start.
-- **Backup:** stop the server, then back up the database (`pg_dump -Fc`), `data`, and the two keys. See "Backup and restore" in `../DEPLOYMENT.md`.
+- **Backup:** stop the server, then back up the database (`pg_dump -Fc`), `data`, and the key (also the audit key, if the settings have an `Audit` section). See "Backup and restore" in `../DEPLOYMENT.md`.

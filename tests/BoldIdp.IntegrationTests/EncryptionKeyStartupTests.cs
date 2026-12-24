@@ -31,6 +31,18 @@ public sealed class EncryptionKeyStartupTests
         Assert.Contains("Integrations:SecretEncryptionKey is not set", error.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task In_production_the_encryption_key_is_the_only_key_needed()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Production");
+            b.UseSetting("Integrations:SecretEncryptionKey", Key(40));
+        });
+
+        Assert.True((await factory.CreateClient().GetAsync("/health/live")).IsSuccessStatusCode);
+    }
+
     [Theory]
     [InlineData("Production")]
     [InlineData("Development")]

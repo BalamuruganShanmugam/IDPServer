@@ -3,6 +3,7 @@ using BoldIdp.Application;
 using BoldIdp.Application.Documents;
 using BoldIdp.Domain;
 using BoldIdp.Infrastructure;
+using Bold.IDP.Infrastructure.Options;
 using Bold.IDP.Application.Abstractions.Queue;
 using Bold.IDP.Application.Abstractions.Storage;
 using MediatR;
@@ -37,9 +38,7 @@ public sealed class ProcessingPipelineIntegrationTests : IDisposable
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Storage:RootPath"] = _storageRoot,
-                ["Storage:UseBlobStorage"] = "false",
-                ["Database:UsePostgreSql"] = "false",
-                ["Queue:UseQueue"] = "false"
+                ["Database:UsePostgreSql"] = "false"
             })
             .Build();
 

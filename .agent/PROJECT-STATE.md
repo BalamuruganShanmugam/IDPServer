@@ -45,7 +45,7 @@ Removed so the gates pass. Each covered behaviour that is no longer tested; rest
 
 ## Docker debt
 
-- `GATE-DOCKER`: `05-docker-build` and `06-image-smoke` are NOT RUN here (no Docker in the sandbox). The smoke script needs `Audit__Integrity__AllowEphemeralKey=true`, because Production refuses to start without an audit key.
+- `GATE-DOCKER`: `05-docker-build` and `06-image-smoke` are NOT RUN here (no Docker in the sandbox). The smoke script makes a random `Integrations__SecretEncryptionKey` for each run, because Production refuses to start without one.
 
 ## Blockers
 
