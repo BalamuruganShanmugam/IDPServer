@@ -80,7 +80,8 @@ key vault. Optional keys:
 | `EmailIntake:Storage:Mode` | `File` in Live, `Memory` in Fake | Where sources and sign-ins are kept |
 | `EmailIntake:Storage:Path` | `%LOCALAPPDATA%\BoldIdp\email-intake` | Folder for `sources.json`, `connections.json` and the `keys` folder |
 | `EmailIntake:TickSeconds` | `30` | How often the scheduler looks for due sources |
-| `Cors:AllowedOrigins` | dev ports | The client origin must be listed, or sign-in is refused |
+| `App:PublicUrl` | `http://localhost:5173` in development | Address of the web app. Sign-in is allowed from it, and it is the redirect address when `EmailIntake:OAuth:RedirectBaseUrl` is empty |
+| `Cors:AllowedOrigins` | dev ports | Further client origins that may sign in |
 
 The client needs no secrets. It reads `GET /api/v1/email-sources/settings` and shows real sign-in buttons in Live mode.
 
@@ -122,7 +123,7 @@ The checks run inside the API process, not in the browser. The process must stay
 | "needs permission to read and change mail" | The Gmail or Mail.ReadWrite permission was unticked; sign in again and allow it |
 | Google sources need sign-in every week | Consent screen is External in Testing; use Internal or complete verification |
 | "No permission ... Shared mailboxes need Full Access" | Grant the signed-in user Full Access to the shared mailbox |
-| "This client origin is not allowed" | Add the client URL to `Cors:AllowedOrigins` |
+| "This client origin is not allowed" | Set `App:PublicUrl` to the client URL, or add it to `Cors:AllowedOrigins` |
 | Checks stop after a while on IIS | See section 7 |
 
 ## 10. IMAP sources (Outlook or Gmail over IMAP)

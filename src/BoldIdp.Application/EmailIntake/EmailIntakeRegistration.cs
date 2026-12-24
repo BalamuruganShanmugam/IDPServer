@@ -127,6 +127,7 @@ public static class EmailIntakeApplicationRegistration
     public static IServiceCollection AddEmailIntakeApplication(this IServiceCollection services)
     {
         services.AddOptions<EmailIntakeOptions>().BindConfiguration(EmailIntakeOptions.SectionName);
+        services.AddSingleton<IPostConfigureOptions<EmailIntakeOptions>, PublicUrlDefaults>();
         services.AddSingleton<MailboxConnectorResolver>();
         services.AddSingleton<IEmailDocumentIngestor, MediatorEmailDocumentIngestor>();
         services.AddScoped<EmailSourceService>();

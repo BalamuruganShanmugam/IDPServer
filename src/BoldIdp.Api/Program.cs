@@ -55,11 +55,7 @@ builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<IViewerContextResolver, ViewerContextResolver>();
 
-var corsOrigins = (builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>())
-    .Select(o => o.Trim().TrimEnd('/'))
-    .Where(o => o.Length > 0)
-    .Distinct(StringComparer.OrdinalIgnoreCase)
-    .ToArray();
+var corsOrigins = PublicUrl.AllowedOrigins(builder.Configuration);
 if (corsOrigins.Any(o => o.Contains('*')))
 {
     throw new InvalidOperationException("Cors:AllowedOrigins must list explicit origins; wildcards are not permitted.");
@@ -234,6 +230,14 @@ else
 {
     emailLogger.LogWarning("Email sending is off: Email:Host and Email:FromAddress must both be set (environment {Environment}). Invitation and reset links are only written to this log.",
         app.Environment.EnvironmentName);
+}
+
+// Only a warning: uploads and processing work without it.
+if (PublicUrl.Get(app.Configuration) is null)
+{
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("PublicUrlStartup").LogWarning(
+        "App:PublicUrl is missing or is not a full address such as https://idp.company.com. Invitation and password reset links point to {Fallback}, and Microsoft or Google mailbox sign-in may be refused.",
+        BoldIdp.Application.Identity.IdentitySettings.DefaultInvitationBaseUrl);
 }
 
 app.UseSerilogRequestLogging();

@@ -67,7 +67,7 @@ A new installation has no other way to sign in, so set all three for the first s
 ## Web app address and email
 | Variable | Notes |
 |---|---|
-| `Identity__InvitationBaseUrl` | Public address of the web app, for example `https://idp.company.com`. The server uses it in invitation and password-reset links. If it is empty, the links point to `http://localhost:5173`. **Set it.** |
+| `App__PublicUrl` | The address people use to open Bold IDP, for example `https://idp.company.com`. Used for invitation and password-reset links and for Microsoft or Google mailbox sign-in. The server starts without it and logs a warning, but those links then point to `http://localhost:5173` and mailbox sign-in is refused. **Set it.** |
 | `Email__Host`, `Email__Port` (587), `Email__EnableSsl` (true) | SMTP server for invitation and password-reset emails. If `Email__Host` is empty, no email is sent and the links are written to the log. |
 | `Email__Username`, `Email__Password` | SMTP sign-in, if your server needs one. |
 | `Email__FromAddress`, `Email__FromName` (`Bold IDP`) | Sender of those emails. |
@@ -75,7 +75,7 @@ A new installation has no other way to sign in, so set all three for the first s
 ## Cross-origin access
 | Variable | Notes |
 |---|---|
-| `Cors__AllowedOrigins__0` | Address of the web app. Needed if the browser calls the API on a different address, and always for Microsoft or Google mailbox sign-in, which is refused for an address that is not listed. Otherwise the usual setup does not need it, because the web app image forwards `/api`. |
+| `Cors__AllowedOrigins__0` | A further web app address. `App__PublicUrl` is always allowed, so the usual setup does not need this. |
 
 ## Document sources
 SFTP and Email sources are **not** saved in the database. By default they are kept in memory and are **lost on every restart**, also with PostgreSQL
@@ -93,13 +93,13 @@ or SQL Server. Set the first three variables when you use SFTP, Email or REST AP
 | `Rest__AllowedPrivateServers__0` | The same, for REST destinations. |
 
 ## Mailbox sources
-Email sources use a simulated mailbox until you turn on real mailboxes. Sign-in with Microsoft or Google needs `Live`, the redirect address, both the
-client ID **and** the client secret of that provider, and the web app's address in `Cors__AllowedOrigins__0`. IMAP needs only `Live`.
+Email sources use a simulated mailbox until you turn on real mailboxes. Sign-in with Microsoft or Google needs `Live`, `App__PublicUrl`, and both the
+client ID **and** the client secret of that provider. IMAP needs only `Live`.
 
 | Variable | Notes |
 |---|---|
 | `EmailIntake__ConnectorMode` | `Fake` (default) simulates mailboxes. Set `Live` to connect to Microsoft 365, Gmail or IMAP. |
-| `EmailIntake__OAuth__RedirectBaseUrl` | Public address of the API, for example `https://idp.company.com`. Register `<this address>/api/v1/email-sources/oauth/<provider>/callback` as the redirect address in Microsoft Entra or Google Cloud. |
+| `EmailIntake__OAuth__RedirectBaseUrl` | Only when the API has another public address than the web app. Default: `App__PublicUrl`. Register `<that address>/api/v1/email-sources/oauth/<provider>/callback` (provider: `microsoft` or `google`) as the redirect address in Microsoft Entra or Google Cloud. |
 | `EmailIntake__OAuth__Microsoft__ClientId` | Application (client) ID from Microsoft Entra. |
 | `EmailIntake__OAuth__Microsoft__ClientSecret` | Client secret (its value, not its ID) of that application. |
 | `EmailIntake__OAuth__Microsoft__Tenant` | `organizations` (default), or your tenant ID. |
@@ -121,7 +121,7 @@ docker run -d --name api -p 8080:8080 \
   -e EmailIntake__Storage__Mode=File \
   -e EmailIntake__Storage__Path=/var/lib/boldidp/email \
   -e ApiIntake__DataProtectionKeysPath=/var/lib/boldidp/keys \
-  -e "Identity__InvitationBaseUrl=https://<web app address>" \
+  -e "App__PublicUrl=https://<web app address>" \
   -e "Identity__BootstrapAdmin__Name=Administrator" \
   -e "Identity__BootstrapAdmin__Email=<your email>" \
   -e "Identity__BootstrapAdmin__Password=<first password>" \

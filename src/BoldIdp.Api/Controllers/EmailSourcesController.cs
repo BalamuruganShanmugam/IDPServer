@@ -46,8 +46,7 @@ public sealed class EmailSourcesController : ControllerBase
     {
         try
         {
-            var allowed = (_configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>()).Select(o => o.Trim().TrimEnd('/')).ToArray();
-            return Ok(_oauth.Start(provider, request.ClientOrigin, allowed));
+            return Ok(_oauth.Start(provider, request.ClientOrigin, BoldIdp.Application.PublicUrl.AllowedOrigins(_configuration)));
         }
         catch (OAuthSignInException ex)
         {

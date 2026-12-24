@@ -91,7 +91,7 @@ Set secrets with user-secrets in development and as environment variables (`__` 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `Identity:AllowPlaceholderAuthentication` | `false` (`true` in `appsettings.Development.json`) | Development only; ignored in every other environment. Requests without a bearer token use the development `X-User-*` test identity. |
-| `Identity:InvitationBaseUrl` | `""` (`http://localhost:5173` in Development) | Client address used in invitation and reset links. |
+| `App:PublicUrl` (was `Identity:InvitationBaseUrl`) | `""` (`http://localhost:5173` in Development) | Client address used in invitation and reset links. |
 | `Identity:BootstrapAdmin:Name` / `Email` / `Password` | empty | First administrator, created only when no user exists. |
 | `Email:Host` / `Port` / `EnableSsl` | `""` / `587` / `true` | SMTP server. Empty host = no email; links go to the log. |
 | `Email:Username` / `Password` | empty | SMTP sign-in (set as a secret). |

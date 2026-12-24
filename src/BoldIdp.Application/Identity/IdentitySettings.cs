@@ -9,6 +9,7 @@ public sealed class IdentitySettings
     /// <summary>Development only: ignored in every other environment, so it cannot be switched on in production.</summary>
     public bool AllowPlaceholderAuthentication { get; set; }
 
+    /// <summary>Set from App:PublicUrl by <see cref="PublicUrlDefaults"/>.</summary>
     public string InvitationBaseUrl { get; set; } = string.Empty;
 
     public BootstrapAdminSettings BootstrapAdmin { get; set; } = new();
