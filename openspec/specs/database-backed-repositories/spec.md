@@ -53,7 +53,6 @@ table at startup is removed as a read source.
 5. **Test the upgrade, not only a fresh install:** start the new build against a database written by the previous release.
 
 ## Remaining in memory (by design, not persisted)
-- Email, folder and SFTP sources, mailbox sign-ins and import ledgers: files when `EmailIntake` runs in Live mode or `EmailIntake:Storage:Mode` is File, otherwise memory. The database is not used for them (SG-05).
 - Source activity, email polling state and the OAuth sign-in state.
 - Users, sessions and admin audit events are stored in the database since 273473 S-9; they stay in memory only when `Database:Provider` is InMemory.
 - Connector credentials (`InMemoryConnectorCredentialProvider`): used only by a package's own API mapping. Destinations take secrets from encrypted environment variables (`bold_environment_variables`).
@@ -66,3 +65,4 @@ table at startup is removed as a read source.
 |---|---|---|---|---|---|
 | 2026-12-14 | TASK-0002 | ADO 273473 | feature | Migrated to leaf-v3 header and added implementation log | Header, Implementation Log |
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | Current migrations, stores that are still files or memory, and connector credentials corrected. Checked against the code at 6f0fd84. Tests NOT RUN | Migrations, Remaining in memory |
+| 2026-12-24 | not assigned | not assigned | feature | Email, folder and SFTP sources, mailbox sign-ins and import ledgers are stored in the database (no migration); file storage and `EmailIntake:Storage:*` removed; one poll per source across instances (closes SG-05). Tests NOT RUN | Remaining in memory |

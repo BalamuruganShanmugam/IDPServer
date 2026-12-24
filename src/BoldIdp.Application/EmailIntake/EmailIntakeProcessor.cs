@@ -264,8 +264,6 @@ public sealed class EmailIntakeOptions
     /// <summary>"Fake" (simulated mailboxes, default) or "Live" (real Microsoft 365, Gmail and IMAP sign-in).</summary>
     public string ConnectorMode { get; set; } = FakeMode;
 
-    public EmailIntakeStorageOptions Storage { get; set; } = new();
-
     public EmailIntakeOAuthOptions OAuth { get; set; } = new();
 
     public EmailIntakeImapOptions Imap { get; set; } = new();
@@ -280,15 +278,6 @@ public sealed class EmailIntakeImapOptions
     /// Loopback and link-local addresses are always refused. Off by default so the Test connection action cannot probe the internal network.
     /// </summary>
     public bool AllowPrivateHosts { get; set; }
-}
-
-public sealed class EmailIntakeStorageOptions
-{
-    /// <summary>"File" or "Memory". Empty means File in Live mode and Memory in Fake mode.</summary>
-    public string? Mode { get; set; }
-
-    /// <summary>Folder for sources, connections and the Data Protection key ring. Empty means %LOCALAPPDATA%/BoldIdp/email-intake.</summary>
-    public string? Path { get; set; }
 }
 
 public sealed class EmailIntakeOAuthOptions
@@ -383,8 +372,9 @@ public sealed class EmailIntakeScheduler
             _logger.LogWarning(ex, "Cleaning up unused mailbox sign-ins failed; polling continues.");
         }
 
-        foreach (var source in await _sources.ListAllAsync(cancellationToken))
+        foreach (var listed in await _sources.ListAllAsync(cancellationToken))
         {
+            var source = listed;
             if (!source.IsDue(now))
             {
                 continue;
@@ -398,6 +388,13 @@ public sealed class EmailIntakeScheduler
 
             try
             {
+                // Read again under the lock: another server may have finished this poll, or the source may have been changed or deleted.
+                if (await _sources.GetAsync(source.TenantId, source.Id, cancellationToken) is not { } current || !current.IsDue(now))
+                {
+                    continue;
+                }
+
+                source = current;
                 await _processor.RunAsync(source, cancellationToken);
                 polled++;
             }

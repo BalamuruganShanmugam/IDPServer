@@ -114,7 +114,7 @@ public sealed record FolderSourceSettings(
     int PollIntervalMinutes,
     bool Enabled);
 
-/// <summary>Stored form of a watched folder (file store).</summary>
+/// <summary>Stored form of a watched folder (database).</summary>
 public sealed record FolderSourceSnapshot(
     Guid Id,
     Guid TenantId,

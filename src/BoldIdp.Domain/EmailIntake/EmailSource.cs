@@ -23,7 +23,7 @@ public sealed record EmailSourceSettings(
     string? ImapHost = null,
     int ImapPort = EmailIntakeRules.DefaultImapPort);
 
-/// <summary>Stored form of an email source (file store). Holds no credentials; tokens live with the mailbox connection.</summary>
+/// <summary>Stored form of an email source (database). Holds no credentials; tokens live with the mailbox connection.</summary>
 public sealed record EmailSourceSnapshot(
     Guid Id,
     Guid TenantId,

@@ -78,13 +78,11 @@ A new installation has no other way to sign in, so set all three for the first s
 | `Cors__AllowedOrigins__0` | A further web app address. `App__PublicUrl` is always allowed, so the usual setup does not need this. |
 
 ## Document sources
-SFTP and Email sources are **not** saved in the database. By default they are kept in memory and are **lost on every restart**, also with PostgreSQL
-or SQL Server. Set the first three variables when you use SFTP, Email or REST API sources, with both folders on a mounted volume (see "Example").
+SFTP and Email sources, mailbox sign-ins and the lists of imported files are saved in the database. With `Database__Provider=InMemory` they are lost on
+every restart, like all other data. When you use SFTP, Email or REST API sources, set `ApiIntake__DataProtectionKeysPath` to a folder on a mounted volume.
 
 | Variable | Notes |
 |---|---|
-| `EmailIntake__Storage__Mode` | `File` saves SFTP and Email sources, mailbox sign-ins and the lists of imported files to a folder. When empty: `File` if `EmailIntake__ConnectorMode` is `Live`, otherwise `Memory`. |
-| `EmailIntake__Storage__Path` | The folder for `File`, for example `/var/lib/boldidp/email`. The default folder is inside the container, so a recreated container loses it. |
 | `ApiIntake__DataProtectionKeysPath` | Folder of the key ring that encrypts SFTP passwords and keys, mailbox tokens, IMAP passwords and API source signing secrets, for example `/var/lib/boldidp/keys`. Without it a recreated container can no longer read them and they must be entered again. All instances must use the same folder. |
 | `ApiIntake__TrustedProxies__0` | Address or range of a reverse proxy whose `X-Forwarded-For` header the server trusts, for example the web app's network. Set it when the API source checks caller addresses behind a proxy. |
 | `ApiIntake__Quota__MonthlyPageLimit` | Pages allowed per month. `0` (default) means no limit. |
@@ -118,8 +116,6 @@ docker run -d --name api -p 8080:8080 \
   -e "Database__ConnectionString=Host=db;Database=boldidp;Username=<user>;Password=<password>" \
   -e Storage__Provider=Local \
   -e "Integrations__SecretEncryptionKey=<key>" \
-  -e EmailIntake__Storage__Mode=File \
-  -e EmailIntake__Storage__Path=/var/lib/boldidp/email \
   -e ApiIntake__DataProtectionKeysPath=/var/lib/boldidp/keys \
   -e "App__PublicUrl=https://<web app address>" \
   -e "Identity__BootstrapAdmin__Name=Administrator" \
@@ -148,9 +144,8 @@ Health endpoints: `/health/live`, `/health/ready`, `/health/details`.
 ## Backup and restore
 Back up these together, with the API stopped (or from snapshots taken at the same moment):
 
-- the database;
+- the database (it also holds the SFTP and Email sources and the mailbox sign-ins);
 - the document files (`Storage__RootPath`, or the bucket or container);
-- the SFTP and Email sources: the folder in `EmailIntake__Storage__Path`;
 - the keys: `Integrations__SecretEncryptionKey`, `Audit__Integrity__Keys__*` when they are set, and the folder in `ApiIntake__DataProtectionKeysPath`.
   Keep them apart from the database backup: together they reveal every saved secret. Destination passwords can be read from the database backup
   alone, so protect it like a password.
@@ -162,7 +157,7 @@ pg_dump -Fc -f boldidp.dump boldidp
 createdb boldidp_restored && pg_restore --exit-on-error -d boldidp_restored boldidp.dump
 ```
 
-On Windows with `EmailIntake__Storage__Mode=File` the key ring is also protected by the Windows account of that computer. After a restore on **another**
+On Windows the key ring is also protected by the Windows account of that computer. After a restore on **another**
 computer, enter the SFTP passwords and keys and the API source signing secrets again, and sign in to the mailboxes again.
 
 Start the API on the restored database, files and the **same** keys. Then sign in, open a document, and test a destination that has a password.

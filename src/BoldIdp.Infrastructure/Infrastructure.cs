@@ -210,6 +210,7 @@ public static class DependencyInjection
             services.AddSingleton<BoldIdp.Application.Reviews.Audit.IReviewDeadLetterStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseReviewDeadLetterStore>();
             services.AddSingleton<BoldIdp.Application.EmailIntake.IEmailIntakeRunStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseEmailIntakeRunStore>();
             BoldIdp.Infrastructure.ApiIntake.ApiIntakeInfrastructureRegistration.UseApiIntakeDatabase(services);
+            BoldIdp.Infrastructure.EmailIntake.EmailIntakeInfrastructureRegistration.UseEmailIntakeDatabase(services);
             services.AddSingleton<IIntegrationDestinationRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationDestinationRepository>();
             services.AddSingleton<IEnvironmentVariableRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseEnvironmentVariableRepository>();
             // AI settings and usage, on the generic entity table (no migration).

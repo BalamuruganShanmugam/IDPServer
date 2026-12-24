@@ -77,8 +77,6 @@ key vault. Optional keys:
 |---|---|---|
 | `EmailIntake:ConnectorMode` | `Fake` | `Live` turns on real sign-in and mailbox access |
 | `EmailIntake:OAuth:Microsoft:Tenant` | `organizations` | `organizations` (work accounts), `common`, or a tenant id |
-| `EmailIntake:Storage:Mode` | `File` in Live, `Memory` in Fake | Where sources and sign-ins are kept |
-| `EmailIntake:Storage:Path` | `%LOCALAPPDATA%\BoldIdp\email-intake` | Folder for `sources.json`, `connections.json` and the `keys` folder |
 | `EmailIntake:TickSeconds` | `30` | How often the scheduler looks for due sources |
 | `App:PublicUrl` | `http://localhost:5173` in development | Address of the web app. Sign-in is allowed from it, and it is the redirect address when `EmailIntake:OAuth:RedirectBaseUrl` is empty |
 | `Cors:AllowedOrigins` | dev ports | Further client origins that may sign in |
@@ -87,11 +85,9 @@ The client needs no secrets. It reads `GET /api/v1/email-sources/settings` and s
 
 ## 6. Storage and encryption
 
-- `sources.json`: source settings (no secrets). `connections.json`: signed-in accounts with the refresh token encrypted by
-  ASP.NET Core Data Protection. The key ring is in `{Storage:Path}\keys` (protected with DPAPI on Windows).
-- Back up the whole folder together. Losing `keys` makes saved sign-ins unreadable: sources show **Needs attention** and need **Sign in again**.
-- Give only the app's service account access to the folder.
-- Production: move the key ring to a key vault or shared store, and move sources/connections to a database (follow-up task).
+- Sources and sign-ins are saved in the database (`bold_entities`). With `Database:Provider` `InMemory` they are lost on restart.
+- The refresh token is encrypted by ASP.NET Core Data Protection. The key ring is in the folder `ApiIntake:DataProtectionKeysPath`
+  (protected with DPAPI on Windows). Set it to a lasting folder and back it up: without the keys, sources show **Needs attention** and need **Sign in again**.
 - Email activity is still kept in memory and is cleared on restart.
 
 ## 7. Keep the background checks running
@@ -101,7 +97,7 @@ The checks run inside the API process, not in the browser. The process must stay
 - **IIS**: application pool **Start Mode = AlwaysRunning**, **Idle Time-out = 0**, and the site's **Preload Enabled = True**
   (Application Initialization feature). Otherwise IIS stops the app after 20 idle minutes and checks stop.
 - **Windows service / Docker / Kubernetes**: keep one instance running (restart policy *always*).
-- **One instance only** for now: the poll lock and the sign-in state are in memory. Running several instances needs a shared
+- **One instance only** for now: the sign-in state, retry state and activity are in memory. Running several instances needs a shared
   lock and state store (follow-up task) or two servers could import the same email.
 
 ## 8. Try it

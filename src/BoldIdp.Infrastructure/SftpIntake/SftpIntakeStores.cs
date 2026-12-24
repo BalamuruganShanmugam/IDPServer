@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using BoldIdp.Application.SftpIntake;
 using BoldIdp.Domain.SftpIntake;
-using BoldIdp.Infrastructure.EmailIntake;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace BoldIdp.Infrastructure.SftpIntake;
@@ -44,38 +43,6 @@ public sealed class InMemorySftpSourceRepository : ISftpSourceRepository
         Task.FromResult(_sources.TryGetValue(sourceId, out var s) && s.TenantId == tenantId && _sources.TryRemove(sourceId, out _));
 }
 
-/// <summary>SFTP sources saved in <c>{storage}/sftp-sources.json</c>, next to the email and folder sources. Credentials are stored encrypted.</summary>
-public sealed class FileSftpSourceRepository : ISftpSourceRepository
-{
-    private readonly JsonFileList<SftpSourceSnapshot> _file;
-
-    public FileSftpSourceRepository(EmailIntakeStoragePaths paths) =>
-        _file = new JsonFileList<SftpSourceSnapshot>(Path.Combine(paths.Root, "sftp-sources.json"));
-
-    public Task SaveAsync(SftpSource source, CancellationToken cancellationToken = default) =>
-        _file.UpdateAsync(items =>
-        {
-            items.RemoveAll(s => s.Id == source.Id);
-            items.Add(source.ToSnapshot());
-            return true;
-        }, cancellationToken);
-
-    public async Task<SftpSource?> GetAsync(Guid tenantId, Guid sourceId, CancellationToken cancellationToken = default)
-    {
-        var snapshot = (await _file.ReadAsync(cancellationToken)).FirstOrDefault(s => s.Id == sourceId && s.TenantId == tenantId);
-        return snapshot is null ? null : SftpSource.FromSnapshot(snapshot);
-    }
-
-    public async Task<IReadOnlyList<SftpSource>> ListAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
-        (await _file.ReadAsync(cancellationToken)).Where(s => s.TenantId == tenantId).OrderBy(s => s.CreatedOn).Select(SftpSource.FromSnapshot).ToArray();
-
-    public async Task<IReadOnlyList<SftpSource>> ListAllAsync(CancellationToken cancellationToken = default) =>
-        (await _file.ReadAsync(cancellationToken)).OrderBy(s => s.CreatedOn).Select(SftpSource.FromSnapshot).ToArray();
-
-    public Task<bool> DeleteAsync(Guid tenantId, Guid sourceId, CancellationToken cancellationToken = default) =>
-        _file.UpdateAsync(items => items.RemoveAll(s => s.Id == sourceId && s.TenantId == tenantId) > 0, cancellationToken);
-}
-
 public sealed class InMemorySftpLedger : ISftpLedger
 {
     private readonly ConcurrentDictionary<Guid, SftpLedgerEntry[]> _entries = new();
@@ -94,40 +61,4 @@ public sealed class InMemorySftpLedger : ISftpLedger
         _entries.TryRemove(sourceId, out _);
         return Task.CompletedTask;
     }
-}
-
-/// <summary>One JSON file per source in <c>{storage}/sftp-ledger/{sourceId}.json</c>, so a busy source never rewrites the others.</summary>
-public sealed class FileSftpLedger : ISftpLedger
-{
-    private readonly string _folder;
-    private readonly ConcurrentDictionary<Guid, JsonFileList<SftpLedgerEntry>> _files = new();
-
-    public FileSftpLedger(EmailIntakeStoragePaths paths) => _folder = Path.Combine(paths.Root, "sftp-ledger");
-
-    public Task<IReadOnlyList<SftpLedgerEntry>> LoadAsync(Guid sourceId, CancellationToken cancellationToken = default) =>
-        File(sourceId).ReadAsync(cancellationToken);
-
-    public Task ReplaceAsync(Guid sourceId, IReadOnlyCollection<SftpLedgerEntry> entries, CancellationToken cancellationToken = default) =>
-        File(sourceId).UpdateAsync(items =>
-        {
-            items.Clear();
-            items.AddRange(entries);
-            return true;
-        }, cancellationToken);
-
-    public Task DeleteSourceAsync(Guid sourceId, CancellationToken cancellationToken = default)
-    {
-        _files.TryRemove(sourceId, out _);
-        var path = PathFor(sourceId);
-        if (System.IO.File.Exists(path))
-        {
-            System.IO.File.Delete(path);
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private JsonFileList<SftpLedgerEntry> File(Guid sourceId) => _files.GetOrAdd(sourceId, id => new JsonFileList<SftpLedgerEntry>(PathFor(id)));
-
-    private string PathFor(Guid sourceId) => Path.Combine(_folder, $"{sourceId:N}.json");
 }

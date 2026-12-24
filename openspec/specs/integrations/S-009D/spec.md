@@ -16,7 +16,7 @@ Server-side watched folder connector that monitors configured local/network dire
 - **R3 File Filtering & Stability:** Filters by file types (PDF, JPG, PNG), optional file name pattern, subfolder inclusion, and wait-until-unchanged stability window (10/30/60/120 s).
 - **R4 After-Import & Failure Handling:** Moves processed files to `Processed` folder or deletes them; moves failed files to `Failed` folder with configurable retries (1, 3, or 5).
 
-- **R5 Storage:** `folder-sources.json` in the email intake storage folder, or memory. Memory is the default unless email runs in Live mode (SG-05).
+- **R5 Storage:** the database (`bold_entities`, kind `folder-source`), or memory when `Database:Provider` is `InMemory`.
 - **R6 Limits:** `FolderIntake:MaxFileSizeMb` 100, `MaxFilesPerScan` 200, tick 30 s. The scheduler runs only when `FolderIntake:AllowedRoots` has entries. The upload API allows 50 MB, so larger files can enter only through a folder.
 
 ## Acceptance Criteria
@@ -31,3 +31,4 @@ Server-side watched folder connector that monitors configured local/network dire
 |---|---|---|---|---|---|
 | 2026-12-14 | TASK-0002 | ADO 273473 | feature | Created server S-009D spec replacing client spec copy | All |
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | Storage and limits added. Checked against the code at 6f0fd84. Tests NOT RUN | R5, R6 |
+| 2026-12-24 | not assigned | not assigned | feature | Email, folder and SFTP sources, mailbox sign-ins and import ledgers are stored in the database (no migration); file storage and `EmailIntake:Storage:*` removed; one poll per source across instances (closes SG-05). Tests NOT RUN | R5 |

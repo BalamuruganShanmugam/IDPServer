@@ -64,7 +64,7 @@ public sealed class InMemoryEmailActivityRepository : IEmailActivityRepository
     }
 }
 
-/// <summary>Connections kept in memory (Storage:Mode = Memory). A restart signs every source out.</summary>
+/// <summary>Connections kept in memory (Database:Provider = InMemory). A restart signs every source out.</summary>
 public sealed class InMemoryMailboxConnectionStore : IMailboxConnectionStore
 {
     private readonly ConcurrentDictionary<Guid, MailboxConnection> _connections = new();

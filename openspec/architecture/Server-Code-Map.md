@@ -42,7 +42,7 @@ From a file, route or symptom to the leaf spec, at commit 6f0fd84. Ids are resol
 | Schema save refused | table in SV-SCHEMA section 2 |
 | No export after completion | SV-EXPORT section 1: existing job, paused destination, rule block |
 | Export fails | attempts of the job; connector message |
-| Sources gone after a restart | SG-05 |
+| Sources gone after a restart | `Database:Provider` is `InMemory`; stores in Infra `Repositories/Database/DatabaseIntakeSourceStores.cs` |
 | Secret "not found" or unreadable | tenant (SG-03) or changed encryption key |
 | A role change has no effect | `AuthenticationCache`, up to 15 s on another instance |
 

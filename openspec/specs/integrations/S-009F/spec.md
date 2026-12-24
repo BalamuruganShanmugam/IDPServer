@@ -29,13 +29,13 @@ A tenant admin configures SFTP sources. A background poller connects to each run
 - State: Draft (never started), Running, Warning (3–9 consecutive failed cycles), Error (≥ 10 failed cycles or host key mismatch; polling stops), Paused.
 - Activity: rows written to the shared source activity log (`GET /source-activity`) with result Imported, Skipped or Failed.
 - Error codes: `HOST_UNREACHABLE`, `DNS_FAILED`, `TIMEOUT`, `HOST_KEY_MISMATCH`, `AUTH_FAILED`, `NOT_FOUND`, `PERMISSION_DENIED`, `FILE_TOO_LARGE`, `CONTENT_MISMATCH`, `DOWNLOAD_INCOMPLETE`.
-- Storage: `sftp-sources.json` and one ledger file per source in the email intake storage folder, or memory. Memory is the default unless email runs in Live mode, so sources and ledger are lost on restart (SG-05).
+- Storage: the database (`bold_entities`, kinds `sftp-source` and `sftp-ledger`), or memory when `Database:Provider` is `InMemory`.
 - A password may be `env:NAME`; it is looked up under both tenant ids.
 - Configuration `SftpIntake`: `TestTimeoutSeconds` (10), `LedgerRetentionDays` (90), `PostActionWarningHours` (24), `Enabled` (true), `MaxFileSizeMb` (50), `StabilitySeconds` (30), `MaxFilesPerCycle` (500), `ConnectTimeoutSeconds` (15), `OperationTimeoutSeconds` (30), `SchedulerTickSeconds` (30).
 
 ### 1.2 Not in this spec
 
-- Distributed lock across several server instances (single instance per tenant in this release).
+- Several server instances: the poll lock is shared through the database, but activity is in memory (single instance per tenant in this release).
 - Copy-then-delete fallback for cross-device moves.
 - Per-source routing to a project or model.
 
@@ -59,3 +59,4 @@ A tenant admin configures SFTP sources. A background poller connects to each run
 | T-SFTP | 2026-11-29 | S-009F applied (server) | dotnet build and test NOT RUN (no .NET SDK in this environment) |
 | SPEC-REVIEW | 2026-12-23 | Docs only: status, storage, env password and three settings, from the code at 6f0fd84 | Tests NOT RUN |
 | 0001 | 2026-12-22 | Private addresses refused unless listed in server settings | see `openspec/specs/integrations/spec.md` |
+| not assigned | 2026-12-24 | Sources and ledger stored in the database (no migration); file storage removed; shared poll lock | Tests NOT RUN |

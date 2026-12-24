@@ -4,7 +4,7 @@ using BoldIdp.Application.FolderIntake;
 using BoldIdp.Infrastructure.FolderIntake;
 using BoldIdp.Application.SftpIntake;
 using BoldIdp.Infrastructure.SftpIntake;
-using Microsoft.AspNetCore.DataProtection;
+using BoldIdp.Infrastructure.Repositories.Database;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,47 +14,24 @@ public static class EmailIntakeInfrastructureRegistration
 {
     /// <summary>
     /// S-009C. ConnectorMode "Fake" (default): simulated mailboxes, nothing leaves the server.
-    /// "Live": real Microsoft 365 / Gmail sign-in and mailbox access, and IMAP (Outlook or Gmail) with OAuth 2.0. Storage defaults to File in Live mode and Memory in Fake mode.
+    /// "Live": real Microsoft 365 / Gmail sign-in and mailbox access, and IMAP (Outlook or Gmail) with OAuth 2.0.
+    /// The stores here are in memory; <see cref="UseEmailIntakeDatabase"/> replaces them when a database is configured.
     /// </summary>
     public static IServiceCollection AddEmailIntakeInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         var options = configuration.GetSection(EmailIntakeOptions.SectionName).Get<EmailIntakeOptions>() ?? new EmailIntakeOptions();
-        var storage = string.IsNullOrWhiteSpace(options.Storage.Mode) ? (options.IsLive ? "File" : "Memory") : options.Storage.Mode;
 
         services.AddSingleton<IEmailActivityRepository, InMemoryEmailActivityRepository>();
         services.AddSingleton<IEmailSourceLock, InMemoryEmailSourceLock>();
         services.AddSingleton<IEmailIntakeState, InMemoryEmailIntakeState>();
         services.AddSingleton<IOAuthStateStore, InMemoryOAuthStateStore>();
 
-        if (string.Equals(storage, "File", StringComparison.OrdinalIgnoreCase))
-        {
-            var paths = EmailIntakeStoragePaths.From(options);
-            Directory.CreateDirectory(paths.Keys);
-            services.AddSingleton(paths);
-
-            // Without a persisted key ring, tokens saved before a restart (or on IIS without a user profile) could not be decrypted.
-            var protection = services.AddDataProtection().SetApplicationName("BoldIdp.Server").PersistKeysToFileSystem(new DirectoryInfo(paths.Keys));
-            if (OperatingSystem.IsWindows())
-            {
-                protection.ProtectKeysWithDpapi();
-            }
-
-            services.AddSingleton<IEmailSourceRepository, FileEmailSourceRepository>();
-            services.AddSingleton<IMailboxConnectionStore, FileMailboxConnectionStore>();
-            services.AddSingleton<IFolderSourceRepository, FileFolderSourceRepository>();
-            services.AddSingleton<ISftpSourceRepository, FileSftpSourceRepository>();
-            services.AddSingleton<ISftpLedger, FileSftpLedger>();
-            services.AddSingleton<IEmailImportLedger, FileEmailImportLedger>();
-        }
-        else
-        {
-            services.AddSingleton<IEmailSourceRepository, InMemoryEmailSourceRepository>();
-            services.AddSingleton<IMailboxConnectionStore, InMemoryMailboxConnectionStore>();
-            services.AddSingleton<IFolderSourceRepository, InMemoryFolderSourceRepository>();
-            services.AddSingleton<ISftpSourceRepository, InMemorySftpSourceRepository>();
-            services.AddSingleton<ISftpLedger, InMemorySftpLedger>();
-            services.AddSingleton<IEmailImportLedger, InMemoryEmailImportLedger>();
-        }
+        services.AddSingleton<IEmailSourceRepository, InMemoryEmailSourceRepository>();
+        services.AddSingleton<IMailboxConnectionStore, InMemoryMailboxConnectionStore>();
+        services.AddSingleton<IFolderSourceRepository, InMemoryFolderSourceRepository>();
+        services.AddSingleton<ISftpSourceRepository, InMemorySftpSourceRepository>();
+        services.AddSingleton<ISftpLedger, InMemorySftpLedger>();
+        services.AddSingleton<IEmailImportLedger, InMemoryEmailImportLedger>();
 
         // S-009D watched folders share the activity log, state and lock registered above.
         services.AddSingleton<IFolderFileSystem, PhysicalFolderFileSystem>();
@@ -87,6 +64,20 @@ public static class EmailIntakeInfrastructureRegistration
             services.AddSingleton<IMailboxConnector, FakeImapConnector>();
         }
 
+        return services;
+    }
+
+    /// <summary>Email, folder and SFTP sources, mailbox sign-ins and import ledgers in the database. Called only when database persistence is on.</summary>
+    public static IServiceCollection UseEmailIntakeDatabase(this IServiceCollection services)
+    {
+        services.AddSingleton<IEmailSourceRepository, DatabaseEmailSourceRepository>();
+        services.AddSingleton<IMailboxConnectionStore, DatabaseMailboxConnectionStore>();
+        services.AddSingleton<IFolderSourceRepository, DatabaseFolderSourceRepository>();
+        services.AddSingleton<ISftpSourceRepository, DatabaseSftpSourceRepository>();
+        services.AddSingleton<ISftpLedger, DatabaseSftpLedger>();
+        services.AddSingleton<IEmailImportLedger, DatabaseEmailImportLedger>();
+        // Every instance now sees every source, so the poll lock must be shared too.
+        services.AddSingleton<IEmailSourceLock, DatabaseIntakeSourceLock>();
         return services;
     }
 }

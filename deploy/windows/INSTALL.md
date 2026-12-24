@@ -12,7 +12,7 @@ Everything is in `C:\BoldIDP`:
 | `web` | the web app | yes |
 | `nginx` | nginx | no |
 | `config` | start script, certificate and web app settings (`config.js`) | no |
-| `data` | documents, keys, SFTP and Email sources | **never: back it up** |
+| `data` | documents and keys | **never: back it up** |
 | `logs` | server log | no |
 
 ## 1. Build the packages (on a build computer, once per version)
@@ -43,7 +43,7 @@ The server package contains .NET, so the pilot computer does not need it.
 3. Copy the content of the package folder to `C:\BoldIDP`.
 4. Download the stable "nginx/Windows" zip from https://nginx.org/en/download.html and unpack it as `C:\BoldIDP\nginx`
    (so that `C:\BoldIDP\nginx\nginx.exe` exists). Copy `config\nginx.conf` over `nginx\conf\nginx.conf`.
-5. Create the folders: `mkdir C:\BoldIDP\data\files, C:\BoldIDP\data\keys, C:\BoldIDP\data\email, C:\BoldIDP\logs`
+5. Create the folders: `mkdir C:\BoldIDP\data\files, C:\BoldIDP\data\keys, C:\BoldIDP\logs`
 6. Put the certificate for the server name into `config\server.crt` and its private key into `config\server.key` (PEM format).
    Passwords and documents travel over this connection, so do not use the pilot without a certificate.
 

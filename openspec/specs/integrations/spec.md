@@ -30,7 +30,7 @@ Requirements below that the code does not meet:
 
 Earlier designs that still have routes but no client screen: `/integrations/sources`, `/integrations/email`, `/onedrive`. Do not extend them.
 
-Source rows of email, folders and SFTP share one storage choice (SG-05) and one activity log.
+Source rows of email, folders and SFTP are stored in the database (in memory only when `Database:Provider` is `InMemory`) and share one activity log, which is in memory.
 
 ## Scope
 

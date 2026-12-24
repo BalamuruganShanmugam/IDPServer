@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Hosting;
 namespace BoldIdp.IntegrationTests;
 
 /// <summary>
-/// Gives every test host its own folder for source files, ledgers and keys. By default they are in the local application data of the person who
+/// Gives every test host its own folder for the key ring. By default it is in the local application data of the person who
 /// runs the tests: test hosts then disturbed each other ("Access to the path is denied") and wrote into the data of a local installation.
 /// </summary>
 public sealed class OwnStoragePerTestHost : IHostingStartup
@@ -26,5 +26,5 @@ public sealed class OwnStoragePerTestHost : IHostingStartup
     }
 
     public void Configure(IWebHostBuilder builder) =>
-        builder.UseSetting("EmailIntake:Storage:Path", Path.Combine(Root, Guid.NewGuid().ToString("N")));
+        builder.UseSetting("ApiIntake:DataProtectionKeysPath", Path.Combine(Root, Guid.NewGuid().ToString("N")));
 }

@@ -267,8 +267,9 @@ public sealed class FolderIntakeScheduler
     {
         var now = _clock.GetUtcNow();
         var scanned = 0;
-        foreach (var source in await _sources.ListAllAsync(cancellationToken))
+        foreach (var listed in await _sources.ListAllAsync(cancellationToken))
         {
+            var source = listed;
             if (!source.IsDue(now))
             {
                 continue;
@@ -282,6 +283,13 @@ public sealed class FolderIntakeScheduler
 
             try
             {
+                // Read again under the lock: another server may have finished this poll, or the source may have been changed or deleted.
+                if (await _sources.GetAsync(source.TenantId, source.Id, cancellationToken) is not { } current || !current.IsDue(now))
+                {
+                    continue;
+                }
+
+                source = current;
                 await _processor.RunAsync(source, cancellationToken);
                 scanned++;
             }

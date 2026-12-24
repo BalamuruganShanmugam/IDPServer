@@ -165,7 +165,7 @@ public sealed record SftpSourceSecrets(string? ProtectedPassword, string? Protec
     public static SftpSourceSecrets None { get; } = new(null, null, null, null);
 }
 
-/// <summary>Stored form of an SFTP source (file store).</summary>
+/// <summary>Stored form of an SFTP source (database).</summary>
 public sealed record SftpSourceSnapshot(
     Guid Id,
     Guid TenantId,

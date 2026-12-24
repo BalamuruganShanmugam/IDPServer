@@ -59,6 +59,10 @@ public static class ApiIntakeInfrastructureRegistration
         {
             Directory.CreateDirectory(options.DataProtectionKeysPath);
             protection.PersistKeysToFileSystem(new DirectoryInfo(options.DataProtectionKeysPath));
+            if (OperatingSystem.IsWindows())
+            {
+                protection.ProtectKeysWithDpapi();
+            }
         }
 
         services.AddSingleton<IApiSecretProtector, DataProtectionApiSecretProtector>();

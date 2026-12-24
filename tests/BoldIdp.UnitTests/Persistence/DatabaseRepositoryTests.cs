@@ -251,6 +251,104 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
     }
 
     [PostgresFact]
+    public async Task Intake_Sources_Survive_A_Restart_And_Stay_In_Their_Tenant()
+    {
+        var other = Guid.NewGuid();
+        var email = BoldIdp.Domain.EmailIntake.EmailSource.Create(Tenant, BoldIdp.UnitTests.EmailIntake.EmailSourceRulesTests.Microsoft365(s => s), DateTimeOffset.UtcNow);
+        email.MarkNeedsAttention("Sign-in expired.", DateTimeOffset.UtcNow);
+        await Instance((c, _, st) => new DatabaseEmailSourceRepository(c, st)).SaveAsync(email);
+        var settings = new BoldIdp.Domain.SftpIntake.SftpSourceSettings("Invoices", null, "sftp.example", 22, "user", BoldIdp.Domain.SftpIntake.SftpAuthMethod.Password, null, "/in", false, BoldIdp.Domain.SftpIntake.SftpAfterImport.Move, "/done", "/failed", 5);
+        var sftp = BoldIdp.Domain.SftpIntake.SftpSource.Create(Tenant, settings, new("protected", null, null, null), true, DateTimeOffset.UtcNow);
+        await Instance((c, _, st) => new DatabaseSftpSourceRepository(c, st)).SaveAsync(sftp);
+
+        // New repository objects, as after a restart.
+        var emails = Instance((c, _, st) => new DatabaseEmailSourceRepository(c, st));
+        var sftps = Instance((c, _, st) => new DatabaseSftpSourceRepository(c, st));
+
+        var reloaded = (await emails.GetAsync(Tenant, email.Id))!;
+        Assert.Equal("Supplier invoices", reloaded.Name);
+        Assert.Equal(BoldIdp.Domain.EmailIntake.EmailSourceStatus.NeedsAttention, reloaded.Status);
+        Assert.Equal(BoldIdp.Domain.EmailIntake.AfterImportAction.MarkReadAndMove, reloaded.AfterImport);
+        Assert.Equal(email.CreatedOn, reloaded.CreatedOn);
+        Assert.Equal(sftp.ToSnapshot(), Assert.Single(await sftps.ListAllAsync()).ToSnapshot());
+        Assert.Null(await sftps.GetAsync(other, sftp.Id));
+        Assert.Empty(await sftps.ListAsync(other));
+        Assert.False(await sftps.DeleteAsync(other, sftp.Id));
+        Assert.True(await sftps.DeleteAsync(Tenant, sftp.Id));
+        Assert.Empty(await sftps.ListAllAsync());
+        Assert.Single(await emails.ListAsync(Tenant));
+    }
+
+    [PostgresFact]
+    public async Task Mailbox_Token_Is_Encrypted_And_A_Lost_Key_Ring_Asks_For_A_New_Sign_In()
+    {
+        var keys = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
+        var connection = new BoldIdp.Application.EmailIntake.MailboxConnection(Guid.NewGuid(), Tenant, BoldIdp.Domain.EmailIntake.EmailSourceType.Gmail, "ap@example.com", "secret-refresh-token", "s", DateTimeOffset.UtcNow, null);
+        await Instance((c, _, st) => new DatabaseMailboxConnectionStore(c, st, keys)).SaveAsync(connection);
+
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        {
+            Assert.DoesNotContain("secret-refresh-token", (await db.Entities.SingleAsync(x => x.Kind == "mailbox-connection")).Payload);
+        }
+
+        Assert.Equal("secret-refresh-token", (await Instance((c, _, st) => new DatabaseMailboxConnectionStore(c, st, keys)).GetAsync(Tenant, connection.Id))!.RefreshToken);
+        var lost = Instance((c, _, st) => new DatabaseMailboxConnectionStore(c, st, new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()));
+        Assert.Equal(string.Empty, Assert.Single(await lost.ListAllAsync()).RefreshToken);
+    }
+
+    [PostgresFact]
+    public async Task Import_Ledgers_Remember_Per_Source_Until_The_Source_Is_Forgotten()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var messageId = new string('m', 500);
+        var ledger = Instance((c, _, st) => new DatabaseEmailImportLedger(c, st));
+        await ledger.AddAsync(a, messageId, DateTimeOffset.UtcNow);
+        await ledger.AddAsync(a, messageId, DateTimeOffset.UtcNow);
+        await ledger.AddAsync(b, messageId, DateTimeOffset.UtcNow);
+        Assert.True(await ledger.ContainsAsync(a, messageId));
+        Assert.False(await ledger.ContainsAsync(a, messageId.ToUpperInvariant()));
+        await ledger.ForgetSourceAsync(a);
+        Assert.False(await ledger.ContainsAsync(a, messageId));
+        Assert.True(await ledger.ContainsAsync(b, messageId));
+
+        var files = Instance((c, _, st) => new DatabaseSftpLedger(c, st));
+        Assert.Empty(await files.LoadAsync(a));
+        var entry = new BoldIdp.Domain.SftpIntake.SftpLedgerEntry(a, "x.pdf", 10, 1, BoldIdp.Domain.SftpIntake.SftpLedgerStatus.Seen, DateTimeOffset.UtcNow, 0, null, null, null, DateTimeOffset.UtcNow);
+        await files.ReplaceAsync(a, new[] { entry });
+        Assert.Equal(entry, Assert.Single(await files.LoadAsync(a)));
+        await files.DeleteSourceAsync(a);
+        Assert.Empty(await files.LoadAsync(a));
+    }
+
+    [PostgresFact]
+    public async Task Intake_Lock_Has_One_Holder_Across_Instances_And_Frees_On_Dispose_Or_Expiry()
+    {
+        var one = Instance((c, _, st) => new DatabaseIntakeSourceLock(c, st));
+        var two = Instance((c, _, st) => new DatabaseIntakeSourceLock(c, st));
+        var source = Guid.NewGuid();
+
+        var held = one.TryAcquire(source);
+        Assert.NotNull(held);
+        Assert.Null(two.TryAcquire(source));
+        held!.Dispose();
+        var second = two.TryAcquire(source);
+        Assert.NotNull(second);
+
+        // A crashed holder never disposes: once its lease is in the past, the other instance can take over.
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        {
+            await db.Entities.Where(x => x.Kind == "intake-lock").ExecuteUpdateAsync(set => set.SetProperty(x => x.UpdatedAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        }
+
+        var takeover = one.TryAcquire(source);
+        Assert.NotNull(takeover);
+        second!.Dispose(); // the old holder disposing late must not free the new holder's lock
+        Assert.Null(two.TryAcquire(source));
+        takeover!.Dispose();
+    }
+
+    [PostgresFact]
     public async Task Export_Lock_Has_One_Holder_Across_Instances_And_Frees_On_Dispose_Or_Expiry()
     {
         var one = Instance((c, s, st) => new DatabaseExportExecutionLock(c, st));
