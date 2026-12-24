@@ -1,7 +1,7 @@
 # Email sources: real Microsoft 365 and Gmail sign-in setup
 
 Spec: `openspec/specs/integrations/S-009C/spec.md` (v1.1). This guide turns on the real sign-in popups and the 5-minute background
-mailbox checks. Without it the server runs in **Fake** mode: simulated sign-in and simulated mailboxes.
+mailbox checks. In development the server runs in **Fake** mode by default: simulated sign-in and simulated mailboxes.
 
 ## 1. How it works
 
@@ -74,7 +74,7 @@ key vault. Optional keys:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `EmailIntake:ConnectorMode` | `Fake` | `Live` turns on real sign-in and mailbox access |
+| `EmailIntake:ConnectorMode` | `Fake` in development | Development only: `Live` turns on real sign-in and mailbox access. Every other environment always uses `Live` |
 | `EmailIntake:OAuth:Microsoft:Tenant` | `organizations` | `organizations` (work accounts), `common`, or a tenant id |
 | `EmailIntake:TickSeconds` | `30` | How often the scheduler looks for due sources |
 | `App:PublicUrl` | `http://localhost:5173` in development | Address of the web app. Sign-in is allowed from it and always returns to it |

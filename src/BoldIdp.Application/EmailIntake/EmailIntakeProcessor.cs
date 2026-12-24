@@ -261,8 +261,8 @@ public sealed class EmailIntakeOptions
     public const string FakeMode = "Fake";
     public const string LiveMode = "Live";
 
-    /// <summary>"Fake" (simulated mailboxes, default) or "Live" (real Microsoft 365, Gmail and IMAP sign-in).</summary>
-    public string ConnectorMode { get; set; } = FakeMode;
+    /// <summary>"Live" (default: real Microsoft 365, Gmail and IMAP sign-in) or "Fake" (simulated mailboxes). Outside development the server always uses Live.</summary>
+    public string ConnectorMode { get; set; } = LiveMode;
 
     public EmailIntakeOAuthOptions OAuth { get; set; } = new();
 

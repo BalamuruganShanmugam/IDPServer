@@ -51,6 +51,15 @@ builder.Services.AddControllers()
         };
     });
 builder.Services.AddEndpointsApiExplorer();
+// Simulated mailboxes are for development only. Added last, so it wins over every other setting source.
+if (!builder.Environment.IsDevelopment())
+{
+    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["EmailIntake:ConnectorMode"] = BoldIdp.Application.EmailIntake.EmailIntakeOptions.LiveMode
+    });
+}
+
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<IViewerContextResolver, ViewerContextResolver>();

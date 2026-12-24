@@ -13,8 +13,8 @@ namespace BoldIdp.Infrastructure.EmailIntake;
 public static class EmailIntakeInfrastructureRegistration
 {
     /// <summary>
-    /// S-009C. ConnectorMode "Fake" (default): simulated mailboxes, nothing leaves the server.
-    /// "Live": real Microsoft 365 / Gmail sign-in and mailbox access, and IMAP (Outlook or Gmail) with OAuth 2.0.
+    /// S-009C. ConnectorMode "Fake" (development only): simulated mailboxes, nothing leaves the server.
+    /// "Live" (default): real Microsoft 365 / Gmail sign-in and mailbox access, and IMAP (Outlook or Gmail) with OAuth 2.0.
     /// The stores here are in memory; <see cref="UseEmailIntakeDatabase"/> replaces them when a database is configured.
     /// </summary>
     public static IServiceCollection AddEmailIntakeInfrastructure(this IServiceCollection services, IConfiguration configuration)

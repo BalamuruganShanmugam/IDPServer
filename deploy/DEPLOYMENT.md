@@ -91,15 +91,13 @@ every restart, like all other data. When you use SFTP, Email or REST API sources
 | `Rest__AllowedPrivateServers__0` | The same, for REST destinations. |
 
 ## Mailbox sources
-Email sources use a simulated mailbox until you turn on real mailboxes. Sign-in with Microsoft or Google needs `Live`, `App__PublicUrl`, and both the
-client ID **and** the client secret of that provider. IMAP needs only `Live`.
+Sign-in with Microsoft or Google needs `App__PublicUrl`, and both the client ID **and** the client secret of that provider. IMAP needs no variable.
 
 In Microsoft Entra or Google Cloud, register `<App__PublicUrl>/api/v1/email-sources/oauth/<provider>/callback` (provider: `microsoft` or `google`) as
 the redirect address. The web app must forward `/api` to the server, as its image does.
 
 | Variable | Notes |
 |---|---|
-| `EmailIntake__ConnectorMode` | `Fake` (default) simulates mailboxes. Set `Live` to connect to Microsoft 365, Gmail or IMAP. |
 | `EmailIntake__OAuth__Microsoft__ClientId` | Application (client) ID from Microsoft Entra. |
 | `EmailIntake__OAuth__Microsoft__ClientSecret` | Client secret (its value, not its ID) of that application. |
 | `EmailIntake__OAuth__Microsoft__Tenant` | `organizations` (default), or your tenant ID. |
