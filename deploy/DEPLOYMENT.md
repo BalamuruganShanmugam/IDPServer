@@ -75,7 +75,7 @@ A new installation has no other way to sign in, so set all three for the first s
 ## Cross-origin access
 | Variable | Notes |
 |---|---|
-| `Cors__AllowedOrigins__0` | A further web app address. `App__PublicUrl` is always allowed, so the usual setup does not need this. |
+| `Cors__AllowedOrigins__0` | Only when people open the web app at more than one address: a further address, next `__1`, and so on. Needed for Microsoft or Google mailbox sign-in from there. `App__PublicUrl` is always allowed. Invitation and reset links always use `App__PublicUrl`. |
 
 ## Document sources
 SFTP and Email sources, mailbox sign-ins and the lists of imported files are saved in the database. With `Database__Provider=InMemory` they are lost on
@@ -94,10 +94,12 @@ every restart, like all other data. When you use SFTP, Email or REST API sources
 Email sources use a simulated mailbox until you turn on real mailboxes. Sign-in with Microsoft or Google needs `Live`, `App__PublicUrl`, and both the
 client ID **and** the client secret of that provider. IMAP needs only `Live`.
 
+In Microsoft Entra or Google Cloud, register `<App__PublicUrl>/api/v1/email-sources/oauth/<provider>/callback` (provider: `microsoft` or `google`) as
+the redirect address. The web app must forward `/api` to the server, as its image does.
+
 | Variable | Notes |
 |---|---|
 | `EmailIntake__ConnectorMode` | `Fake` (default) simulates mailboxes. Set `Live` to connect to Microsoft 365, Gmail or IMAP. |
-| `EmailIntake__OAuth__RedirectBaseUrl` | Only when the API has another public address than the web app. Default: `App__PublicUrl`. Register `<that address>/api/v1/email-sources/oauth/<provider>/callback` (provider: `microsoft` or `google`) as the redirect address in Microsoft Entra or Google Cloud. |
 | `EmailIntake__OAuth__Microsoft__ClientId` | Application (client) ID from Microsoft Entra. |
 | `EmailIntake__OAuth__Microsoft__ClientSecret` | Client secret (its value, not its ID) of that application. |
 | `EmailIntake__OAuth__Microsoft__Tenant` | `organizations` (default), or your tenant ID. |

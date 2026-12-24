@@ -282,7 +282,7 @@ public sealed class EmailIntakeImapOptions
 
 public sealed class EmailIntakeOAuthOptions
 {
-    /// <summary>Public base URL of this server, used for the redirect URI, e.g. https://localhost:56432. Empty: App:PublicUrl.</summary>
+    /// <summary>Base of the redirect URI. Set from App:PublicUrl by <see cref="PublicUrlDefaults"/>.</summary>
     public string? RedirectBaseUrl { get; set; }
 
     public OAuthClientOptions Microsoft { get; set; } = new() { Tenant = "organizations" };

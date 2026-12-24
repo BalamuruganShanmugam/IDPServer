@@ -36,12 +36,12 @@ public class PublicUrlTests
     }
 
     [Fact]
-    public void Another_Api_Address_And_Further_Origins_Still_Work()
+    public void Further_Origins_Are_Allowed_But_Sign_In_Always_Returns_To_The_Public_Address()
     {
-        var configuration = Config(("App:PublicUrl", "https://idp.company.com"), ("EmailIntake:OAuth:RedirectBaseUrl", "https://api.company.com"),
+        var configuration = Config(("App:PublicUrl", "https://idp.company.com"), ("EmailIntake:OAuth:RedirectBaseUrl", "https://old.company.com"),
             ("Cors:AllowedOrigins:0", "https://other.company.com/"), ("Cors:AllowedOrigins:1", "https://IDP.company.com"));
 
-        Assert.Equal("https://api.company.com", Apply(configuration).Email.OAuth.RedirectBaseUrl);
+        Assert.Equal("https://idp.company.com", Apply(configuration).Email.OAuth.RedirectBaseUrl);
         Assert.Equal("https://other.company.com,https://IDP.company.com", string.Join(",", PublicUrl.AllowedOrigins(configuration)));
     }
 

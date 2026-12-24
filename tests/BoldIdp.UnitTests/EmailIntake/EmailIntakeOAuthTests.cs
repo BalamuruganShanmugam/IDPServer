@@ -81,6 +81,17 @@ public sealed class EmailIntakeOAuthTests
 
 
     [Fact]
+    public void Sign_In_Without_A_Public_Address_Names_The_Missing_Setting()
+    {
+        var f = new Fixture();
+        f.Options.OAuth.RedirectBaseUrl = null;
+
+        var error = Assert.Throws<OAuthSignInException>(() => f.OAuth.Start("google", Origins[0], Origins));
+
+        Assert.Contains("App:PublicUrl", error.Message);
+    }
+
+    [Fact]
     public async Task Popup_Sign_In_Stores_A_Connection_And_Reports_It_Once()
     {
         var f = new Fixture();

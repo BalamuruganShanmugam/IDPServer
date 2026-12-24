@@ -48,12 +48,6 @@ public sealed class PublicUrlDefaults : IPostConfigureOptions<IdentitySettings>,
     /// <summary>The public address is the only source: Identity:InvitationBaseUrl is no longer a setting.</summary>
     public void PostConfigure(string? name, IdentitySettings options) => options.InvitationBaseUrl = PublicUrl.Get(_configuration) ?? string.Empty;
 
-    /// <summary>EmailIntake:OAuth:RedirectBaseUrl wins when set, for an API on another address than the web app.</summary>
-    public void PostConfigure(string? name, EmailIntakeOptions options)
-    {
-        if (string.IsNullOrWhiteSpace(options.OAuth.RedirectBaseUrl))
-        {
-            options.OAuth.RedirectBaseUrl = PublicUrl.Get(_configuration);
-        }
-    }
+    /// <summary>The web app forwards /api to the server, so the public address also receives the mailbox sign-in. EmailIntake:OAuth:RedirectBaseUrl is no longer a setting.</summary>
+    public void PostConfigure(string? name, EmailIntakeOptions options) => options.OAuth.RedirectBaseUrl = PublicUrl.Get(_configuration);
 }
