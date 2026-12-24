@@ -50,7 +50,7 @@ All writes run inside `UserMutationGate`, one at a time per instance. The unique
 | Forgot password | 1 hour | at most one mail per minute; the answer is always the same |
 | Reset by administrator, mailed or copied | 24 hours | the old password works until the new one is set |
 
-Mail is sent through SMTP when `Email:Host` and `Email:FromAddress` are set; otherwise the link is logged and `InvitationDelivery` says so.
+Mail is sent through SMTP when `Email:Host` and `Email:Username` (an email address, also the sender) are set, always with TLS; otherwise the link is logged and `InvitationDelivery` says so.
 
 ## 4. Admin audit
 

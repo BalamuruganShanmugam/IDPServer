@@ -45,10 +45,10 @@ public sealed class SmtpInvitationEmailSender : IInvitationEmailSender
                 DeliveryMethod = SmtpDeliveryMethod.Network,
                 Timeout = Math.Max(1, settings.TimeoutSeconds) * 1000,
             };
-            if (!string.IsNullOrWhiteSpace(settings.Username))
+            if (!string.IsNullOrWhiteSpace(settings.Password))
             {
                 client.UseDefaultCredentials = false;
-                client.Credentials = new NetworkCredential(settings.Username, settings.Password);
+                client.Credentials = new NetworkCredential(settings.Username.Trim(), settings.Password);
             }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -98,30 +98,30 @@ public sealed class SmtpInvitationEmailSender : IInvitationEmailSender
         if (!string.IsNullOrWhiteSpace(settings.Username) && text.Contains("connection was closed", StringComparison.OrdinalIgnoreCase))
         {
             return "the mail server closed the connection while signing in, which is how Gmail rejects the sign-in. Set Email:Password to a Google app password "
-                + "(Google Account > Security > 2-Step Verification on > App passwords, 16 letters, no spaces), make Email:Username the full Gmail address that created it, "
-                + "and Email:FromAddress the same address. Your normal Gmail password does not work.";
+                + "(Google Account > Security > 2-Step Verification on > App passwords, 16 letters, no spaces), and make Email:Username the full Gmail address that created it. "
+                + "Your normal Gmail password does not work.";
         }
 
         if (ex is OperationCanceledException || text.Contains("timed out", StringComparison.OrdinalIgnoreCase))
         {
-            return $"that {settings.Host}:{settings.Port} can be reached from this machine (firewall, VPN, proxy). Use port 587 with EnableSsl true; port 465 is not supported.";
+            return $"that {settings.Host}:{settings.Port} can be reached from this machine (firewall, VPN, proxy). Use port 587; port 465 is not supported.";
         }
 
         if (text.Contains("SSL", StringComparison.OrdinalIgnoreCase) || text.Contains("TLS", StringComparison.OrdinalIgnoreCase) || ex is System.Security.Authentication.AuthenticationException)
         {
-            return "Email:EnableSsl (true for Gmail / Microsoft 365 on port 587, false for smtp4dev).";
+            return "that the mail server supports STARTTLS on Email:Port (usually 587) and that its certificate is valid for Email:Host.";
         }
 
-        return string.IsNullOrWhiteSpace(settings.Username)
-            ? "Email:Host, Email:Port and Email:EnableSsl. Email:Username is empty, so no sign-in is sent to the mail server."
-            : "Email:Host, Email:Port, Email:EnableSsl, Email:Username and Email:Password.";
+        return string.IsNullOrWhiteSpace(settings.Password)
+            ? "Email:Host and Email:Port. Email:Password is empty, so no sign-in is sent to the mail server."
+            : "Email:Host, Email:Port, Email:Username and Email:Password.";
     }
 
     private static MailMessage BuildMessage(InvitationEmail email, EmailSettings settings)
     {
         var message = new MailMessage
         {
-            From = new MailAddress(settings.FromAddress.Trim(), settings.FromName),
+            From = settings.Sender!,
             Subject = email.Subject,
             Body = email.Body,
             IsBodyHtml = false,

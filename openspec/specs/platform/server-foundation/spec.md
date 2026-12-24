@@ -93,7 +93,7 @@ With a database the job table is the queue: a job is claimed with a 10 minute le
 | `Integrations:SecretEncryptionKey` | start-up fails. Covers Environment Variables and the AI key only; intake secrets use the Data Protection key ring below |
 | `Identity:BootstrapAdmin` | nobody can sign in to an empty database |
 | `App:PublicUrl` (full http or https address) | start-up logs a warning; links point to `http://localhost:5173` and Microsoft or Google mailbox sign-in is refused. Also the return address of the mailbox sign-in, an allowed origin and the address shown for API sources. Never taken from the request |
-| `Email:Host`, `Email:FromAddress` | no mail is sent; links are only written to the log |
+| `Email:Host`, `Email:Username` (an email address, also the sender) | no mail is sent; links are only written to the log |
 | `EmailIntake:ConnectorMode` (development only) | `Live`; `appsettings.Development.json` sets `Fake` (simulated mailboxes), which every other environment ignores |
 | `ApiIntake:DataProtectionKeysPath` | encrypted intake secrets may be unreadable after a redeploy |
 | `Cors:AllowedOrigins` | only for client origins other than `App:PublicUrl`; wildcards stop start-up |
@@ -129,3 +129,4 @@ Tests: `tests/BoldIdp.IntegrationTests/` (`ApiSmokeTests`, `CorsTests`, `Phase4H
 | 2026-12-24 | not assigned | not assigned | feature | Email, folder and SFTP sources, mailbox sign-ins and import ledgers are stored in the database (no migration); file storage and `EmailIntake:Storage:*` removed; one poll per source across instances (closes SG-05). Tests NOT RUN | 8 |
 | 2026-12-24 | not assigned | not assigned | feature | `EmailIntake:OAuth:RedirectBaseUrl` removed: the mailbox sign-in always returns to `App:PublicUrl`. `PublicUrlTests`, `EmailIntakeOAuthTests`. Full test run NOT RUN | 8 |
 | 2026-12-24 | not assigned | not assigned | feature | Real mailboxes (`Live`) are the default; `Fake` is honoured only in development. `MailboxModeTests` NOT RUN | 8 |
+| 2026-12-24 | not assigned | not assigned | feature | `Email:FromAddress`, `Email:FromName` and `Email:EnableSsl` removed: emails are sent from `Email:Username` as "Bold IDP", always with TLS. `SmtpInvitationEmailSenderTests`. Full test run NOT RUN | 8 |

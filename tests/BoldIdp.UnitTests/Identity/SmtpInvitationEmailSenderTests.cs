@@ -115,11 +115,24 @@ public sealed class SmtpInvitationEmailSenderTests
     }
 
     [Fact]
-    public void Configured_Needs_Host_And_From_Address()
+    public void Configured_Needs_Host_And_An_Email_Address_As_Username()
     {
         Assert.False(new EmailSettings { Host = "smtp.example" }.IsConfigured);
-        Assert.False(new EmailSettings { FromAddress = "noreply@example" }.IsConfigured);
-        Assert.True(new EmailSettings { Host = "smtp.example", FromAddress = "noreply@example" }.IsConfigured);
+        Assert.False(new EmailSettings { Username = "noreply@example" }.IsConfigured);
+        Assert.False(new EmailSettings { Host = "smtp.example", Username = "apikey" }.IsConfigured);
+        Assert.True(new EmailSettings { Host = "smtp.example", Username = "noreply@example" }.IsConfigured);
+    }
+
+    [Fact]
+    public void Configuration_Cannot_Turn_Tls_Off()
+    {
+        var settings = new EmailSettings();
+        Microsoft.Extensions.Configuration.ConfigurationBinder.Bind(
+            Microsoft.Extensions.Configuration.MemoryConfigurationBuilderExtensions.AddInMemoryCollection(
+                new Microsoft.Extensions.Configuration.ConfigurationBuilder(), new Dictionary<string, string?> { ["EnableSsl"] = "false", ["Host"] = "smtp.example" }).Build(), settings);
+
+        Assert.Equal("smtp.example", settings.Host);
+        Assert.True(settings.EnableSsl);
     }
 
     [Fact]
@@ -127,13 +140,14 @@ public sealed class SmtpInvitationEmailSenderTests
     {
         using var server = new FakeSmtpServer();
         var outbox = new InMemoryInvitationOutbox();
-        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, FromAddress = "noreply@bold-idp.example", FromName = "Bold IDP" }, outbox)
+        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, Username = "noreply@bold-idp.example" }, outbox)
             .SendAsync(Email());
         await server.Done.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(InvitationDelivery.Sent, result);
         Assert.Contains("noreply@bold-idp.example", server.MailFrom);
         Assert.Contains("marco@contoso.example", Assert.Single(server.RcptTo));
+        Assert.Contains("Bold IDP", server.Data);
         Assert.Contains("Subject: You're invited to Bold IDP", server.Data);
         Assert.Contains("text/plain", server.Data);
         Assert.Contains("text/html", server.Data);
@@ -142,10 +156,10 @@ public sealed class SmtpInvitationEmailSenderTests
     }
 
     [Fact]
-    public async Task Logs_In_When_A_Username_Is_Set()
+    public async Task Logs_In_When_A_Password_Is_Set()
     {
         using var server = new FakeSmtpServer();
-        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, FromAddress = "noreply@bold-idp.example", Username = "mailer", Password = "secret" })
+        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, Username = "noreply@bold-idp.example", Password = "secret" })
             .SendAsync(Email());
         await server.Done.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(InvitationDelivery.Sent, result);
@@ -156,7 +170,7 @@ public sealed class SmtpInvitationEmailSenderTests
     public async Task Rejected_Login_Is_Reported_As_Failed_Not_Thrown()
     {
         using var server = new FakeSmtpServer(rejectAuth: true);
-        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, FromAddress = "noreply@bold-idp.example", Username = "mailer", Password = "wrong" })
+        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, Username = "noreply@bold-idp.example", Password = "wrong" })
             .SendAsync(Email());
         Assert.Equal(InvitationDelivery.Failed, result);
     }
@@ -166,7 +180,7 @@ public sealed class SmtpInvitationEmailSenderTests
     {
         using var server = new FakeSmtpServer(rejectAuth: true);
         var logger = new CapturingLogger();
-        await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, FromAddress = "noreply@bold-idp.example", Username = "mailer", Password = "wrong-secret" }, logger: logger)
+        await Sender(new EmailSettings { Host = "127.0.0.1", Port = server.Port, EnableSsl = false, Username = "noreply@bold-idp.example", Password = "wrong-secret" }, logger: logger)
             .SendAsync(Email());
 
         var warning = Assert.Single(logger.Messages, m => m.Contains("could not be sent"));
@@ -199,7 +213,7 @@ public sealed class SmtpInvitationEmailSenderTests
         });
 
         var logger = new CapturingLogger();
-        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = port, EnableSsl = false, FromAddress = "me@gmail.example", Username = "me@gmail.example", Password = "wrong-secret", TimeoutSeconds = 5 }, logger: logger)
+        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = port, EnableSsl = false, Username = "me@gmail.example", Password = "wrong-secret", TimeoutSeconds = 5 }, logger: logger)
             .SendAsync(Email());
         await serverTask;
         listener.Stop();
@@ -219,7 +233,7 @@ public sealed class SmtpInvitationEmailSenderTests
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
 
-        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = port, EnableSsl = false, FromAddress = "noreply@bold-idp.example", TimeoutSeconds = 5 })
+        var result = await Sender(new EmailSettings { Host = "127.0.0.1", Port = port, EnableSsl = false, Username = "noreply@bold-idp.example", TimeoutSeconds = 5 })
             .SendAsync(Email());
         Assert.Equal(InvitationDelivery.Failed, result);
     }

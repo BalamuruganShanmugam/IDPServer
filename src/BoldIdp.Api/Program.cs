@@ -232,12 +232,12 @@ var emailSettings = app.Services.GetRequiredService<Microsoft.Extensions.Options
 var emailLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("EmailStartup");
 if (emailSettings.IsConfigured)
 {
-    emailLogger.LogInformation("Email sending is on: {Host}:{Port}, TLS {EnableSsl}, from {FromAddress}, sign-in {HasUser}.",
-        emailSettings.Host, emailSettings.Port, emailSettings.EnableSsl, emailSettings.FromAddress, string.IsNullOrWhiteSpace(emailSettings.Username) ? "none" : "user name set");
+    emailLogger.LogInformation("Email sending is on: {Host}:{Port}, from {Username}, sign-in {SignIn}.",
+        emailSettings.Host, emailSettings.Port, emailSettings.Username, string.IsNullOrWhiteSpace(emailSettings.Password) ? "none" : "password set");
 }
 else
 {
-    emailLogger.LogWarning("Email sending is off: Email:Host and Email:FromAddress must both be set (environment {Environment}). Invitation and reset links are only written to this log.",
+    emailLogger.LogWarning("Email sending is off: set Email:Host, and Email:Username to an email address, which is also the sender (environment {Environment}). Invitation and reset links are only written to this log.",
         app.Environment.EnvironmentName);
 }
 
