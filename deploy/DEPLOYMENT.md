@@ -67,7 +67,7 @@ A new installation has no other way to sign in, so set all three for the first s
 ## Web app address and email
 | Variable | Notes |
 |---|---|
-| `App__PublicUrl` | The address people use to open Bold IDP, for example `https://idp.company.com`. Used for invitation and password-reset links and for Microsoft or Google mailbox sign-in. The server starts without it and logs a warning, but those links then point to `http://localhost:5173` and mailbox sign-in is refused. **Set it.** |
+| `App__PublicUrl` | The address people use to open Bold IDP, for example `https://idp.company.com`. Used for invitation and password-reset links, for Microsoft or Google mailbox sign-in and for the addresses shown for API sources. The server starts without it and logs a warning, but those links then point to `http://localhost:5173` and mailbox sign-in is refused. **Set it.** |
 | `Email__Host`, `Email__Port` (587), `Email__EnableSsl` (true) | SMTP server for invitation and password-reset emails. If `Email__Host` is empty, no email is sent and the links are written to the log. |
 | `Email__Username`, `Email__Password` | SMTP sign-in, if your server needs one. |
 | `Email__FromAddress`, `Email__FromName` (`Bold IDP`) | Sender of those emails. |

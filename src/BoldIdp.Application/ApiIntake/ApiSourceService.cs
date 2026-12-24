@@ -1,5 +1,6 @@
 using BoldIdp.Application.Identity;
 using BoldIdp.Domain.ApiIntake;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -15,6 +16,7 @@ public sealed class ApiSourceService
     private readonly AdminAuditLog _audit;
     private readonly ITenantProvider _tenant;
     private readonly IOptionsMonitor<ApiIntakeOptions> _options;
+    private readonly IConfiguration _configuration;
     private readonly TimeProvider _clock;
     private readonly ILogger<ApiSourceService> _logger;
 
@@ -26,6 +28,7 @@ public sealed class ApiSourceService
         AdminAuditLog audit,
         ITenantProvider tenant,
         IOptionsMonitor<ApiIntakeOptions> options,
+        IConfiguration configuration,
         TimeProvider clock,
         ILogger<ApiSourceService> logger)
     {
@@ -36,6 +39,7 @@ public sealed class ApiSourceService
         _audit = audit;
         _tenant = tenant;
         _options = options;
+        _configuration = configuration;
         _clock = clock;
         _logger = logger;
     }
@@ -46,7 +50,8 @@ public sealed class ApiSourceService
     {
         var options = _options.CurrentValue;
         return new ApiIntakeSettingsDto(
-            (options.PublicBaseUrl ?? string.Empty).Trim().TrimEnd('/'),
+            // Empty: the web app shows its own address.
+            PublicUrl.Get(_configuration) ?? string.Empty,
             InboundFileSniffer.FileTypeNames,
             options.EffectiveMaxPages,
             ApiIntakeRules.MaxFileSizeMb,

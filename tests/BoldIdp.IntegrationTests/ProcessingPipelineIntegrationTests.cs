@@ -37,8 +37,7 @@ public sealed class ProcessingPipelineIntegrationTests : IDisposable
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Storage:RootPath"] = _storageRoot,
-                ["Database:UsePostgreSql"] = "false"
+                ["Storage:RootPath"] = _storageRoot
             })
             .Build();
 

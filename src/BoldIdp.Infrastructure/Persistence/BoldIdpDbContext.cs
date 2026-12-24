@@ -27,8 +27,7 @@ public static class DatabaseProviderResolver
         var value = (options.Provider ?? string.Empty).Replace("-", string.Empty).Replace("_", string.Empty).Replace(" ", string.Empty).Trim().ToLowerInvariant();
         return value switch
         {
-            "" => options.UsePostgreSql ? DatabaseProvider.PostgreSql : DatabaseProvider.InMemory,
-            "inmemory" or "memory" or "none" => DatabaseProvider.InMemory,
+            "" or "inmemory" or "memory" or "none" => DatabaseProvider.InMemory,
             "postgresql" or "postgres" or "npgsql" or "pgsql" => DatabaseProvider.PostgreSql,
             "sqlserver" or "mssql" or "azuresql" => DatabaseProvider.SqlServer,
             _ => throw new InvalidOperationException(

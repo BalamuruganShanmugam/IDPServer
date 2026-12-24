@@ -72,6 +72,16 @@ public sealed class ApiIntakeApiTests : IClassFixture<WebApplicationFactory<Prog
         return new Created(source.GetProperty("id").GetString()!, source.GetProperty("endpointPath").GetString()!, json.GetProperty("apiKey").GetString()!, secret);
     }
 
+    [Fact]
+    public async Task The_shown_address_is_the_public_url()
+    {
+        var client = Client(new() { ["App:PublicUrl"] = "https://idp.company.com/" });
+
+        var settings = await JsonOf(await client.SendAsync(Admin(HttpMethod.Get, "/api/v1/api-sources/settings")));
+
+        Assert.Equal("https://idp.company.com", settings.GetProperty("publicBaseUrl").GetString());
+    }
+
     private static async Task<HttpRequestMessage> Upload(
         string path, string? apiKey, byte[] file, string fileName = "invoice.png", string? secret = null, long? timestamp = null,
         string? idempotencyKey = null, string? externalReference = null)

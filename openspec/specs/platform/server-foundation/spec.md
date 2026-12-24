@@ -92,7 +92,7 @@ With a database the job table is the queue: a job is claimed with a 10 minute le
 | `Audit:Integrity:Keys` and `ActiveKeyId` (base64, 32 bytes or more), optional | when neither is set, the key is derived from `Integrations:SecretEncryptionKey` (HKDF-SHA256, id `derived-<fingerprint>`); start-up fails when that is not base64 of 32 bytes or more, or when only one of the two is set |
 | `Integrations:SecretEncryptionKey` | start-up fails. Covers Environment Variables and the AI key only; intake secrets use the Data Protection key ring below |
 | `Identity:BootstrapAdmin` | nobody can sign in to an empty database |
-| `App:PublicUrl` (full http or https address) | start-up logs a warning; links point to `http://localhost:5173` and Microsoft or Google mailbox sign-in is refused. Also the default of `EmailIntake:OAuth:RedirectBaseUrl` and an allowed origin. Never taken from the request |
+| `App:PublicUrl` (full http or https address) | start-up logs a warning; links point to `http://localhost:5173` and Microsoft or Google mailbox sign-in is refused. Also the default of `EmailIntake:OAuth:RedirectBaseUrl`, an allowed origin and the address shown for API sources. Never taken from the request |
 | `Email:Host`, `Email:FromAddress` | no mail is sent; links are only written to the log |
 | `EmailIntake:ConnectorMode=Live`, or `EmailIntake:Storage:Mode=File` | email, folder and SFTP sources are kept in memory and lost on restart, also with a database (SG-05) |
 | `ApiIntake:DataProtectionKeysPath` | encrypted intake secrets may be unreadable after a redeploy |
@@ -125,3 +125,4 @@ Tests: `tests/BoldIdp.IntegrationTests/` (`ApiSmokeTests`, `CorsTests`, `Phase4H
 | 2026-12-24 | not assigned | not assigned | feature | Audit key derived from `Integrations:SecretEncryptionKey` when no audit key is configured; configured keys unchanged. `AuditIntegrityDerivedKeyTests`, `EncryptionKeyStartupTests` | 8, AC-3 |
 | 2026-12-24 | not assigned | not assigned | feature | Removed the settings nothing read: `Queue:*`, `Storage:UseBlobStorage`, `Storage:BlobContainerName`. Deployment guides corrected (key ring, client secrets, source storage, web app licence) | 8 |
 | 2026-12-24 | not assigned | not assigned | feature | One public address, `App:PublicUrl`, replaces `Identity:InvitationBaseUrl` and is the default for the mailbox redirect address and an allowed origin. `PublicUrlTests` | 8 |
+| 2026-12-24 | not assigned | not assigned | feature | Removed duplicate settings: `Database:UsePostgreSql` (use `Database:Provider`) and `ApiIntake:PublicBaseUrl` (API source addresses use `App:PublicUrl`). `publicBaseUrl` in the API is unchanged | 8 |

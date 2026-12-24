@@ -7,9 +7,6 @@ public sealed class ApiIntakeOptions
 {
     public const string SectionName = "ApiIntake";
 
-    /// <summary>Public address callers use, for example "https://idp.company.com". Empty: the client uses its own origin.</summary>
-    public string PublicBaseUrl { get; set; } = string.Empty;
-
     public int MaxPagesPerDocument { get; set; } = 500;
 
     /// <summary>Addresses or CIDR ranges of reverse proxies whose X-Forwarded-For header is trusted (for example the nginx container network).</summary>

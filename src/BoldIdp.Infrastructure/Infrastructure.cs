@@ -31,9 +31,6 @@ public sealed class DatabaseOptions
     /// <summary>InMemory (default, nothing survives a restart), PostgreSql or SqlServer. Case-insensitive.</summary>
     public string Provider { get; init; } = string.Empty;
 
-    /// <summary>Legacy switch: true means PostgreSql when <see cref="Provider"/> is empty.</summary>
-    public bool UsePostgreSql { get; init; }
-
     public string ConnectionString { get; init; } = string.Empty;
 
     /// <summary>How often changed data is written to the database, in seconds. Data is also written at shutdown.</summary>
