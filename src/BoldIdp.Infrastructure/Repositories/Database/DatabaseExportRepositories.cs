@@ -24,7 +24,10 @@ public sealed class DatabaseExportJobRepository : IExportJobRepository
         var stored = await db.ExportJobs.FirstOrDefaultAsync(x => x.Id == job.Id, cancellationToken);
         if (stored is not null)
         {
-            db.Entry(stored).CurrentValues.SetValues(job);
+            var entry = db.Entry(stored);
+            entry.CurrentValues.SetValues(job);
+            // The saved mapping changes only through ReplaceMappingAsync: a running export must not put an older one back.
+            entry.Property(x => x.MappingSnapshot).CurrentValue = entry.Property(x => x.MappingSnapshot).OriginalValue;
             await db.SaveChangesAsync(cancellationToken);
             return;
         }
@@ -36,9 +39,9 @@ public sealed class DatabaseExportJobRepository : IExportJobRepository
         }
         catch (DbUpdateException)
         {
-            // A document has exactly one export job (unique index). If another instance created it first, this event was already handled.
+            // A document has one export job per destination (unique index). If another instance created it first, this event was already handled.
             db.ChangeTracker.Clear();
-            if (await db.ExportJobs.AsNoTracking().AnyAsync(x => x.DocumentId == job.DocumentId, cancellationToken))
+            if (await db.ExportJobs.AsNoTracking().AnyAsync(x => x.DocumentId == job.DocumentId && x.DestinationId == job.DestinationId && x.DestinationId != "", cancellationToken))
             {
                 return;
             }
@@ -51,6 +54,26 @@ public sealed class DatabaseExportJobRepository : IExportJobRepository
     {
         await using var db = await OpenAsync(cancellationToken);
         return await db.ExportJobs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == exportJobId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<ExportJob>> UnfinishedAsync(string destinationId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        return await db.ExportJobs.AsNoTracking().Where(x => x.DestinationId == destinationId && x.Status != ExportStatus.Exported).ToListAsync(cancellationToken);
+    }
+
+    public async Task SaveMissingMappingAsync(string destinationId, string schemaId, string mapping, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        await db.ExportJobs.Where(x => x.DestinationId == destinationId && x.SchemaId == schemaId && x.Status != ExportStatus.Exported && x.MappingSnapshot == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.MappingSnapshot, mapping), cancellationToken);
+    }
+
+    public async Task ReplaceMappingAsync(Guid exportJobId, string mapping, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        await db.ExportJobs.Where(x => x.Id == exportJobId && x.Status != ExportStatus.Exported)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.MappingSnapshot, mapping), cancellationToken);
     }
 
     public Task<ExportJobPage> QueryAsync(ExportStatus? status, Guid? documentId, int page, int pageSize, CancellationToken cancellationToken = default) =>
@@ -80,6 +103,13 @@ public sealed class DatabaseExportJobRepository : IExportJobRepository
         var rows = await query.OrderByDescending(x => x.CreatedOn).ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
         return new ExportJobPage(rows, total);
+    }
+
+    public async Task<IReadOnlyCollection<ExportState>> StatesAsync(Guid? documentId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        return await db.ExportJobs.AsNoTracking().Where(x => documentId == null || x.DocumentId == documentId)
+            .Select(x => new ExportState(x.Id, x.DocumentId, x.DestinationId, x.Status, x.CreatedOn)).ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyDictionary<ExportStatus, int>> CountByStatusAsync(CancellationToken cancellationToken = default)

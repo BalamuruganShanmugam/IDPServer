@@ -187,11 +187,12 @@ public sealed class RepositoryMonitoringReadStore : IMonitoringReadStore
     {
         var scoped = (await TenantDocumentsAsync(tenantId, cancellationToken)).Where(d => MonitoringFacts.InSchemas(d.SchemaName, schemaNames)).ToArray();
         var documents = scoped.Select(d => d.Id).ToHashSet();
-        var jobs = (await _exports.GetAllAsync(cancellationToken)).Where(e => documents.Contains(e.DocumentId)).ToArray();
-        var withJob = jobs.Select(e => e.DocumentId).ToHashSet();
-        // Approved and auto-approved documents have left Review and are in Export even before an export job exists.
-        var approvedWithoutJob = scoped.Count(d => (d.Status == DocumentStatus.Completed || d.Status == DocumentStatus.Ready) && !withJob.Contains(d.Id));
-        return jobs.Count(e => MonitoringFacts.PendingExportStatuses.Contains(e.Status)) + approvedWithoutJob;
+        // Export = documents whose export succeeded, whether approved by a reviewer or automatically (BUG-0026).
+        return (await _exports.GetAllAsync(cancellationToken))
+            .Where(e => documents.Contains(e.DocumentId) && e.Status == ExportStatus.Exported)
+            .Select(e => e.DocumentId)
+            .Distinct()
+            .Count();
     }
 
     public async Task<IReadOnlyList<DocumentEventRow>> GetDocumentEventsAsync(Guid tenantId, DateTimeOffset from, DateTimeOffset to, IReadOnlyCollection<string> actions, CancellationToken cancellationToken = default) =>

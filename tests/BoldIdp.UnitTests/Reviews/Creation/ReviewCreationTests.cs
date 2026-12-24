@@ -56,7 +56,7 @@ public sealed class ReviewCreationTests
         var t = new ReviewThresholds();
         Assert.Equal(0.80m, t.ClassificationThreshold);
         Assert.Equal(0.85m, t.OverallConfidenceThreshold);
-        Assert.Equal(0.80m, t.FieldConfidenceThreshold);
+        Assert.Equal(0.85m, t.FieldConfidenceThreshold);
     }
 
     // ---- T-04.2.2 no reason -> no review
@@ -79,6 +79,7 @@ public sealed class ReviewCreationTests
     public void Classification_below_threshold_is_uncertain()
     {
         Assert.Equal(new[] { ReviewReason.ClassificationUncertain }, Eval(Event(classification: 0.79m)).Reasons);
+        Assert.Equal(new[] { ReviewReason.ClassificationUncertain }, Eval(Event(classification: 0.95m) with { SchemaUncertain = true }).Reasons);
     }
 
     [Fact]

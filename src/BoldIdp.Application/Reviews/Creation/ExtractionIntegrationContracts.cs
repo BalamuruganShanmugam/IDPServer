@@ -17,7 +17,8 @@ public sealed record ExtractionCompletedEvent(
     IReadOnlyCollection<ExtractedFieldDto> Fields,
     IReadOnlyCollection<ValidationErrorDto> ValidationErrors,
     bool ManualReviewRequired,
-    DateTime CompletedAtUtc);
+    DateTime CompletedAtUtc,
+    bool SchemaUncertain = false);
 
 /// <summary>In-process (Phase 1) transport envelope; the event contract itself stays transport-agnostic.</summary>
 public sealed record ExtractionCompletedNotification(ExtractionCompletedEvent Event) : INotification;
@@ -52,7 +53,7 @@ public interface ITenantReviewConfigurationProvider
 
 public sealed class ReviewThresholds
 {
-    public decimal FieldConfidenceThreshold { get; init; } = 0.80m;
+    public decimal FieldConfidenceThreshold { get; init; } = AutoApprovalEvaluator.DefaultThreshold;
 
     public decimal ClassificationThreshold { get; init; } = 0.80m;
 

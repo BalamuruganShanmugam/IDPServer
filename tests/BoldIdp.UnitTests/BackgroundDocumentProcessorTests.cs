@@ -128,6 +128,30 @@ public sealed class BackgroundDocumentProcessorTests
     }
 
     [Fact]
+    public async Task Upload_Registers_The_Document_Before_The_Job_Can_Be_Claimed()
+    {
+        // The database queue claims any Queued job row by polling, so the document row must exist by the time the job row is saved.
+        // Otherwise a worker builds its own document row while the upload saves the real one, and the second insert fails (duplicate key).
+        var legacy = new TestLegacyDocumentRepository();
+        var jobs = new DocumentCheckingJobRepository(legacy);
+        var handler = new BoldIdp.Application.Documents.UploadDocumentCommandHandler(
+            new TestDocumentRepository(), jobs, new TestQueue(), new TestStorageService(), legacy, new FixedTenantProvider());
+
+        await handler.Handle(
+            new BoldIdp.Application.Documents.UploadDocumentCommand(new BoldIdp.Contracts.Documents.UploadDocumentRequest
+            {
+                TenantId = BoldIdp.Application.DefaultTenant.Id,
+                FileName = "Invoice.pdf",
+                ContentType = "application/pdf",
+                ContentBytes = FrameAsValidFile("application/pdf", Encoding.UTF8.GetBytes("Invoice Number: 1"))
+            }),
+            CancellationToken.None);
+
+        Assert.True(jobs.Saved, "the upload must save a job");
+        Assert.True(jobs.DocumentExistedWhenJobWasSaved, "the document row must exist before the job row is saved");
+    }
+
+    [Fact]
     public async Task ProcessJobAsync_Should_Not_Reach_ReviewRequired_When_Review_Creation_Fails()
     {
         var documentRepository = new TestDocumentRepository();
@@ -731,10 +755,108 @@ public sealed class BackgroundDocumentProcessorTests
         Assert.False(snapshot.Running);
     }
 
+    // ---- memory: the file bytes are released once a job ends ----
+
+    [Theory]
+    [InlineData("Invoice Number: 1", DocumentStatus.ReviewRequired)]
+    [InlineData("BAD", DocumentStatus.Failed)]
+    public async Task File_Bytes_Are_Released_When_Processing_Ends_And_The_Original_Stays_In_Storage(string content, DocumentStatus expected)
+    {
+        var rig = new Rig();
+        rig.Processor = ProcessorWith(rig, new SelectiveExtractionProvider());
+        var (jobId, documentId) = await SeedInto(rig, rig.Jobs, content);
+
+        await rig.Processor.ProcessJobAsync(jobId);
+
+        var document = (await rig.Legacy.GetByIdAsync(documentId))!;
+        Assert.Equal(expected, document.Status);
+        Assert.Empty(document.ContentBytes);
+        Assert.True(document.ContentLength > 0);
+        Assert.True(await rig.Storage.ExistsAsync(document.StoragePath!));
+    }
+
+    [Fact]
+    public async Task File_Bytes_Stay_Until_The_Last_Job_Using_The_Document_Ends()
+    {
+        var rig = new Rig();
+        var extractor = new BlockFirstExtractionProvider();
+        rig.Processor = ProcessorWith(rig, extractor);
+        var (firstJob, documentId) = await SeedInto(rig, rig.Jobs, "Invoice Number: 1");
+        var secondJob = Guid.NewGuid();
+        await rig.Jobs.SaveAsync(new DocumentProcessingJob { JobId = secondJob, DocumentId = documentId, Status = "Queued", CurrentStage = "Queued", CreatedAtUtc = DateTimeOffset.UtcNow });
+
+        var first = rig.Processor.ProcessJobAsync(firstJob);
+        await extractor.FirstStarted.Task;
+        await rig.Processor.ProcessJobAsync(secondJob);
+        var document = (await rig.Legacy.GetByIdAsync(documentId))!;
+        Assert.NotEmpty(document.ContentBytes);
+
+        extractor.Release.SetResult();
+        await first;
+        Assert.Empty(document.ContentBytes);
+    }
+
+    [Fact]
+    public async Task A_Call_That_Times_Out_Fails_The_Document_Instead_Of_Leaving_It_In_Processing()
+    {
+        var rig = new Rig();
+        rig.Processor = ProcessorWith(rig, new TimingOutExtractionProvider());
+        var (jobId, documentId) = await SeedInto(rig, rig.Jobs, "Invoice Number: 1");
+
+        await rig.Processor.ProcessJobAsync(jobId);
+
+        Assert.Equal(DocumentStatus.Failed, (await rig.Legacy.GetByIdAsync(documentId))!.Status);
+        Assert.Equal("Failed", (await rig.Jobs.GetAsync(jobId))!.Status);
+    }
+
+    [Fact]
+    public async Task Stopping_The_Server_Does_Not_Fail_The_Document()
+    {
+        var rig = new Rig();
+        using var stopping = new CancellationTokenSource();
+        rig.Processor = ProcessorWith(rig, new TimingOutExtractionProvider(stopping));
+        var (jobId, documentId) = await SeedInto(rig, rig.Jobs, "Invoice Number: 1");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => rig.Processor.ProcessJobAsync(jobId, stopping.Token));
+
+        Assert.Equal(DocumentStatus.Processing, (await rig.Legacy.GetByIdAsync(documentId))!.Status);
+    }
+
+    private sealed class TimingOutExtractionProvider(CancellationTokenSource? stopping = null) : LegacyExtractionProvider
+    {
+        public Task<ExtractionResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default)
+        {
+            stopping?.Cancel();
+            throw new TaskCanceledException("timed out");
+        }
+    }
+
+    private static BackgroundDocumentProcessor ProcessorWith(Rig rig, LegacyExtractionProvider extractor) =>
+        new(rig.Documents, rig.Jobs, rig.Storage, rig.Queue, rig.Legacy, new TestOcrProvider(), extractor, new TestExtractionStorageService(rig.Legacy),
+            new KeywordEngine(), RealResolver(), new NoopLogger<BackgroundDocumentProcessor>(), new RecordingReviewRecordService(), rig.State);
+
+    private sealed class BlockFirstExtractionProvider : LegacyExtractionProvider
+    {
+        private int _calls;
+        public readonly TaskCompletionSource FirstStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<ExtractionResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                FirstStarted.SetResult();
+                await Release.Task;
+            }
+
+            return await new TestExtractionProvider().ProcessAsync(document, cancellationToken);
+        }
+    }
+
     private sealed class SelectiveExtractionProvider : LegacyExtractionProvider
     {
         public Task<ExtractionResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default) =>
-            Encoding.UTF8.GetString(document.ContentBytes) == "BAD" ? throw new InvalidOperationException("extraction boom") : new TestExtractionProvider().ProcessAsync(document, cancellationToken);
+            Encoding.UTF8.GetString(document.ContentBytes).Contains("BAD", StringComparison.Ordinal) ? throw new InvalidOperationException("extraction boom") : new TestExtractionProvider().ProcessAsync(document, cancellationToken);
     }
 
     private static async Task<(Guid JobId, Guid DocumentId)> SeedInto(Rig rig, ApplicationProcessingJobRepository jobs, string content)
@@ -974,16 +1096,17 @@ public sealed class BackgroundDocumentProcessorTests
         return ((await legacyRepository.GetByIdAsync(id))!, spy, engine, reviews);
     }
 
-    private static void AssertFailedAtFileLevel(DocumentContext doc, SpyExtractionProvider spy, KeywordEngine engine, RecordingReviewRecordService reviews, string reasonCode)
+    private static void AssertFailedAtFileLevel(DocumentContext doc, SpyExtractionProvider spy, KeywordEngine engine, RecordingReviewRecordService reviews, string reasonCode, string? text = null)
     {
-        var reason = DocumentFailureReasons.Get(reasonCode);
+        text ??= DocumentFailureReasons.Get(reasonCode).Text;
         Assert.Equal(DocumentStatus.Failed, doc.Status);
         Assert.Equal(0, engine.Calls);
         Assert.Empty(reviews.Ensured);
         var failed = Assert.Single(doc.AuditTrail, a => a.Action == HistoryEventTypes.ProcessingFailed);
         Assert.Equal(reasonCode, failed.Metadata[DocumentFailureReasons.MetadataKey]);
-        Assert.Equal(reason.Text, failed.Metadata[HistoryEventTypes.ErrorMetadata.Message]);
-        Assert.Equal(reason.Text, BoldIdp.Application.MappingProfiles.DocumentMappingProfile.ToRepositoryDto(doc).FailureReason);
+        Assert.Equal(text, failed.Metadata[HistoryEventTypes.ErrorMetadata.Message]);
+        Assert.Equal(text, BoldIdp.Application.MappingProfiles.DocumentMappingProfile.ToRepositoryDto(doc).FailureReason);
+        Assert.Equal(DocumentFailureReasons.Get(reasonCode).Code, BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(doc)?.Code);
         Assert.False(BoldIdp.Application.MappingProfiles.DocumentMappingProfile.ToRepositoryDto(doc).CanReprocess);
     }
 
@@ -1028,7 +1151,8 @@ public sealed class BackgroundDocumentProcessorTests
         var (doc, spy, engine, reviews) = await RunRawAsync(fileName, contentType, bytes, new SpyExtractionProvider { Blank = true }, new BlankOcr());
 
         Assert.Equal(1, spy.Calls);
-        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.NoExtractableContent);
+        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.NoExtractableContent,
+            contentType == "image/png" ? DocumentContentCheck.BlankImageReason : DocumentContentCheck.EmptyDocumentReason);
     }
 
     [Fact]
@@ -1038,7 +1162,7 @@ public sealed class BackgroundDocumentProcessorTests
         var (doc, spy, engine, reviews) = await RunRawAsync("noise.png", "image/png", pngBytes, new SpyExtractionProvider { Blank = true }, new BlankOcr());
 
         Assert.Equal(1, spy.Calls);
-        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.NoExtractableContent);
+        AssertFailedAtFileLevel(doc, spy, engine, reviews, DocumentFailureReasons.NoExtractableContent, DocumentContentCheck.BlankImageReason);
     }
 
     private sealed class BlankOcr : LegacyOcrProvider
@@ -1399,6 +1523,36 @@ public sealed class BackgroundDocumentProcessorTests
             IReadOnlyCollection<FieldHighlight> highlights = Array.Empty<FieldHighlight>();
             return Task.FromResult(highlights);
         }
+    }
+
+    private sealed class FixedTenantProvider : BoldIdp.Application.ITenantProvider
+    {
+        public Guid GetTenantId() => BoldIdp.Application.DefaultTenant.Id;
+    }
+
+    /// <summary>Records whether the legacy document row already existed at the moment the job row was saved.</summary>
+    private sealed class DocumentCheckingJobRepository(TestLegacyDocumentRepository legacy) : ApplicationProcessingJobRepository
+    {
+        private readonly TestJobRepository _inner = new();
+
+        public bool Saved { get; private set; }
+
+        public bool DocumentExistedWhenJobWasSaved { get; private set; }
+
+        public async Task SaveAsync(DocumentProcessingJob job, CancellationToken cancellationToken = default)
+        {
+            Saved = true;
+            DocumentExistedWhenJobWasSaved = await legacy.GetByIdAsync(job.DocumentId, cancellationToken) is not null;
+            await _inner.SaveAsync(job, cancellationToken);
+        }
+
+        public Task<DocumentProcessingJob?> GetAsync(Guid jobId, CancellationToken cancellationToken = default) => _inner.GetAsync(jobId, cancellationToken);
+
+        public Task UpdateAsync(DocumentProcessingJob job, CancellationToken cancellationToken = default) => _inner.UpdateAsync(job, cancellationToken);
+
+        public Task<IReadOnlyCollection<DocumentProcessingJob>> GetQueuedJobsAsync(CancellationToken cancellationToken = default) => _inner.GetQueuedJobsAsync(cancellationToken);
+
+        public Task<IReadOnlyCollection<DocumentProcessingJob>> GetAllAsync(CancellationToken cancellationToken = default) => _inner.GetAllAsync(cancellationToken);
     }
 
     private sealed class NoopLogger<T> : Microsoft.Extensions.Logging.ILogger<T>

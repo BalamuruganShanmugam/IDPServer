@@ -103,37 +103,39 @@ public sealed class AiMaskingFlowTests
     private static readonly IReadOnlyList<OcrTextLine> Lines =
     [
         new(1, "Bank State Bank of India", 50, 40, 300, 20),
-        new(1, "A/c No 123456789012 IFSC SBIN0001234", 50, 80, 400, 20),
+        new(1, "Contact ravi.kumar@example.com SSN 078-05-1120", 50, 80, 400, 20),
         new(1, "Holder Ravi Kumar", 50, 120, 200, 20),
     ];
 
+    // No field is flagged: with masking On, the SDK finds the personal data (email, SSN, ...) in the text itself.
     private static readonly SchemaDefinition Schema = new("Bank", "Bank Statement",
     [
-        new FieldDefinition("AccountNumber", FieldDataType.String, false, ["A/c No"], 1) { Sensitive = true },
-        new FieldDefinition("AccountHolder", FieldDataType.String, false, null, 2) { Sensitive = true },
+        new FieldDefinition("ContactEmail", FieldDataType.String, false, ["Contact"], 1),
+        new FieldDefinition("AccountHolder", FieldDataType.String, false, null, 2),
     ]);
-
     private readonly InMemoryAiSettingsRepository _settings = new();
     private readonly FakeAiClient _client = new();
     private readonly AesGcmSecretProtector _protector = new(RandomNumberGenerator.GetBytes(32));
     private readonly AiInvoker _invoker;
 
-    public AiMaskingFlowTests()
+    public AiMaskingFlowTests() => _invoker = Invoker(_client);
+
+    private AiInvoker Invoker(IAiClient client)
     {
         var tenant = new DefaultTenantProvider();
         var clock = new FixedAiClock();
         var variables = new InMemoryEnvironmentVariableRepository();
-        var settingsService = new AiSettingsService(_settings, variables, _protector, new SecretResolver(variables, _protector), _client,
+        var settingsService = new AiSettingsService(_settings, variables, _protector, new SecretResolver(variables, _protector), client,
             new AdminAuditLog(new InMemoryAdminAuditEventRepository(), tenant, clock, NullLogger<AdminAuditLog>.Instance), tenant, clock);
-        _invoker = new AiInvoker(_settings, settingsService, _client, new AiUsageService(new InMemoryAiUsageRepository(), tenant, clock), tenant);
+        return new AiInvoker(_settings, settingsService, client, new AiUsageService(new InMemoryAiUsageRepository(), tenant, clock), tenant);
     }
 
     private Task TurnOnAsync(AiMaskingMode masking) => _settings.SaveAsync(new TenantAiSettings
     {
         TenantId = DefaultTenant.Id,
         Enabled = true,
-        Provider = AiProvider.OpenRouter,
-        BaseUrl = "https://openrouter.ai/api/v1",
+        Provider = AiProvider.OpenAI,
+        BaseUrl = "https://OpenAI.ai/api/v1",
         Model = "vendor/model",
         EncryptedApiKey = _protector.Protect("sk"),
         MaskingMode = masking,
@@ -145,28 +147,72 @@ public sealed class AiMaskingFlowTests
     };
 
     [Fact]
-    public async Task Extraction_sends_placeholders_and_restores_the_real_value_before_grounding()
+    public async Task Extraction_sends_placeholders_for_detected_data_and_restores_the_real_value_before_grounding()
     {
         await TurnOnAsync(AiMaskingMode.On);
         var document = Document(new ExtractedField { Name = "AccountHolder", Value = "Ravi Kumar", Confidence = 0.95m },
-            new ExtractedField { Name = "AccountNumber", Value = "123456789012", Confidence = 0.40m });
-        _client.Returns(AiCompletionResult.Ok("""{"f1":{"value":"[ACCOUNT_NUMBER#1]","source":"L2"}}""", 1, 1));
+            new ExtractedField { Name = "ContactEmail", Value = "ravi.kumar@example.com", Confidence = 0.40m });
+        _client.Returns(AiCompletionResult.Ok("""{"f1":{"value":"[EMAIL_ADDRESS#1]","source":"L2"}}""", 1, 1));
 
-        var outcome = await new AiFieldExtractionService(_invoker).RunAsync(document, Schema, null, _ => Task.FromResult(Lines));
+        var outcome = await new AiFieldExtractionService(_invoker, new SyncfusionSensitiveDetector()).RunAsync(document, Schema, null, _ => Task.FromResult(Lines));
 
         var input = Assert.Single(_client.Calls).Request.Input;
-        Assert.DoesNotContain("123456789012", input);
-        Assert.DoesNotContain("Ravi Kumar", input);
-        // Only fields marked Sensitive are masked; the IFSC code is not a Sensitive field here.
-        Assert.Contains("[L2] A/c No [ACCOUNT_NUMBER#1: 12 digits] IFSC SBIN0001234", input);
-        Assert.Contains("[L3] Holder [ACCOUNT_HOLDER#1: 10 characters]", input);
+        Assert.DoesNotContain("ravi.kumar@example.com", input);
+        Assert.DoesNotContain("078-05-1120", input);
+        Assert.Contains("[L2] Contact [EMAIL_ADDRESS#1: 22 characters] SSN [US_SSN#1: 9 digits]", input);
+        // A person's name is not a pattern the SDK detects, so it is sent as it is.
+        Assert.Contains("[L3] Holder Ravi Kumar", input);
         Assert.Equal(1, outcome.Filled);
-        var field = Assert.Single(document.ExtractionResult!.DetailedFields, f => f.Name == "AccountNumber");
-        Assert.Equal("123456789012", field.Value);
+        var field = Assert.Single(document.ExtractionResult!.DetailedFields, f => f.Name == "ContactEmail");
+        Assert.Equal("ravi.kumar@example.com", field.Value);
         Assert.Equal(0.95m, field.Confidence);
         var entry = Assert.Single(document.AuditTrail);
         Assert.Equal("on", entry.Metadata["masking"]);
         Assert.Equal("2", entry.Metadata["maskedValues"]);
+    }
+
+    /// <summary>Every request for a document (its type, then its fields) through the real client: the HTTP bodies hold no personal data.</summary>
+    [Fact]
+    public async Task Personal_data_is_masked_when_AI_chooses_the_document_type()
+    {
+        await _settings.SaveAsync(new TenantAiSettings
+        {
+            TenantId = DefaultTenant.Id,
+            Enabled = true,
+            Provider = AiProvider.AzureOpenAI,
+            BaseUrl = "https://contoso.openai.azure.com",
+            DeploymentName = "dep",
+            EncryptedApiKey = _protector.Protect("sk"),
+            MaskingMode = AiMaskingMode.On,
+        });
+        static string Reply(string json) => JsonSerializer.Serialize(new
+        {
+            choices = new[] { new { message = new { role = "assistant", content = json }, finish_reason = "stop" } },
+            usage = new { prompt_tokens = 1, completion_tokens = 1 },
+        });
+        var http = new ScriptedHandler()
+            .Then(System.Net.HttpStatusCode.OK, Reply("""{"documentType":"Invoice"}"""))
+            .Then(System.Net.HttpStatusCode.OK, Reply("""{"f1":{"value":"[EMAIL_ADDRESS#1]","source":"L2"},"f2":{"value":null,"source":null}}"""));
+        var invoker = Invoker(new SyncfusionAiClient(http));
+        var detector = new SyncfusionSensitiveDetector();
+        var document = Document();
+        var text = new NormalizedExtractionResult(string.Join('\n', Lines.Select(l => l.Text)), null, null, null, null);
+        var rules = new ClassificationResult(Guid.Empty, "Unknown", 0m, "r", "1", "Classified", ["Unknown"]);
+
+        var type = await new AiDocumentClassifier(invoker, new SystemSchemaPackageLibrary(), detector).ClassifyAsync(document, rules, text);
+        await new AiFieldExtractionService(invoker, detector).RunAsync(document, Schema, null, _ => Task.FromResult(Lines));
+
+        Assert.Equal(AiClassificationStatus.Classified, type.Status);
+        Assert.Equal(2, http.Sent.Count);
+        Assert.All(http.Sent, sent =>
+        {
+            Assert.DoesNotContain("ravi.kumar@example.com", sent.Body);
+            Assert.DoesNotContain("078-05-1120", sent.Body);
+            Assert.Contains("[EMAIL_ADDRESS#1: 22 characters]", sent.Body);
+            Assert.Contains("[US_SSN#1: 9 digits]", sent.Body);
+        });
+        Assert.All(document.AuditTrail, e => Assert.Equal("2", e.Metadata["maskedValues"]));
+        Assert.Equal("ravi.kumar@example.com", Assert.Single(document.ExtractionResult!.DetailedFields).Value);
     }
 
     [Fact]
@@ -177,7 +223,7 @@ public sealed class AiMaskingFlowTests
 
         await new AiFieldExtractionService(_invoker).RunAsync(Document(), Schema, null, _ => Task.FromResult(Lines));
 
-        Assert.Contains("123456789012", _client.Calls.Single().Request.Input);
+        Assert.Contains("ravi.kumar@example.com", _client.Calls.Single().Request.Input);
     }
 
     [Fact]
@@ -241,33 +287,9 @@ public sealed class AiMaskingFlowTests
     }
 }
 
-/// <summary>The Sensitive and Never-send flags are stored, kept through rebuilds, and invisible in old JSON.</summary>
+/// <summary>The Never-send flag is stored, kept through rebuilds, and invisible in old JSON.</summary>
 public sealed class AiSchemaFlagTests
 {
-    [Fact]
-    public void Sensitive_is_written_only_when_true_and_reads_back()
-    {
-        var plain = new FieldDefinition("Name", FieldDataType.String, false, null, 1);
-        var sensitive = plain with { Sensitive = true };
-
-        Assert.DoesNotContain("sensitive", JsonSerializer.Serialize(plain, JsonSerializerOptions.Web));
-        var json = JsonSerializer.Serialize(sensitive, JsonSerializerOptions.Web);
-        Assert.Contains("\"sensitive\":true", json);
-        Assert.True(JsonSerializer.Deserialize<FieldDefinition>(json, JsonSerializerOptions.Web)!.Sensitive);
-        Assert.NotEqual(plain, sensitive);
-    }
-
-    [Fact]
-    public void Field_ids_keep_the_sensitive_flag()
-    {
-        var schema = new SchemaDefinition("S", "T", [new FieldDefinition("Name", FieldDataType.String, false, null, 1) { Sensitive = true }]);
-
-        var withIds = SchemaFieldIds.Ensure(schema);
-
-        Assert.True(withIds.Fields[0].Sensitive);
-        Assert.NotNull(withIds.Fields[0].Id);
-    }
-
     [Fact]
     public void Never_send_is_written_only_when_true_kept_by_settings_and_read_from_the_DTO()
     {

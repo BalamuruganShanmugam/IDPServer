@@ -104,7 +104,7 @@ public sealed class ProcessingPipelineIntegrationTests : IDisposable
             UserId = userId,
             FileName = "InsuranceClaim.pdf",
             ContentType = "application/pdf",
-            ContentBytes = System.Text.Encoding.UTF8.GetBytes("Insurance Claim Number: CLM-1001\nClaimant: Contoso\nAmount: 1250.00"),
+            ContentBytes = SamplePdf.WithText("Insurance Claim Number: CLM-1001\nClaimant: Contoso\nAmount: 1250.00"),
             SourceSystem = "Portal",
             SourceDocumentType = "InsuranceClaim"
         };

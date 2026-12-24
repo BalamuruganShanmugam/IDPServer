@@ -576,9 +576,14 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         var seededDocumentId = documentsPayload.RootElement
             .GetProperty("data")
             .EnumerateArray()
-            .First()
+            .First(d => d.GetProperty("documentStatus").GetString() == "ReviewRequired")
             .GetProperty("documentId")
             .GetString();
+
+        // The type can be changed while the document is in review, so the seeded document gets its open review.
+        await _factory.Services.GetRequiredService<BoldIdp.Application.Abstractions.Repositories.IReviewRepository>().SaveAsync(BoldIdp.Domain.Reviews.Review.Create(
+            Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.Parse(seededDocumentId!), Guid.NewGuid(), "d.pdf", "BankStatement",
+            [BoldIdp.Domain.Reviews.ReviewReason.LowConfidence], [new DocumentExtractionField { FieldName = "Name", FieldValue = "x", Confidence = 0.5m }], DateTime.UtcNow));
 
         using var request = new StringContent("{\"documentType\":\"Invoice\",\"reason\":\"Manual review correction\"}", System.Text.Encoding.UTF8, "application/json");
         var response = await client.PostAsync($"/api/v1/documents/{seededDocumentId}/classification/override", request);

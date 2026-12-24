@@ -2,6 +2,16 @@
 
 This folder is the specification area for Bold IDP Server.
 
+## Start here
+
+1. `openspec/specs/INDEX.md`: pick the one leaf spec for the task.
+2. `openspec/architecture/Server-Code-Map.md`: when only a file, route or symptom is known.
+3. `openspec/architecture/Server-Known-Gaps.md`: defects already found.
+4. `openspec/architecture/Server-Api-Map.md`: every route and permission.
+5. SV-FOUNDATION (`openspec/specs/platform/server-foundation/spec.md`): read it with any leaf that touches shared code.
+
+For current behaviour the leaf specs win over every other document here. `poc/`, `phase0/`, `phase1/`, `catalogs/`, `prompts/`, the other files in `architecture/`, the step documents under `architecture/asynchronous-processing/`, and `S005R-document-classification-lifecycle-foundation/` are planning and history. `.reference/` is copied demo code.
+
 ## Mapping from current harness documents
 
 | Current harness document | OpenSpec location | Purpose |

@@ -220,6 +220,7 @@ public sealed class ManualReprocessTests
         public Task<IEnumerable<BoldIdp.Domain.Integrations.IntegrationDestination>> GetActiveAsync(Guid tenantId, CancellationToken ct = default) => None();
         public Task<BoldIdp.Domain.Integrations.IntegrationDestination> CreateAsync(BoldIdp.Domain.Integrations.IntegrationDestination destination, CancellationToken ct = default) => Task.FromResult(destination);
         public Task<BoldIdp.Domain.Integrations.IntegrationDestination> UpdateAsync(BoldIdp.Domain.Integrations.IntegrationDestination destination, CancellationToken ct = default) => Task.FromResult(destination);
+        public Task<bool> TryReplaceConfigurationAsync(Guid id, Guid tenantId, string expected, string replacement, CancellationToken ct = default) => throw new NotSupportedException();
         public Task DeleteAsync(Guid id, Guid tenantId, CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> NameExistsAsync(string name, Guid tenantId, Guid? excludeId = null, CancellationToken ct = default) => Task.FromResult(false);
     }

@@ -1,6 +1,7 @@
 using BoldIdp.Application.Abstractions.Repositories;
 using BoldIdp.Application.Identity;
 using BoldIdp.Domain;
+using BoldIdp.Domain.Exports;
 using IDocumentRepository = BoldIdp.Domain.IDocumentRepository;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,6 +21,7 @@ public sealed record DocumentDeleteResult(IReadOnlyList<Guid> Deleted, IReadOnly
 /// <summary>
 /// Permanent delete of documents. For each document: its reviews (which hold the field values), its extraction results and the
 /// document record (OCR, classification, extracted values, review fields, history) are removed, then the stored original file.
+/// Its exports that still wait are stopped and never sent; one that is being sent at that moment finishes.
 /// Kept: the review audit entries (append-only and signed by design, with no update or delete), export and delivery history,
 /// and data already delivered to destinations (owned by those systems). Each delete writes one admin audit event.
 /// Documents still processing or being reviewed are skipped with a reason, as are documents of another tenant.
@@ -39,15 +41,24 @@ public sealed class DocumentDeleteService
     private readonly StorageService _storage;
     private readonly AdminAuditLog? _audit;
     private readonly ILogger<DocumentDeleteService> _logger;
+    private readonly IExportJobRepository? _exports;
+    private readonly IExportEventRepository? _exportEvents;
+    private readonly IExportExecutionLock? _exportLock;
+    private readonly TimeProvider _time;
 
     public DocumentDeleteService(IDocumentRepository documents, IDocumentExtractionRepository extractions, IReviewRepository reviews, StorageService storage,
-        AdminAuditLog? audit = null, ILogger<DocumentDeleteService>? logger = null)
+        AdminAuditLog? audit = null, ILogger<DocumentDeleteService>? logger = null,
+        IExportJobRepository? exports = null, IExportEventRepository? exportEvents = null, IExportExecutionLock? exportLock = null, TimeProvider? time = null)
     {
         _documents = documents;
         _extractions = extractions;
         _reviews = reviews;
         _storage = storage;
         _audit = audit;
+        _exports = exports;
+        _exportEvents = exportEvents;
+        _exportLock = exportLock;
+        _time = time ?? TimeProvider.System;
         _logger = logger ?? NullLogger<DocumentDeleteService>.Instance;
     }
 
@@ -100,6 +111,8 @@ public sealed class DocumentDeleteService
         foreach (var review in reviews) await _reviews.DeleteAsync(tenantId, review.Id, ct);
         await _extractions.DeleteByDocumentIdAsync(documentId, ct);
         await _documents.DeleteAsync(documentId, ct);
+        // After the document: an export that starts or is created from now on finds no document and stops by itself (ExportExecutor).
+        await StopExportsAsync(documentId, ct);
 
         var fileRemoved = true;
         if (!string.IsNullOrWhiteSpace(storagePath))
@@ -122,5 +135,23 @@ public sealed class DocumentDeleteService
         }
 
         return (null, fileRemoved);
+    }
+
+    private async Task StopExportsAsync(Guid documentId, CancellationToken ct)
+    {
+        if (_exports is null || _exportEvents is null || _exportLock is null) return;
+        foreach (var candidate in (await _exports.GetByDocumentAsync(documentId, ct)).Where(job => job.IsWaiting))
+        {
+            using var held = _exportLock.TryAcquire(candidate.Id);
+            if (held is null || await _exports.GetAsync(candidate.Id, ct) is not { IsWaiting: true } job) continue; // being sent now
+            await StopAsync(_exports, _exportEvents, job, _time.GetUtcNow(), ct);
+        }
+    }
+
+    internal static async Task StopAsync(IExportJobRepository jobs, IExportEventRepository events, ExportJob job, DateTimeOffset now, CancellationToken ct)
+    {
+        job.StopDocumentDeleted(now);
+        await jobs.SaveAsync(job, ct);
+        await events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.MarkedPermanentFailure, job.CorrelationId, now, ExportJob.DocumentDeleted), ct);
     }
 }

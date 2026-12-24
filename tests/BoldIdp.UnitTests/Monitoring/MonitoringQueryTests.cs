@@ -26,9 +26,6 @@ public abstract class MonitoringQueryCases
     private AnalyticsQueryHandlers _analytics => _analyticsValue!;
     private MonitorQueryHandlers _monitor => _monitorValue!;
 
-    /// <summary>False when the store is not available (no test database): every case then returns without asserting.</summary>
-    protected bool Ready => _seedValue is not null;
-
     protected void Use(MonitoringSeed seed, IMonitoringReadStore store, ISchemaPackageRepository packages)
     {
         var clock = new FixedClock(Now);
@@ -43,9 +40,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Summary_Counts_Today_Yesterday_Waiting_And_Estimate_For_The_Caller_Tenant_Only()
+    public virtual async Task Summary_Counts_Today_Yesterday_Waiting_And_Estimate_For_The_Caller_Tenant_Only()
     {
-        if (!Ready) return;
         await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.ReviewRequired, ProcessingStage.ExtractionCompleted));
         await _seed.AddAsync(Document(TenantA, Now.AddHours(-2), DocumentStatus.ReviewRequired, ProcessingStage.ExtractionCompleted));
         await _seed.AddAsync(Document(TenantA, Today.AddHours(-3), DocumentStatus.Processing, ProcessingStage.OCRProcessing));
@@ -65,18 +61,16 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Summary_Estimate_Uses_Three_Minutes_Without_Review_History()
+    public virtual async Task Summary_Estimate_Uses_Three_Minutes_Without_Review_History()
     {
-        if (!Ready) return;
         await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.ReviewRequired, ProcessingStage.ExtractionCompleted));
         var summary = await _analytics.Handle(new GetAnalyticsSummaryQuery(TenantA, "7d"), default);
         Assert.Equal(3, summary.EstimatedReviewMinutes);
     }
 
     [Fact]
-    public async Task Summary_Rates_Follow_The_Metric_Definitions()
+    public virtual async Task Summary_Rates_Follow_The_Metric_Definitions()
     {
-        if (!Ready) return;
         // STP: clean approve (yes), corrected approve (no), rejected (no), completed without review (yes) -> 50%.
         var clean = await _seed.FinishedAsync(TenantA, Now.AddDays(-1).AddHours(-1), Now.AddDays(-1));
         await _seed.ReviewAsync(clean, Now.AddDays(-1).AddMinutes(-5), Now.AddDays(-1), true, ["InvoiceNumber", "Total"]);
@@ -97,9 +91,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Summary_Rates_Are_Null_Without_Data_And_Bad_Range_Is_Rejected()
+    public virtual async Task Summary_Rates_Are_Null_Without_Data_And_Bad_Range_Is_Rejected()
     {
-        if (!Ready) return;
         var summary = await _analytics.Handle(new GetAnalyticsSummaryQuery(TenantA, "30d"), default);
         Assert.Null(summary.StpRate);
         Assert.Null(summary.ClassifierAccuracy);
@@ -112,9 +105,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Documents_Timeseries_Has_Every_Day_With_Zero_For_Empty_Days()
+    public virtual async Task Documents_Timeseries_Has_Every_Day_With_Zero_For_Empty_Days()
     {
-        if (!Ready) return;
         await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.Processing, ProcessingStage.Queued));
         await _seed.AddAsync(Document(TenantA, Today.AddDays(-2).AddHours(5), DocumentStatus.Processing, ProcessingStage.Queued));
         await _seed.AddAsync(Document(TenantA, Today.AddDays(-9), DocumentStatus.Processing, ProcessingStage.Queued));
@@ -130,9 +122,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Run_Timeseries_Give_Hourly_Throughput_Queue_And_Duration_For_Six_Hours()
+    public virtual async Task Run_Timeseries_Give_Hourly_Throughput_Queue_And_Duration_For_Six_Hours()
     {
-        if (!Ready) return;
         var a = await _seed.AddAsync(Document(TenantA, Now.AddHours(-3), DocumentStatus.Completed, ProcessingStage.Approved));
         var b = await _seed.AddAsync(Document(TenantA, Now.AddHours(-3), DocumentStatus.Processing, ProcessingStage.OCRProcessing));
         await _seed.JobAsync(a, new DateTimeOffset(2026, 11, 26, 10, 10, 0, TimeSpan.Zero), new DateTimeOffset(2026, 11, 26, 10, 12, 0, TimeSpan.Zero));
@@ -155,17 +146,15 @@ public abstract class MonitoringQueryCases
     [InlineData("documents", "1h", null, "range")]
     [InlineData("documents", "6h", "day", "interval")]
     [InlineData("documents", "7d", "minute", "interval")]
-    public async Task Timeseries_Rejects_Unknown_Values(string metric, string range, string? interval, string expected)
+    public virtual async Task Timeseries_Rejects_Unknown_Values(string metric, string range, string? interval, string expected)
     {
-        if (!Ready) return;
         var ex = await Assert.ThrowsAsync<MonitoringRequestException>(() => _analytics.Handle(new GetTimeseriesQuery(TenantA, metric, range, interval), default));
         Assert.Contains(ex.Errors, e => e.StartsWith(expected, StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task Corrections_Rank_Fields_By_Share_Of_Approved_Reviews()
+    public virtual async Task Corrections_Rank_Fields_By_Share_Of_Approved_Reviews()
     {
-        if (!Ready) return;
         for (var i = 0; i < 4; i++)
         {
             var d = await _seed.FinishedAsync(TenantA, Now.AddDays(-1), Now.AddDays(-1).AddMinutes(5));
@@ -184,9 +173,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Sources_Group_Intake_Channels_And_Report_Unknown()
+    public virtual async Task Sources_Group_Intake_Channels_And_Report_Unknown()
     {
-        if (!Ready) return;
         await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.Processing, ProcessingStage.Queued, source: "bold-idp-web"));
         await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.Processing, ProcessingStage.Queued, source: "EmailInbox"));
         await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.Processing, ProcessingStage.Queued, source: "Email"));
@@ -199,9 +187,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Overview_Has_A_Row_Per_Enabled_Schema_And_The_Classifier()
+    public virtual async Task Overview_Has_A_Row_Per_Enabled_Schema_And_The_Classifier()
     {
-        if (!Ready) return;
         var finished = await _seed.FinishedAsync(TenantA, Now.AddHours(-2), Now.AddMinutes(-30));
         await _seed.JobAsync(finished, Now.AddMinutes(-40), Now.AddMinutes(-30));
 
@@ -222,9 +209,8 @@ public abstract class MonitoringQueryCases
     [InlineData(99, false)]
     [InlineData(100, true)]
     [InlineData(101, true)]
-    public async Task Overview_Flags_A_Stuck_Schema_At_The_Threshold(int queued, bool stuck)
+    public virtual async Task Overview_Flags_A_Stuck_Schema_At_The_Threshold(int queued, bool stuck)
     {
-        if (!Ready) return;
         for (var i = 0; i < queued; i++)
         {
             await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.Processing, ProcessingStage.ExtractionProcessing));
@@ -237,9 +223,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Overview_Is_Healthy_When_Work_Finished_Inside_The_Window()
+    public virtual async Task Overview_Is_Healthy_When_Work_Finished_Inside_The_Window()
     {
-        if (!Ready) return;
         for (var i = 0; i < 100; i++)
         {
             await _seed.AddAsync(Document(TenantA, Now.AddHours(-1), DocumentStatus.Processing, ProcessingStage.ExtractionProcessing));
@@ -259,9 +244,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Error_Log_Lists_Errors_And_Warnings_Newest_First_With_Filters()
+    public virtual async Task Error_Log_Lists_Errors_And_Warnings_Newest_First_With_Filters()
     {
-        if (!Ready) return;
         var ocr = await FailedAsync(TenantA, "scan.pdf", HistoryEventTypes.OcrFailed, "Engine unavailable", Now.AddHours(-1));
         await FailedAsync(TenantA, "empty.pdf", HistoryEventTypes.ExtractionEmpty, "No fields", Now.AddMinutes(-10));
         await FailedAsync(TenantB, "other.pdf", HistoryEventTypes.OcrFailed, "Other tenant", Now.AddMinutes(-5));
@@ -285,9 +269,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Error_Log_Csv_Escapes_Formulas()
+    public virtual async Task Error_Log_Csv_Escapes_Formulas()
     {
-        if (!Ready) return;
         await FailedAsync(TenantA, "=HYPERLINK(\"x\").pdf", HistoryEventTypes.OcrFailed, "boom", Now.AddMinutes(-1));
         var result = await _monitor.Handle(new GetErrorLogQuery(TenantA, null, null, null, null, null, Csv: true), default);
         Assert.False(result.Truncated);
@@ -296,9 +279,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Error_Log_Csv_Keeps_The_Newest_Ten_Thousand_Rows()
+    public virtual async Task Error_Log_Csv_Keeps_The_Newest_Ten_Thousand_Rows()
     {
-        if (!Ready) return;
         var document = Document(TenantA, Now.AddHours(-2), DocumentStatus.Failed, ProcessingStage.Failed);
         for (var i = 0; i < MonitorQueryHandlers.CsvRowLimit + 1; i++)
         {
@@ -316,9 +298,8 @@ public abstract class MonitoringQueryCases
     }
 
     [Fact]
-    public async Task Error_Log_Rejects_Bad_Level_Dates_And_Paging()
+    public virtual async Task Error_Log_Rejects_Bad_Level_Dates_And_Paging()
     {
-        if (!Ready) return;
         var ex = await Assert.ThrowsAsync<MonitoringRequestException>(() =>
             _monitor.Handle(new GetErrorLogQuery(TenantA, null, "fatal", null, Now, Now.AddHours(-1), 0, 500), default));
         Assert.Equal(3, ex.Errors.Count);

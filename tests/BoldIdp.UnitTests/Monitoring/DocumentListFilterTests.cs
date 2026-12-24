@@ -1,5 +1,6 @@
 using BoldIdp.Application.Documents;
 using BoldIdp.Domain;
+using BoldIdp.Domain.Exports;
 using Xunit;
 using static BoldIdp.UnitTests.Monitoring.MonitoringSeed;
 
@@ -37,6 +38,28 @@ public sealed class DocumentListFilterTests
     [InlineData("Ingest", "old.pdf")]
     public async Task Stage_Filter_Uses_The_Pipeline_Stage(string stage, string expected) =>
         Assert.Equal(new[] { expected }, await NamesAsync(new GetDocumentsQuery(Stage: stage)));
+
+    [Fact]
+    public async Task Export_Stage_Lists_Only_Successfully_Exported_Documents()
+    {
+        var documents = new BoldIdp.Infrastructure.InMemoryDocumentRepository();
+        var exports = new BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportJobRepository();
+        var noJob = Document(TenantA, Now.AddMinutes(-5), DocumentStatus.Completed, ProcessingStage.Approved, name: "no-job.pdf");
+        var pending = Document(TenantA, Now.AddMinutes(-4), DocumentStatus.Completed, ProcessingStage.Approved, name: "pending.pdf");
+        var exported = Document(TenantA, Now.AddMinutes(-3), DocumentStatus.Completed, ProcessingStage.Approved, name: "exported.pdf");
+        foreach (var d in new[] { noJob, pending, exported }) await documents.UpsertAsync(d);
+        await exports.SaveAsync(ExportJob.CreatePending(pending.Id, "Invoice Processing", "map", "1", "dest", "c", "{}", "h", "test", Now));
+        var done = ExportJob.CreatePending(exported.Id, "Invoice Processing", "map", "1", "dest", "c", "{}", "h", "test", Now);
+        done.Queue(Now);
+        done.StartExecution(Now);
+        done.MarkExported(Now);
+        await exports.SaveAsync(done);
+        var handler = new GetDocumentsQueryHandler(documents, exportJobs: exports);
+
+        var names = (await handler.Handle(new GetDocumentsQuery(Stage: "Export"), default)).Data!.Select(d => d.DisplayFileName).ToArray();
+
+        Assert.Equal(new[] { "exported.pdf" }, names);
+    }
 
     [Fact]
     public async Task Period_Filter_Keeps_Uploads_Inside_From_And_To()

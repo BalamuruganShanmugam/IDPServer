@@ -33,12 +33,6 @@ public sealed class EmailIntakeHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_options.Value.Enabled)
-        {
-            _logger.LogInformation("Email intake worker is disabled (EmailIntake:Enabled=false).");
-            return;
-        }
-
         var tick = TimeSpan.FromSeconds(Math.Clamp(_options.Value.TickSeconds, 5, 3600));
 
         while (!stoppingToken.IsCancellationRequested)

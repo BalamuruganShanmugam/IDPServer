@@ -1,13 +1,14 @@
 namespace BoldIdp.Domain.Ai;
 
-/// <summary>The AI services a tenant can connect to. Stored by name; never renumber.</summary>
+/// <summary>The AI services a tenant can connect to: the providers of the Syncfusion AI SDK. Stored by name; never renumber (0 and 4 were removed).</summary>
 public enum AiProvider
 {
-    OpenRouter = 0,
     OpenAI = 1,
     AzureOpenAI = 2,
     Gemini = 3,
-    Custom = 4,
+    Anthropic = 5,
+    Ollama = 6,
+    FoundryLocal = 7,
 }
 
 /// <summary>
@@ -27,13 +28,15 @@ public sealed record AiProviderPreset(
 public static class AiProviderPresets
 {
     // Recommended models stay empty until the first live test picks them (requirements D14); the admin types the model.
+    // OpenAI, Gemini and Anthropic use the SDK's own address, so their base URL is not editable.
     public static IReadOnlyList<AiProviderPreset> All { get; } = new[]
     {
-        new AiProviderPreset(AiProvider.OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1", false, false, true, string.Empty, true),
-        new AiProviderPreset(AiProvider.OpenAI, "OpenAI", "https://api.openai.com/v1", false, false, true, string.Empty, true),
         new AiProviderPreset(AiProvider.AzureOpenAI, "Azure OpenAI", string.Empty, true, true, true, string.Empty, true),
-        new AiProviderPreset(AiProvider.Gemini, "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", false, false, true, string.Empty, true),
-        new AiProviderPreset(AiProvider.Custom, "Custom (OpenAI-compatible)", string.Empty, true, false, false, string.Empty, true),
+        new AiProviderPreset(AiProvider.OpenAI, "OpenAI", string.Empty, false, false, true, string.Empty, true),
+        new AiProviderPreset(AiProvider.Gemini, "Google Gemini", string.Empty, false, false, true, string.Empty, true),
+        new AiProviderPreset(AiProvider.Anthropic, "Anthropic", string.Empty, false, false, true, string.Empty, true),
+        new AiProviderPreset(AiProvider.Ollama, "Ollama", "http://localhost:11434", true, false, false, string.Empty, true),
+        new AiProviderPreset(AiProvider.FoundryLocal, "Foundry Local", string.Empty, true, false, false, string.Empty, true),
     };
 
     public static AiProviderPreset For(AiProvider provider) => All.First(p => p.Provider == provider);

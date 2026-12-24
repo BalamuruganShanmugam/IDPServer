@@ -16,7 +16,7 @@ public sealed class TenantAiSettings
 
     public bool Enabled { get; set; }
 
-    public AiProvider Provider { get; set; } = AiProvider.OpenRouter;
+    public AiProvider Provider { get; set; } = AiProvider.AzureOpenAI;
 
     public string BaseUrl { get; set; } = string.Empty;
 
@@ -46,7 +46,7 @@ public sealed class TenantAiSettings
     public string LastTestFingerprint { get; set; } = string.Empty;
 
     /// <summary>
-    /// Masking before text is sent to AI (requirements FR-7). On masks the values of schema fields marked Sensitive; Off (the default)
+    /// Masking before text is sent to AI (requirements FR-7). On masks personal data found in the text (email, phone, SSN and so on); Off (the default)
     /// masks nothing.
     /// </summary>
     public AiMaskingMode MaskingMode { get; set; } = AiMaskingMode.Off;
@@ -62,9 +62,9 @@ public sealed class TenantAiSettings
     {
         TenantId = tenantId,
         Enabled = false,
-        Provider = AiProvider.OpenRouter,
-        BaseUrl = AiProviderPresets.For(AiProvider.OpenRouter).DefaultBaseUrl,
-        Model = AiProviderPresets.For(AiProvider.OpenRouter).RecommendedModel,
+        Provider = AiProvider.AzureOpenAI,
+        BaseUrl = AiProviderPresets.For(AiProvider.AzureOpenAI).DefaultBaseUrl,
+        Model = AiProviderPresets.For(AiProvider.AzureOpenAI).RecommendedModel,
     };
 }
 
@@ -92,6 +92,6 @@ public enum AiMaskingMode
 {
     Off = 0,
 
-    /// <summary>Mask the values of fields marked Sensitive. A value 2 saved before masking became On/Off also reads as On.</summary>
+    /// <summary>Mask personal data found in the text. A value 2 saved before masking became On/Off also reads as On.</summary>
     On = 1,
 }

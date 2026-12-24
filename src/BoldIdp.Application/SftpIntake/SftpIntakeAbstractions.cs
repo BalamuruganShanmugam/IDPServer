@@ -7,8 +7,6 @@ public sealed class SftpIntakeOptions
 {
     public const string SectionName = "SftpIntake";
 
-    public bool Enabled { get; set; } = true;
-
     public int MaxFileSizeMb { get; set; } = 50;
 
     /// <summary>A file is imported only when its size and modified time are unchanged for this long.</summary>
@@ -44,7 +42,8 @@ public enum SftpErrorCode
     PermissionDenied,
     FileTooLarge,
     ContentMismatch,
-    DownloadIncomplete
+    DownloadIncomplete,
+    HostNotAllowed
 }
 
 /// <summary>The key the server presented during the handshake.</summary>

@@ -45,11 +45,14 @@ public sealed class AiDocumentClassifier
 
     private readonly AiInvoker _invoker;
     private readonly ISchemaPackageSource _packages;
+    private readonly IAiSensitiveDetector? _detector;
 
-    public AiDocumentClassifier(AiInvoker invoker, ISchemaPackageSource packages)
+    /// <param name="detector">Finds the personal data to mask when masking is On; without one nothing is masked.</param>
+    public AiDocumentClassifier(AiInvoker invoker, ISchemaPackageSource packages, IAiSensitiveDetector? detector = null)
     {
         _invoker = invoker;
         _packages = packages;
+        _detector = detector;
     }
 
     public async Task<AiClassificationOutcome> ClassifyAsync(DocumentContext document, ClassificationResult rules, NormalizedExtractionResult? normalized,
@@ -63,10 +66,9 @@ public sealed class AiDocumentClassifier
         if (!NeedsAi(rules, options)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "The rules were confident.");
         if (!await _invoker.IsEnabledAsync(cancellationToken)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "AI is off.");
 
-        // FR-7: masking covers fields marked Sensitive in a schema. The type, and so the schema, is what is being decided here, so no
-        // Sensitive values are known yet and the classification text is sent unmasked; a type marked "Never send to AI" is left out above.
+        // FR-7: personal data is replaced before anything is sent, the same way as for the fields.
         var policy = await _invoker.MaskingPolicyAsync(cancellationToken);
-        var (masked, mask) = AiMasking.Apply(AiDocumentText.Build(null, normalized, document.OcrResult?.RawText), policy);
+        var (masked, mask) = AiMasking.Apply(AiDocumentText.Build(null, normalized, document.OcrResult?.RawText), policy, _detector);
         var text = AiDocumentText.Render(masked);
         if (text.Length == 0) return Unchanged(AiClassificationStatus.NotRun, rules, false, "The document has no text.");
         if (text.Length > MaxTextChars) text = text[..MaxTextChars];
@@ -92,14 +94,20 @@ public sealed class AiDocumentClassifier
         }
 
         var agrees = string.Equals(option.Type, rules.DocumentType, StringComparison.OrdinalIgnoreCase);
+        // ST-SCHSEL: AI chooses a type, not a schema. The rules' scored choice stays for the same type; another type with several schemas needs a person.
+        var close = agrees ? rules.SchemaReview is SchemaReviewReason.CloseToBuiltIn or SchemaReviewReason.PersonPicks ? rules.SchemaReview : null
+            : SchemasOf(option.Type) > 1 ? SchemaReviewReason.CloseToBuiltIn : (SchemaReviewReason?)null;
         var confidence = agrees ? Math.Max(ModelConfidence, rules.ClassificationConfidence) : ModelConfidence;
         var classified = new ClassificationResult(rules.DocumentId, option.Type, confidence, $"AI {provider}/{model}", model, "Classified",
             (rules.CandidateClasses ?? []).Append(option.Type).Distinct(StringComparer.Ordinal).ToArray())
         {
             ClassificationConfidence = confidence,
-            MatchedSchema = option.Package.Classifier.AutoAssignSchema ? option.Package.SchemaName : FallbackSchema(),
+            MatchedSchema = agrees && !string.IsNullOrWhiteSpace(rules.MatchedSchema) ? rules.MatchedSchema
+                : option.Package.Classifier.AutoAssignSchema ? option.Package.SchemaName : FallbackSchema(),
             ClassificationTimestamp = rules.ClassificationTimestamp,
             ClassificationSource = ClassificationSource.Ai,
+            SchemaReview = close,
+            SchemaCandidates = rules.SchemaCandidates ?? [],
         };
         document.AddAudit(HistoryEventTypes.AiClassificationCompleted, AiFieldExtractionService.Actor,
             metadata: Metadata(provider, model, rules, option.Type, confidence, null, policy, mask));
@@ -208,6 +216,10 @@ public sealed class AiDocumentClassifier
         && _packages.GetAll().Any(p => p.Enabled && p.Classifier.NeverSendToAi
             && (string.Equals(p.DocumentType?.Trim(), documentType, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(VocabularyNormalizer.Normalize(p.DocumentType), documentType, StringComparison.OrdinalIgnoreCase)));
+
+    private int SchemasOf(string type) =>
+        _packages.GetAll().Count(p => p.Enabled && (string.Equals(p.DocumentType?.Trim(), type, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(VocabularyNormalizer.Normalize(p.DocumentType), type, StringComparison.OrdinalIgnoreCase)));
 
     private string FallbackSchema() => _packages.FindByDocumentType(VocabularyNormalizer.Unknown)?.SchemaName ?? "Document Classifier";
 

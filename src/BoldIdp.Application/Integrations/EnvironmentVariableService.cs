@@ -103,7 +103,10 @@ public sealed class EnvironmentVariableService
         Guid tenantId, string name, CancellationToken ct)
     {
         var pattern = new Regex($"env:{Regex.Escape(name)}(?![A-Za-z0-9_])", RegexOptions.CultureInvariant);
-        return (await _destinations.GetAllByTenantAsync(tenantId, ct))
+        var destinations = (await _destinations.GetAllByTenantAsync(tenantId, ct)).ToList();
+        // The organisation's destinations are stored under the fixed integrations ID.
+        if (tenantId == DefaultTenant.Id) destinations.AddRange(await _destinations.GetAllByTenantAsync(DefaultTenant.IntegrationsId, ct));
+        return destinations
             .Where(d => pattern.IsMatch(d.CredentialPath) || pattern.IsMatch(d.ConfigurationJson))
             .Select(d => d.Name)
             .ToList();

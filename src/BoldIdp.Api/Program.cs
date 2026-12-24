@@ -73,7 +73,7 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(corsOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod()
-            .WithExposedHeaders("Content-Disposition", "Content-Length", "Content-Range", "Accept-Ranges", "X-Correlation-Id", "ETag", "X-Destinations-Updated", "X-Documents-Reprocessing");
+            .WithExposedHeaders("Content-Disposition", "Content-Length", "Content-Range", "Accept-Ranges", "X-Correlation-Id", "ETag", "X-Destinations-Updated", "X-Documents-Reprocessing", "X-Columns-Not-Renamed");
     });
 });
 
@@ -137,9 +137,11 @@ builder.Services.AddAuthentication(options =>
                 return SessionAuthenticationDefaults.Scheme;
             }
 
-            var allowPlaceholder = context.RequestServices
-                .GetRequiredService<Microsoft.Extensions.Options.IOptions<BoldIdp.Application.Identity.IdentitySettings>>()
-                .Value.AllowPlaceholderAuthentication;
+            // Development only: outside Development the setting is ignored, so it cannot be switched on in production.
+            var allowPlaceholder = builder.Environment.IsDevelopment()
+                && context.RequestServices
+                    .GetRequiredService<Microsoft.Extensions.Options.IOptions<BoldIdp.Application.Identity.IdentitySettings>>()
+                    .Value.AllowPlaceholderAuthentication;
             return allowPlaceholder ? SessionAuthenticationDefaults.PlaceholderScheme : SessionAuthenticationDefaults.Scheme;
         };
     })
@@ -155,14 +157,18 @@ builder.Services.AddHealthChecks()
     .AddCheck<BoldIdp.Api.Configuration.SyncfusionConfigurationHealthCheck>("syncfusion", tags: ["ready"])
     .AddCheck<BoldIdp.Application.Processing.ProcessingWorkerHealthCheck>("processing-worker", tags: ["ready"]);
 
-builder.Services.AddOptions<BoldIdp.Api.Configuration.ApiOptions>()
-    .BindConfiguration("Api")
-    ;
+// A random in-process audit key is for Development only; outside Development the setting is ignored, so it cannot be switched on in production.
+builder.Services.PostConfigure<BoldIdp.Application.Reviews.Audit.AuditIntegrityOptions>(options =>
+{
+    if (!builder.Environment.IsDevelopment())
+    {
+        options.AllowEphemeralKey = false;
+    }
+});
 
 // Sign-in, invitation and password-reset endpoints are open to anyone, so each client address may call them at most
-// Security:AuthRequestsPerMinute times a minute (default 20) to slow password guessing. In-process test hosts have no
-// client address and are not limited.
-var authRequestsPerMinute = builder.Configuration.GetValue("Security:AuthRequestsPerMinute", 20);
+// 20 times a minute to slow password guessing. In-process test hosts have no client address and are not limited.
+const int authRequestsPerMinute = 20;
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -195,15 +201,10 @@ builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>
 
 var app = builder.Build();
 
-app.UseForwardedHeaders();
+// Created now and not when the first secret is saved: outside development it throws without an encryption key, so the server does not start.
+app.Services.GetRequiredService<BoldIdp.Application.Abstractions.ISecretProtector>();
 
-if (app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BoldIdp.Application.Identity.IdentitySettings>>().Value.AllowPlaceholderAuthentication
-    && !app.Environment.IsDevelopment())
-{
-    // X-User-* headers let any caller act as any user. Never turn this on outside local development.
-    app.Logger.LogCritical("Identity:AllowPlaceholderAuthentication is on in the {Environment} environment: any caller can act as any user. Turn it off.",
-        app.Environment.EnvironmentName);
-}
+app.UseForwardedHeaders();
 
 SyncfusionLicenseBootstrapper.Register(
     app.Configuration["Syncfusion:LicenseKey"],
@@ -271,6 +272,7 @@ app.MapHealthChecks("/health/details", new HealthCheckOptions
     Predicate = healthCheck => healthCheck.Tags.Contains("ready"),
     ResponseWriter = BoldIdp.Api.Configuration.HealthResponseWriter.WriteAsync
 }).AllowAnonymous();
+
 
 app.MapGet("/", () => Results.Redirect("/swagger")).AllowAnonymous();
 

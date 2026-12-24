@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using BoldIdp.Application.Exports.Connectors;
+using BoldIdp.Application.Integrations;
 
 namespace BoldIdp.Infrastructure.Connectors;
 
@@ -100,7 +101,7 @@ public sealed class RestDestinationConnector : IDestinationConnector
         }
         catch (HttpRequestException ex)
         {
-            return new ConnectorResponse(null, string.Empty, false, watch.Elapsed, ex.GetType().Name);
+            return new ConnectorResponse(null, string.Empty, false, watch.Elapsed, (ex.InnerException as SftpHostNotAllowedException)?.Message ?? ex.GetType().Name);
         }
     }
 
@@ -115,6 +116,7 @@ public sealed class RestDestinationConnector : IDestinationConnector
         return code switch
         {
             200 or 201 => ConnectorResult.Ok(code, response.Body, response.Duration),
+            >= 300 and < 400 => new(false, code, ConnectorFailureCodes.ConnectorFailure, $"Destination answered with a redirect (HTTP {code}). Redirects are not followed. Enter the final address as the endpoint URL.", false, response.Body, response.Duration),
             401 or 403 => new(false, code, ConnectorFailureCodes.AuthenticationFailure, $"Destination rejected credentials (HTTP {code}).", false, response.Body, response.Duration),
             429 => new(false, code, ConnectorFailureCodes.ConnectorFailure, "Destination rate limit reached (HTTP 429).", true, response.Body, response.Duration),
             >= 500 => new(false, code, ConnectorFailureCodes.ConnectorFailure, $"Destination error (HTTP {code}).", true, response.Body, response.Duration),

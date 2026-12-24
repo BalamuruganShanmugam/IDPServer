@@ -220,7 +220,7 @@ public sealed class ReviewWp08RTests
     }
 
     [Fact]
-    public async Task End_To_End_Reject_Flows_From_Handler_To_Queue()
+    public async Task End_To_End_Reject_Is_Consumed_And_Queues_No_Reprocessing()
     {
         var e = Env.Create();
         var r = await e.SeedAsync();
@@ -230,9 +230,9 @@ public sealed class ReviewWp08RTests
         using var sp = Host(e.Publisher, e.Repo, queue);
         var host = sp.GetRequiredService<ReviewEventConsumerHostedService>();
         await host.StartAsync(default);
-        for (var i = 0; i < 100 && queue.Queued.Count == 0; i++) await Task.Delay(20);
+        await Task.Delay(500); // a rejection ends the review and no longer queues re-extraction (consumer change of Dec 2026)
         await host.StopAsync(default);
-        Assert.Single(queue.Queued);
+        Assert.Empty(queue.Queued);
     }
 
     // ---------- R2 audit failure recovery ----------

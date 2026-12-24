@@ -126,6 +126,37 @@ public sealed class ExportPhase5Tests
     }
 
     [Fact]
+    public async Task Document_Export_Status_Never_Hides_A_Failed_Destination()
+    {
+        var e = new Env();
+        var doc = new DocumentContext { Id = Guid.NewGuid(), Status = DocumentStatus.Completed };
+        await e.Documents.UpsertAsync(doc);
+        async Task<ExportJob> AddAsync(string destination, int minute, bool ok)
+        {
+            var at = T0.AddMinutes(minute);
+            var job = ExportJob.CreatePending(doc.Id, "Invoice", "m", "1", destination, "c", "{}", "h", "u", at);
+            job.Queue(at); job.StartExecution(at);
+            if (ok) job.MarkExported(at); else job.MarkFailed(at, "refused");
+            await e.Jobs.SaveAsync(job);
+            return job;
+        }
+
+        // Nothing could be built at first; the later exports replace that error.
+        await e.Jobs.SaveAsync(ExportJob.CreateFailedPermanent(doc.Id, "Invoice", null, null, null, "c", "ValidationFailed", "u", T0));
+        Assert.Equal("FailedPermanent", (await e.Queries.GetDocumentExportStatusAsync(doc.Id)).ExportStatus);
+        await AddAsync("a", 1, ok: true);
+        Assert.Equal("Exported", (await e.Queries.GetDocumentExportStatusAsync(doc.Id)).ExportStatus);
+
+        // One destination fails, a later one succeeds: the document still reports the failure.
+        var failed = await AddAsync("b", 2, ok: false);
+        await AddAsync("c", 3, ok: true);
+        var status = await e.Queries.GetDocumentExportStatusAsync(doc.Id);
+        Assert.Equal((failed.Status.ToString(), failed.Id), (status.ExportStatus, status.ExportId!.Value));
+
+        Assert.Equal(["c", "b", "a", ""], (await e.Queries.ListAsync(1, 10, null, doc.Id)).Items.Select(i => i.DestinationId));
+    }
+
+    [Fact]
     public async Task Metrics_Count_Exports_Retries_Failures_Duration_And_Last_Times()
     {
         var e = new Env();

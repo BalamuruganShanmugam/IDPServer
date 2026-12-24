@@ -17,7 +17,7 @@ public sealed class AuthService
     private readonly AdminAuditLog _audit;
     private readonly UserMutationGate _gate;
     private readonly ITenantProvider _tenant;
-    private readonly IOptions<IdentitySettings> _settings;
+    private static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(8);
     private readonly TimeProvider _clock;
     private readonly ILogger<AuthService> _logger;
     private readonly AuthenticationCache? _authenticationCache;
@@ -30,7 +30,6 @@ public sealed class AuthService
         AdminAuditLog audit,
         UserMutationGate gate,
         ITenantProvider tenant,
-        IOptions<IdentitySettings> settings,
         TimeProvider clock,
         ILogger<AuthService> logger,
         AuthenticationCache? authenticationCache = null)
@@ -43,7 +42,6 @@ public sealed class AuthService
         _audit = audit;
         _gate = gate;
         _tenant = tenant;
-        _settings = settings;
         _clock = clock;
         _logger = logger;
     }
@@ -93,7 +91,7 @@ public sealed class AuthService
         _authenticationCache?.Clear();
 
         var token = _tokens.Create();
-        var session = new AuthSession(Guid.NewGuid(), TenantId, user.Id, token.Hash, now, now.AddHours(Math.Max(1, _settings.Value.SessionLifetimeHours)), false);
+        var session = new AuthSession(Guid.NewGuid(), TenantId, user.Id, token.Hash, now, now.Add(SessionLifetime), false);
         await _sessions.SaveAsync(session, cancellationToken);
         await _audit.WriteAsync(AdminAuditActions.LoginSuccess, actor, AuditTarget.ForUser(user), null, cancellationToken);
         _logger.LogInformation("User {UserId} signed in.", user.Id);

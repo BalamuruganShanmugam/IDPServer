@@ -24,16 +24,7 @@ public sealed class GoogleCloudObjectStore : IObjectStore, IDisposable
         }
 
         var builder = new StorageClientBuilder();
-        if (!string.IsNullOrWhiteSpace(_options.BaseUri))
-        {
-            builder.BaseUri = _options.BaseUri;
-        }
-
-        if (_options.UnauthenticatedAccess)
-        {
-            builder.UnauthenticatedAccess = true;
-        }
-        else if (!string.IsNullOrWhiteSpace(_options.CredentialsJson))
+        if (!string.IsNullOrWhiteSpace(_options.CredentialsJson))
         {
 #pragma warning disable CS0618 // Obsolete credential properties; moving to CredentialFactory changes how keys load.
             builder.JsonCredentials = _options.CredentialsJson;
@@ -103,27 +94,7 @@ public sealed class GoogleCloudObjectStore : IObjectStore, IDisposable
         }
     }
 
-    public async Task EnsureReadyAsync(CancellationToken cancellationToken = default)
-    {
-        if (!_options.CreateBucketIfMissing)
-        {
-            return;
-        }
-
-        try
-        {
-            await _client.GetBucketAsync(_options.BucketName, cancellationToken: cancellationToken);
-        }
-        catch (GoogleApiException exception) when (exception.HttpStatusCode == HttpStatusCode.NotFound)
-        {
-            if (string.IsNullOrWhiteSpace(_options.ProjectId))
-            {
-                throw new InvalidOperationException("Storage:GoogleCloudStorage:ProjectId is required to create the bucket.", exception);
-            }
-
-            await _client.CreateBucketAsync(_options.ProjectId, _options.BucketName, cancellationToken: cancellationToken);
-        }
-    }
+    public Task EnsureReadyAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     public void Dispose() => _client.Dispose();
 }

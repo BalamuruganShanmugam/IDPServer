@@ -160,7 +160,7 @@ internal static class LayoutTableReader
         var headerIndex = columns >= 3 && !keyValueGrid ? plainRows.FindIndex(r => r.Count >= 3 && r.All(c => HasLetter(c.Text))) : -1;
         if (headerIndex >= 0)
         {
-            var header = plainRows[headerIndex];
+            var header = SplitJoinedHeadings(plainRows[headerIndex], plainRows.Skip(headerIndex + 1).ToList());
             // The engine can size a table past its items (insurance_claim_02: it ran on through "Total Claimed:", "NET PAYABLE" and the next
             // section's "Adjuster ID:", and those cells landed in the item columns). A "Total:"-style label with a colon ends the items.
             var itemsEnd = cells.Where(c => c.Row > header[0].Row && c.IsSingleLine && c.Text.Trim().EndsWith(':') && FooterLabel.IsMatch(c.Text))
@@ -239,6 +239,56 @@ internal static class LayoutTableReader
     internal static readonly System.Text.RegularExpressions.Regex FooterLabel = new(
         @"^\s*(sub\s*-?\s*total|grand\s+total|total(\s+(due|amount|tax))?|(sales\s+)?tax|vat|gst|balance(\s+due)?|amount\s+due|discount|shipping|freight)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>
+    /// The engine can join the headings of neighbouring columns into one cell while the values below stay apart: a bank statement came back
+    /// with "Amount Balance" over a column of amounts and a column of balances, a purchase order with "Unit Price Amount". The joined label
+    /// matches no schema column, so both columns stayed empty. A heading of several words is split when most rows below it have the same
+    /// number (two or more) of separate cells with one number each inside its box, and its words divide clearly over that many columns
+    /// ("Unit Price" stays together). Otherwise it is kept as it is: a wrong heading would put values in the wrong field.
+    /// </summary>
+    private static List<Cell> SplitJoinedHeadings(List<Cell> header, List<List<Cell>> rows)
+    {
+        var result = new List<Cell>();
+        foreach (var heading in header)
+        {
+            var words = heading.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (heading.Rect is not { } h || words.Length < 2)
+            {
+                result.Add(heading);
+                continue;
+            }
+
+            var under = rows
+                .Select(r => r.Where(c => c.Rect is { } b && b[0] + (b[2] / 2) >= h[0] && b[0] + (b[2] / 2) <= h[0] + h[2]).OrderBy(c => c.Rect![0]).ToList())
+                .Where(r => r.Count > 0)
+                .ToList();
+            var separate = under
+                .Where(r => r.Count >= 2 && r.All(c => NumericToken.IsMatch(c.Text.Replace(" ", string.Empty))))
+                .GroupBy(r => r.Count)
+                .OrderByDescending(g => g.Count())
+                .FirstOrDefault();
+            if (separate is null || separate.Count() * 2 <= under.Count || TextTableReader.SplitHeader(words, separate.Key, onlyWhenClear: true) is not { } labels)
+            {
+                result.Add(heading);
+                continue;
+            }
+
+            // Each part's box ends halfway between its column and the next one.
+            var left = h[0];
+            for (var i = 0; i < labels.Count; i++)
+            {
+                var column = i;
+                var right = i == labels.Count - 1
+                    ? h[0] + h[2]
+                    : separate.Average(r => (r[column].Rect![0] + r[column].Rect![2] + r[column + 1].Rect![0]) / 2);
+                result.Add(new Cell(heading.Row, separate.First()[i].Col, 1, [labels[i]], [left, h[1], right - left, h[3]]));
+                left = right;
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// Pairs each cell of a row with its header. A row with as many cells as the header is read left to right. A shorter or longer row (an empty or merged cell was

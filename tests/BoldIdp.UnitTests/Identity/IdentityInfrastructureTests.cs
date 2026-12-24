@@ -10,7 +10,7 @@ namespace BoldIdp.UnitTests.Identity;
 
 public sealed class IdentityInfrastructureTests
 {
-    private static Pbkdf2PasswordHasher Hasher() => new(Options.Create(new IdentitySettings { PasswordIterations = 1_000 }));
+    private static Pbkdf2PasswordHasher Hasher() => new(1_000);
 
     [Fact]
     public void Password_Hash_Verifies_The_Same_Password_Only()

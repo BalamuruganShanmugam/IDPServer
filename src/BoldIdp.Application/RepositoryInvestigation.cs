@@ -444,14 +444,17 @@ public sealed class RepositoryInvestigationHandlers :
     private readonly IReviewRepository _reviews;
     private readonly IReviewAuditRepository _reviewAudits;
     private readonly ILogger<RepositoryInvestigationHandlers> _logger;
+    private readonly BoldIdp.Application.Exports.DocumentExportStatuses? _exports;
 
     public RepositoryInvestigationHandlers(
         IDocumentRepository documents,
         IDocumentExtractionRepository extractions,
         IReviewRepository reviews,
         IReviewAuditRepository reviewAudits,
-        ILogger<RepositoryInvestigationHandlers> logger)
+        ILogger<RepositoryInvestigationHandlers> logger,
+        BoldIdp.Application.Exports.DocumentExportStatuses? exports = null)
     {
+        _exports = exports;
         _reviewAudits = reviewAudits;
         _logger = logger;
         _documents = documents;
@@ -481,7 +484,7 @@ public sealed class RepositoryInvestigationHandlers :
 
         return new DocumentInvestigationDto
         {
-            Document = DocumentMappingProfile.ToRepositoryDto(document) with { HasReview = review is not null, ReviewId = review?.Id, ReviewRequired = requiresReview },
+            Document = DocumentMappingProfile.ToRepositoryDto(document) with { HasReview = review is not null, ReviewId = review?.Id, ReviewRequired = requiresReview, Export = _exports is null ? null : await _exports.ForAsync(document.Id, ct) },
             Summary = RepositoryInvestigation.BuildSummary(RepositoryInvestigation.BuildFields(document, extraction), requiresReview),
             Lifecycle = lifecycle,
             Permissions = new DocumentPermissionsDto

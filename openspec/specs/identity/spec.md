@@ -31,9 +31,26 @@ Source: Multi-Role User Management – Refined Requirements v1.1 (FR-005, FR-006
 - `ScopedMonitoringReadStore` wraps the monitoring store for the Monitor and Analytics handlers. A caller with `Analytics.Read` uses that permission's scope. A caller without it (the Home summary and pipeline need only sign-in) uses the union of all their scopes. Row results are filtered by schema; the received, sources and pending-export counts take a schema filter that both stores apply (in SQL for the database). The Monitor overview lists only covered schemas. Documents not yet classified are always counted.
 - The Exports list, details, history, attempts and document export status use the `Review.Read` scope. An export of an out-of-scope document is 404.
 
+## Limits of the scope check
+
+- Checked: document lists, `GET /documents/{id}`, the legacy review API, every `/reviews/{id}` call, queue, stats, exports, monitoring.
+- Not checked: the other `/documents/{id}` routes (file, extraction, workspace, fields, history, data export, status), classification override, reprocess and delete (SG-06). A new document request must implement `IDocumentScopedRequest`, or it is not limited.
+- `ViewerContextResolver` still tests role names, one of which does not exist (SG-14), against the rule above.
+- Sessions, users and passwords: SV-AUTH.
+
+| Role | Permissions |
+|---|---|
+| Tenant Administrator | all |
+| Schema Designer | `Schema.Read`, `Schema.Manage`, `Integrations.Read`, `Integrations.Manage`, `Analytics.Read` |
+| Document Processor | `Documents.Upload`, `Documents.Classify` |
+| Manual Review Operator | `Review.Read`, `Review.Work` |
+| Processing Supervisor | `Review.Read`, `Review.Work`, `Review.Assign`, `Review.Audit.Read`, `Review.Override`, `Analytics.Read`, `Documents.Classify` |
+
+`Review.Manage` and `Review.ForceUnlock` belong to the administrator only.
+
 ## Not done in 273473 (follow-up)
 
-- S-1 (open integration endpoints and the fallback policy), S-3, S-6, S-7, S-8 and S-10, as agreed with the user.
+- S-3, S-6, S-7, S-8 and S-10, as agreed with the user. S-1 is done since: a fallback policy requires sign-in and integration changes need `Integrations.Manage`; reading destinations still needs only sign-in (SG-20).
 
 # Implementation Log
 
@@ -41,3 +58,4 @@ Source: Multi-Role User Management – Refined Requirements v1.1 (FR-005, FR-006
 |---|---|---|
 | 273473 | S-2, S-4, S-5 (reviews, legacy review, documents, monitor, analytics, exports), S-9, S-11 | Document permissions added to the role map and policies; no `Authorize(Roles=…)` remains. `permissionScopes` added to the session. Scope enforced through pipeline behaviors and queue/stats/document-list filters. Identity stores are in the database when a database provider is set. A disabled user sees the disabled message only after a correct password. |
 | 273473 | S-9 migration, monitor/analytics/exports scope | Migration `AddIdentityTables` (PostgreSql and SqlServer) creates `bold_users`, `bold_auth_sessions` and `bold_admin_audit_events`. The development placeholder sign-in also issues the document permissions. |
+| SPEC-REVIEW | 2026-12-23, docs only | Role table, limits of the scope check and state of S-1 added from the code at 6f0fd84. Tests NOT RUN. |

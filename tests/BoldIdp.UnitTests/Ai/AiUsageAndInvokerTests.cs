@@ -39,7 +39,7 @@ public sealed class AiUsageAndInvokerTests
 
     private async Task TurnOnAsync()
     {
-        var request = new SaveAiSettingsRequest(true, "OpenRouter", null, null, "vendor/model", "sk-live");
+        var request = new SaveAiSettingsRequest(true, "OpenAI", null, null, "vendor/model", "sk-live");
         await _settingsService.TestAsync(request, Admin);
         await _settingsService.SaveAsync(request, Admin);
         _client.Calls.Clear();
@@ -72,7 +72,7 @@ public sealed class AiUsageAndInvokerTests
         Assert.Equal("vendor/model", connection.Model);
         Assert.Same(Request, request);
         var row = Assert.Single(await _usage.ListAsync(null, null));
-        Assert.Equal(new AiUsageDto(new DateOnly(2026, 12, 14), "OpenRouter", "vendor/model", 1, 1000, 40, 0), row);
+        Assert.Equal(new AiUsageDto(new DateOnly(2026, 12, 14), "OpenAI", "vendor/model", 1, 1000, 40, 0), row);
     }
 
     [Fact]
@@ -93,10 +93,10 @@ public sealed class AiUsageAndInvokerTests
     [Fact]
     public async Task Usage_is_kept_per_day_and_the_default_range_is_the_last_30_days()
     {
-        await _usageRows.AddAsync(DefaultTenant.Id, new DateOnly(2026, 11, 14), AiProvider.OpenRouter, "m", 5, 1, false);
-        await _usageRows.AddAsync(DefaultTenant.Id, new DateOnly(2026, 11, 15), AiProvider.OpenRouter, "m", 5, 1, false);
-        await _usageRows.AddAsync(DefaultTenant.Id, new DateOnly(2026, 12, 14), AiProvider.OpenRouter, "m", 5, 1, false);
-        await _usageRows.AddAsync(Guid.NewGuid(), new DateOnly(2026, 12, 14), AiProvider.OpenRouter, "m", 5, 1, false);
+        await _usageRows.AddAsync(DefaultTenant.Id, new DateOnly(2026, 11, 14), AiProvider.OpenAI, "m", 5, 1, false);
+        await _usageRows.AddAsync(DefaultTenant.Id, new DateOnly(2026, 11, 15), AiProvider.OpenAI, "m", 5, 1, false);
+        await _usageRows.AddAsync(DefaultTenant.Id, new DateOnly(2026, 12, 14), AiProvider.OpenAI, "m", 5, 1, false);
+        await _usageRows.AddAsync(Guid.NewGuid(), new DateOnly(2026, 12, 14), AiProvider.OpenAI, "m", 5, 1, false);
 
         var rows = await _usage.ListAsync(null, null);
 

@@ -47,9 +47,9 @@ public static class DependencyInjection
             if (config is not null)
             {
                 Microsoft.Extensions.Configuration.ConfigurationBinder.Bind(config.GetSection("Review:Lock"), options);
-                if (config.GetSection("Review:Lock:DurationMinutes").Value is not null && sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>() is not null)
+                if (config.GetSection("Review:Lock:DurationMinutes").Value is not null && sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>() is { } loggers)
                 {
-                    Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("ReviewLockOptions"),
+                    Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(loggers.CreateLogger("ReviewLockOptions"),
                         "Review:Lock:DurationMinutes is retired and ignored. Use Review:Lock:LeaseSeconds (default 90) and the heartbeat settings instead.");
                 }
             }
@@ -85,6 +85,9 @@ public static class DependencyInjection
         services.AddScoped<BoldIdp.Application.Exports.ExportScheduler>();
         services.AddScoped<BoldIdp.Application.Exports.ManualRetryService>();
         services.AddScoped<BoldIdp.Application.Exports.ExportQueryService>();
+        services.AddScoped<BoldIdp.Application.Exports.DestinationRemovalService>();
+        services.AddScoped<BoldIdp.Application.Exports.DocumentExportStatuses>();
+        services.AddScoped<BoldIdp.Application.Exports.ApprovedDocuments>();
         services.AddScoped<BoldIdp.Application.Exports.ExportMonitor>();
         services.AddHostedService<BoldIdp.Application.Exports.ExportSchedulerHostedService>();
         services.AddScoped<BoldIdp.Application.Reviews.Audit.ReviewEventProcessor>();

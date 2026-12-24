@@ -80,7 +80,8 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
         var metadata = new PackageMetadata(new PackageId(r.Id), new PackageVersion("1.0.0"), new SchemaVersion("1.0"),
             Created, Created, SchemaSource.System, true);
 
-        return new SchemaPackage(metadata, r.Type, r.Schema, schema, classifier, Docs(r), Mappings(r), [Test(r)]);
+        return new SchemaPackage(metadata, r.Type, r.Schema, schema, classifier, Docs(r), Mappings(r), [Test(r)],
+            reviewSettings: ReviewSettingsDefinition.ForNewSchema());
     }
 
     /// <summary>
@@ -98,6 +99,12 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
     private static SchemaRuleDefinition Rule(string id, SchemaRuleType type, string expression, string message) =>
         new(id, type, SchemaRuleSeverity.Error, expression, message);
 
+    // The discount may be missing, or printed as a positive or a negative amount; it is always deducted.
+    private const string InvoiceTotal =
+        "(subtotalAmount + taxAmount == totalAmount && discountAmount == null)"
+        + " || (discountAmount != null && discountAmount >= 0 && subtotalAmount - discountAmount + taxAmount == totalAmount)"
+        + " || (discountAmount != null && discountAmount < 0 && subtotalAmount + discountAmount + taxAmount == totalAmount)";
+
     /// <summary>Baseline rules of the prebuilt packages. Field names follow each package's schema.</summary>
     private static IReadOnlyList<SchemaRuleDefinition> DefaultRules(string documentType) => documentType switch
     {
@@ -111,7 +118,7 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
         [
             Rule("invoice-number-required", SchemaRuleType.RequiredField, "invoiceNumber != null", "Invoice Number is required."),
             Rule("invoice-date-before-due-date", SchemaRuleType.CrossFieldValidation, "invoiceDate <= dueDate", "Invoice Date must be before Due Date."),
-            Rule("invoice-total-check", SchemaRuleType.CrossFieldValidation, "subtotalAmount + taxAmount == totalAmount", "Net Amount + Tax Amount must equal Total Amount.")
+            Rule("invoice-total-check", SchemaRuleType.CrossFieldValidation, InvoiceTotal, "Subtotal - Discount + Tax must equal Total Amount.")
         ],
         "ID Card" =>
         [

@@ -1,6 +1,7 @@
 using BoldIdp.Application.Reviews.Audit;
 using BoldIdp.Domain.Identity;
 using BoldIdp.Domain.Reviews;
+using BoldIdp.Infrastructure.Identity;
 using BoldIdp.Infrastructure.Repositories.InMemory;
 using Xunit;
 using static BoldIdp.UnitTests.Reviews.ReviewTestSupport;
@@ -45,8 +46,10 @@ public sealed class ReviewAuditAssignmentHistoryTests
         var ravi = await AddUserAsync("Ravi");
         var dto = GetReviewAuditQueryHandler.ToDto(Entry(nameof(ReviewReassigned), new()
         {
-            ["previousReviewer"] = maya.Id.ToString(), ["newReviewer"] = ravi.Id.ToString(),
-            ["reason"] = "Maya is on leave", ["notes"] = "Urgent",
+            ["previousReviewer"] = maya.Id.ToString(),
+            ["newReviewer"] = ravi.Id.ToString(),
+            ["reason"] = "Maya is on leave",
+            ["notes"] = "Urgent",
         }));
 
         var named = (await GetReviewAuditQueryHandler.WithPeopleNamesAsync(new[] { dto }, Tenant, _users, default)).Single();

@@ -85,7 +85,7 @@ public sealed class MonitoringSeed
         }
         else
         {
-            review.Reject(Reviewer, "bad scan", false, "n", decided.UtcDateTime);
+            review.Reject(Reviewer, "bad scan", "n", decided.UtcDateTime);
         }
 
         review.ClearDomainEvents();

@@ -100,7 +100,7 @@ public static class ReviewReasonEvaluator
             missingRequired = true;
         }
 
-        if (e.ClassificationConfidence < thresholds.ClassificationThreshold)
+        if (e.SchemaUncertain || e.ClassificationConfidence < thresholds.ClassificationThreshold)
         {
             reasons.Add(ReviewReason.ClassificationUncertain);
         }
@@ -118,7 +118,7 @@ public static class ReviewReasonEvaluator
         var lowField = fields.Any(f =>
             ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) != FieldValidationStatus.Missing
             && !string.IsNullOrEmpty(f.FieldValue)
-            && f.Confidence < ThresholdFor(f, definitions, thresholds));
+            && ConfidenceCalculator.Normalize(f.Confidence) < ThresholdFor(f, definitions, thresholds, fieldThresholds));
         var lowOverall = fields.Any(f => !string.IsNullOrEmpty(f.FieldValue)
                                          && ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) != FieldValidationStatus.Missing)
                          && ReviewSummaryCalculator.Calculate(fields).OverallConfidence < thresholds.OverallConfidenceThreshold;
@@ -201,10 +201,14 @@ public static class ReviewReasonEvaluator
         return cells.GroupBy(c => c.Key.Table).Any(g => TableConfidence.Table(g.Select(c => (IReadOnlyCollection<decimal>)c.Value)) < threshold);
     }
 
-    private static decimal ThresholdFor(DocumentExtractionField field, IReadOnlyCollection<FieldDefinition> definitions, ReviewThresholds thresholds)
+    /// <summary>One field threshold (0-1) shared with auto approval: the field's own value from the schema, else the default.</summary>
+    private static decimal ThresholdFor(DocumentExtractionField field, IReadOnlyCollection<FieldDefinition> definitions, ReviewThresholds thresholds,
+        Dictionary<string, int>? fieldThresholds)
     {
+        if (fieldThresholds is not null && fieldThresholds.TryGetValue(field.FieldName, out var configured) && configured > 0)
+            return configured / 100m;
         var definition = definitions.FirstOrDefault(d => string.Equals(d.Name, field.FieldName, StringComparison.OrdinalIgnoreCase));
-        return definition is { ConfidenceThreshold: > 0 } ? definition.ConfidenceThreshold : thresholds.FieldConfidenceThreshold;
+        return definition is { ConfidenceThreshold: > 0 } ? ConfidenceCalculator.Normalize(definition.ConfidenceThreshold) : thresholds.FieldConfidenceThreshold;
     }
 
     private static Dictionary<string, int> Flatten(IReadOnlyList<BoldIdp.Domain.SchemaPackages.FieldDefinition> fields, string? parent = null)
@@ -221,12 +225,14 @@ public static class ReviewReasonEvaluator
 
     private static string ResolveValidationStatus(ExtractedFieldDto f, Dictionary<string, int>? fieldThresholds)
     {
+        // A person confirms every value from AI, however confident AI was.
+        if (f.Source == Review.AiSource && !string.IsNullOrEmpty(f.FieldValue))
+            return nameof(FieldValidationStatus.NeedsReview);
         if (fieldThresholds is null)
             return f.ValidationStatus;
         if (ReviewSummaryCalculator.ParseStatus(f.ValidationStatus) is FieldValidationStatus.Modified or FieldValidationStatus.Missing)
             return f.ValidationStatus;
-        var threshold = fieldThresholds.TryGetValue(f.FieldName, out var configured) ? configured : 90;
-        var confidencePct = ConfidenceCalculator.Normalize((decimal)f.Confidence) * 100m;
-        return confidencePct >= threshold ? nameof(FieldValidationStatus.Validated) : nameof(FieldValidationStatus.NeedsReview);
+        var threshold = fieldThresholds.TryGetValue(f.FieldName, out var configured) && configured > 0 ? configured / 100m : AutoApprovalEvaluator.DefaultThreshold;
+        return ConfidenceCalculator.Normalize((decimal)f.Confidence) >= threshold ? nameof(FieldValidationStatus.Validated) : nameof(FieldValidationStatus.NeedsReview);
     }
 }

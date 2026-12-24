@@ -240,7 +240,7 @@ internal static class TextTableReader
     /// Splits header words into exactly <paramref name="count"/> labels. Adjacent words are joined where they read as one label ("Unit Price"),
     /// best pairs first; any words still left over are joined into the first label ("Item Description").
     /// </summary>
-    internal static IReadOnlyList<string>? SplitHeader(IReadOnlyList<string> words, int count)
+    internal static IReadOnlyList<string>? SplitHeader(IReadOnlyList<string> words, int count, bool onlyWhenClear = false)
     {
         if (count < 1 || words.Count < count)
         {
@@ -265,6 +265,11 @@ internal static class TextTableReader
                     best = i;
                     bestScore = score;
                 }
+            }
+
+            if (best < 0 && onlyWhenClear)
+            {
+                return null;
             }
 
             if (best < 0)

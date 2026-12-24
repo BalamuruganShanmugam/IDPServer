@@ -8,6 +8,12 @@ public sealed class ExportJob
 {
     public const int MaximumAttempts = 3;
 
+    /// <summary><see cref="FailureReason"/> of an export that was stopped because its destination was deleted.</summary>
+    public const string DestinationDeleted = "Destination was deleted";
+
+    /// <summary><see cref="FailureReason"/> of an export that was stopped because its document was deleted.</summary>
+    public const string DocumentDeleted = "Document was deleted";
+
     /// <summary>For the database layer only: EF Core fills every column after creating the object. Not for application code.</summary>
     private ExportJob()
     {
@@ -43,6 +49,12 @@ public sealed class ExportJob
     public string PayloadSnapshot { get; private set; } = string.Empty;
     public string PayloadHash { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// The destination's field mapping when the export was created: every attempt uses it, so a later rename in the schema does not reach
+    /// this export. Null for exports created before 0001 (they use the destination's mapping) and for exports without a saved destination.
+    /// </summary>
+    public string? MappingSnapshot { get; private set; }
+
     /// <summary>Why the job was created as FailedPermanent (for example MappingMissing); null otherwise.</summary>
     public string? FailureReason { get; private set; }
 
@@ -51,7 +63,7 @@ public sealed class ExportJob
     public DateTimeOffset UpdatedOn { get; private set; }
     public DateTimeOffset? LastAttemptOn { get; private set; }
 
-    public static ExportJob CreatePending(Guid documentId, string schemaId, string exportMappingId, string exportMappingVersion, string destinationId, string correlationId, string payloadSnapshot, string payloadHash, string createdBy, DateTimeOffset now)
+    public static ExportJob CreatePending(Guid documentId, string schemaId, string exportMappingId, string exportMappingVersion, string destinationId, string correlationId, string payloadSnapshot, string payloadHash, string createdBy, DateTimeOffset now, string? mappingSnapshot = null)
     {
         Require(schemaId, nameof(schemaId));
         Require(exportMappingId, nameof(exportMappingId));
@@ -66,7 +78,8 @@ public sealed class ExportJob
             ExportMappingVersion = exportMappingVersion,
             DestinationId = destinationId,
             PayloadSnapshot = payloadSnapshot,
-            PayloadHash = payloadHash
+            PayloadHash = payloadHash,
+            MappingSnapshot = mappingSnapshot
         };
     }
 
@@ -147,6 +160,24 @@ public sealed class ExportJob
         return Status;
     }
 
+    /// <summary>Not delivered and not being sent: the scheduler would still send it.</summary>
+    public bool IsWaiting => Status is ExportStatus.Pending or ExportStatus.Queued or ExportStatus.Failed;
+
+    /// <summary>A waiting export whose destination was deleted ends here, without using an attempt.</summary>
+    public void StopDestinationDeleted(DateTimeOffset now) => Stop(DestinationDeleted, now);
+
+    /// <summary>A waiting export whose document was deleted ends here, without using an attempt.</summary>
+    public void StopDocumentDeleted(DateTimeOffset now) => Stop(DocumentDeleted, now);
+
+    private void Stop(string reason, DateTimeOffset now)
+    {
+        if (!IsWaiting) throw Invalid(ExportStatus.FailedPermanent);
+        Status = ExportStatus.FailedPermanent;
+        FailureReason = reason;
+        ManualRetryPending = false;
+        UpdatedOn = now;
+    }
+
     /// <summary>Explicit manual retry (S-009A §30): FailedPermanent to Queued only. Does not reset the job or its attempt count.</summary>
     public void ManualRetry(DateTimeOffset now)
     {
@@ -155,6 +186,14 @@ public sealed class ExportJob
         Status = ExportStatus.Queued;
         ManualRetryPending = true;
         UpdatedOn = now;
+    }
+
+    /// <summary>Replaces the saved mapping: the first one of an older export, or a corrected one before a retry. Not for a delivered export.</summary>
+    public void SetMapping(string mapping)
+    {
+        Require(mapping, nameof(mapping));
+        if (Status == ExportStatus.Exported) throw new ExportStateException($"Export job {Id} is delivered; its mapping cannot change.");
+        MappingSnapshot = mapping;
     }
 
     private ExportStateException Invalid(ExportStatus target) => new($"Export job {Id} cannot move from {Status} to {target}.");

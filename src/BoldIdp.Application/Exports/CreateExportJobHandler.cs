@@ -131,27 +131,15 @@ public sealed class CreateExportJobHandler
         var now = _time.GetUtcNow();
         const string createdBy = "system:auto-approval";
 
+        // Paused destinations get an export too: it waits (Pending) and goes out when the destination is resumed.
         var saved = _destinations is null
             ? []
-            : (await _destinations.GetAllByTenantAsync(DefaultTenantId, cancellationToken)).Where(d => d.IsEnabled).OrderBy(d => d.CreatedAtUtc).ToList();
+            : (await _destinations.GetAllByTenantAsync(DefaultTenantId, cancellationToken)).OrderBy(d => d.CreatedAtUtc).ToList();
 
         var existing = await _jobs.GetByDocumentAsync(documentId, cancellationToken);
         var document = await _documents.GetByIdAsync(documentId, cancellationToken);
         var schemaName = string.IsNullOrWhiteSpace(document?.SchemaName) ? "Unspecified" : document!.SchemaName!;
-        var extractedFields = (document?.ExtractionResult?.DetailedFields ?? [])
-            .Select(f => new BoldIdp.Domain.DocumentExtractionField
-            {
-                Id = f.Id,
-                FieldName = f.Name,
-                FieldValue = f.Value,
-                Confidence = f.Confidence,
-                PageNumber = f.PageNumber,
-                Source = f.Source,
-                LocationMetadata = f.LocationMetadata,
-                ConfidenceSource = f.ConfidenceSource,
-                SourceLabel = f.SourceLabel
-            })
-            .ToList();
+        var extractedFields = ApprovedDocuments.AutoApprovedFields(document);
 
         if (saved.Count > 0)
         {
@@ -174,7 +162,8 @@ public sealed class CreateExportJobHandler
                     continue;
                 }
 
-                var job = ExportJob.CreatePending(documentId, schemaName, $"destination:{id}", "1", id, correlationId, snapshot, hash, createdBy, now);
+                var job = ExportJob.CreatePending(documentId, schemaName, $"destination:{id}", "1", id, correlationId, snapshot, hash, createdBy, now,
+                    BoldIdp.Application.Integrations.ExportMappingSnapshot.Take(destination.DestinationType, destination.ConfigurationJson, schemaName, package.Schema));
                 await _jobs.SaveAsync(job, cancellationToken);
                 _logger.LogInformation("ExportJob created for auto-approved DocumentId={DocumentId} JobId={JobId} DestinationId={DestinationId} CorrelationId={CorrelationId}", documentId, job.Id, id, correlationId);
                 first ??= job;
@@ -210,7 +199,7 @@ public sealed class CreateExportJobHandler
     }
 
     /// <summary>
-    /// One job per enabled saved destination, each with the approved fields shaped like the document's schema (FR-7D.5).
+    /// One job per saved destination (a paused one's waits), each with the approved fields shaped like the document's schema (FR-7D.5).
     /// A destination that already has a job for this document is skipped, so a replayed event never duplicates a delivery.
     /// </summary>
     private async Task<ExportJob?> CreateForSavedDestinationsAsync(ReviewCompleted completed, IReadOnlyList<IntegrationDestination> destinations, string correlationId, CancellationToken cancellationToken)
@@ -254,7 +243,8 @@ public sealed class CreateExportJobHandler
                 continue;
             }
 
-            var job = ExportJob.CreatePending(completed.DocumentId, schemaName, $"destination:{id}", "1", id, correlationId, snapshot, hash, createdBy, now);
+            var job = ExportJob.CreatePending(completed.DocumentId, schemaName, $"destination:{id}", "1", id, correlationId, snapshot, hash, createdBy, now,
+                    BoldIdp.Application.Integrations.ExportMappingSnapshot.Take(destination.DestinationType, destination.ConfigurationJson, schemaName, package.Schema));
             await _jobs.SaveAsync(job, cancellationToken);
             _logger.LogInformation("ExportJob created JobId={JobId} DocumentId={DocumentId} DestinationId={DestinationId} CorrelationId={CorrelationId}", job.Id, job.DocumentId, id, correlationId);
             first ??= job;
@@ -265,13 +255,14 @@ public sealed class CreateExportJobHandler
 
     /// <summary>
     /// Manual retry of an export that has no payload (it failed before one was built, e.g. no destination was available): the export
-    /// is built again from the document's approved review, for the destinations saved now. Returns the new export, or null when there
-    /// is still nothing to export to.
+    /// is built again from the document's approved review, for the destinations saved now. Returns the new export (its failure if it
+    /// failed again), or null when no new export was created.
     /// </summary>
     public async Task<ExportJob?> RebuildAsync(ExportJob failed, string? requestedBy, CancellationToken cancellationToken = default)
     {
         var document = await _documents.GetByIdAsync(failed.DocumentId, cancellationToken)
             ?? throw new ExportStateException("The document of this export no longer exists.");
+        var before = (await _jobs.GetByDocumentAsync(failed.DocumentId, cancellationToken)).Select(j => j.Id).ToHashSet();
         // Reviews are kept under the default tenant even when the document came in under another one: look in both.
         var reviews = new List<Review>();
         foreach (var tenant in new HashSet<Guid> { BoldIdp.Application.TenantGuard.EnsureTenant(document.TenantId), BoldIdp.Application.DefaultTenant.Id })
@@ -282,15 +273,18 @@ public sealed class CreateExportJobHandler
             // An auto-approved document is completed without a review: rebuild it from its extracted fields, as the first export was.
             if (document.Status == BoldIdp.Domain.DocumentStatus.Completed && document.AuditTrail.Any(e => e.Action == BoldIdp.Domain.HistoryEventTypes.AutoApproved))
             {
-                var rebuilt = await HandleAutoApprovedAsync(failed.DocumentId, cancellationToken);
-                return rebuilt is null || rebuilt.Id == failed.Id ? null : rebuilt;
+                await HandleAutoApprovedAsync(failed.DocumentId, cancellationToken);
+                return await NewExportAsync();
             }
 
             throw new ExportStateException("The document has no approved review to export.");
         }
         var actor = Guid.TryParse(requestedBy, out var by) ? by : Guid.Empty;
-        var created = await HandleAsync(new ReviewCompleted(approved.Id, approved.TenantId, actor, failed.DocumentId, DateTime.UtcNow) { CorrelationId = failed.CorrelationId }, cancellationToken);
-        return created is null || created.Id == failed.Id ? null : created;
+        await HandleAsync(new ReviewCompleted(approved.Id, approved.TenantId, actor, failed.DocumentId, DateTime.UtcNow) { CorrelationId = failed.CorrelationId }, cancellationToken);
+        return await NewExportAsync();
+
+        async Task<ExportJob?> NewExportAsync() =>
+            (await _jobs.GetByDocumentAsync(failed.DocumentId, cancellationToken)).FirstOrDefault(j => !before.Contains(j.Id));
     }
 
     // "Block export when validation fails" applies only to failures nobody accepted: an override approval acknowledges them, so export proceeds.

@@ -1,5 +1,7 @@
 # Bold IDP Server API Architecture
 
+> Historical. Written for the proof of concept. Current routes: `Server-Api-Map.md`. Current behaviour: the leaf specs in `openspec/specs/INDEX.md`.
+
 ## 1. Purpose
 
 Define the HTTP API architecture for the Bold IDP Server POC and the foundation that will support future platform endpoints.

@@ -1,5 +1,6 @@
 using System.Globalization;
 using BoldIdp.Domain;
+using BoldIdp.Domain.Exports;
 
 namespace BoldIdp.Application.Monitoring;
 
@@ -130,6 +131,13 @@ public static class MetricDefinitions
                 return null;
         }
     }
+
+    /// <summary>
+    /// The Export stage of the Monitor Transactions filter (ST-011): a document with at least one successfully exported job.
+    /// Documents with only pending, queued, exporting or failed jobs, or no job, are not in Export.
+    /// </summary>
+    public static bool IsInExport(IReadOnlyCollection<ExportStatus> exportJobs) =>
+        exportJobs.Contains(ExportStatus.Exported);
 
     /// <summary>Queue = received or processing, not yet in review or finished.</summary>
     public static bool IsQueued(PipelineStage stage) => stage <= PipelineStage.Validate;

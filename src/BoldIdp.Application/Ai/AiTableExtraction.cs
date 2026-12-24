@@ -107,7 +107,7 @@ public static class AiTableExtraction
     {
         if (tables.Count == 0) return;
         input.Append("\nTables to find. Return one entry per row of the table, in document order, with each value copied from its own cell only (never join the text of two cells; a column with no cell in a row is left empty); ")
-            .Append("leave out header, subtotal and total rows:\n");
+            .Append("leave out header, subtotal and total rows. Return every row: when a cell is doubtful leave only that cell empty, never leave out the row:\n");
         for (var t = 0; t < tables.Count; t++)
         {
             var table = tables[t];
@@ -118,7 +118,9 @@ public static class AiTableExtraction
                 var aliases = field.Hints.SelectMany(h => h.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).ToList();
                 input.Append("  c").Append(c + 1).Append(": ").Append(field.DisplayName).Append(" (").Append(typeWords(field));
                 if (aliases.Count > 0) input.Append("; also written as: ").Append(string.Join(", ", aliases));
-                input.Append(")\n");
+                input.Append(')');
+                if (AiFieldRoles.ColumnHint(field) is { Length: > 0 } hint) input.Append(". ").Append(hint);
+                input.Append('\n');
             }
         }
     }

@@ -971,7 +971,7 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
         Assert.NotEqual(id, IdOf(imported));
         Assert.Equal(newName, imported.GetProperty("summary").GetProperty("schemaName").GetString());
         Assert.Equal("Imported", imported.GetProperty("summary").GetProperty("source").GetString());
-        // The prebuilt package for the type is active, so the import arrives inactive.
+        // An import always arrives inactive, until a person activates it.
         Assert.Equal("Disabled", imported.GetProperty("summary").GetProperty("status").GetString());
         Assert.True(imported.GetProperty("summary").GetProperty("canEdit").GetBoolean());
         Assert.Equal(copy.GetProperty("schema").GetProperty("fields").GetRawText(), imported.GetProperty("schema").GetProperty("fields").GetRawText());
@@ -1276,5 +1276,15 @@ public sealed class SchemaPackagesWriteApiTests : IClassFixture<WebApplicationFa
 
         var res = await SendAsync(HttpMethod.Post, $"{Base}/import", new { files });
         Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Renaming_database_columns_needs_the_permission_to_manage_destinations_too()
+    {
+        var (id, detail) = await NewInvoiceCopyAsync("Column rename permission");
+        var url = $"{Base}/{id}/schema?renameColumns={Guid.NewGuid()}";
+        var schema = detail.GetProperty("schema");
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(HttpMethod.Put, url, schema, "Schema.Read,Schema.Manage", "\"stale\"")).StatusCode);
+        Assert.Equal(HttpStatusCode.PreconditionFailed, (await SendAsync(HttpMethod.Put, url, schema, "Schema.Read,Schema.Manage,Integrations.Manage", "\"stale\"")).StatusCode);
     }
 }

@@ -1,5 +1,6 @@
 using BoldIdp.Application.Documents;
 using BoldIdp.Application.EmailIntake;
+using BoldIdp.Application.Integrations;
 using BoldIdp.Contracts.Documents;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,6 +38,10 @@ public static class SftpIntakeApplicationRegistration
     public static IServiceCollection AddSftpIntakeApplication(this IServiceCollection services)
     {
         services.AddOptions<SftpIntakeOptions>().BindConfiguration(SftpIntakeOptions.SectionName);
+        services.AddOptions<SftpHostOptions>().BindConfiguration(SftpHostOptions.SectionName)
+            .Validate(o => SftpHostPolicy.FirstError(o) is null, "Sftp:AllowedPrivateServers must list servers as name:port, for example sftp.company.local:22.")
+            .ValidateOnStart();
+        services.AddSingleton<SftpHostPolicy>();
         services.AddSingleton<ISftpDocumentIngestor, MediatorSftpDocumentIngestor>();
         services.AddScoped<SftpSourceService>();
         services.AddScoped<SftpIntakeProcessor>();

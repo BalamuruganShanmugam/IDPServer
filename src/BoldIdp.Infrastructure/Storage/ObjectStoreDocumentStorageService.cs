@@ -16,18 +16,16 @@ namespace Bold.IDP.Infrastructure.Storage;
 public sealed class ObjectStoreDocumentStorageService : ApplicationDocumentStorageService
 {
     private readonly IObjectStore _store;
-    private readonly string _prefix;
 
-    public ObjectStoreDocumentStorageService(IObjectStore store, IOptions<StorageOptions> options)
+    public ObjectStoreDocumentStorageService(IObjectStore store)
     {
         _store = store;
-        _prefix = options.Value.Prefix;
     }
 
     public async Task<string> SaveAsync(IFormFile file, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(file);
-        var key = StorageKey.Build(_prefix, DateTimeOffset.UtcNow, Guid.NewGuid(), Path.GetExtension(file.FileName));
+        var key = StorageKey.Build(null, DateTimeOffset.UtcNow, Guid.NewGuid(), Path.GetExtension(file.FileName));
         await using var source = file.OpenReadStream();
         await _store.PutAsync(key, source, file.ContentType, cancellationToken);
         return key;
@@ -54,13 +52,11 @@ public sealed class DocumentContentStorageService : DomainDocumentStorageService
 {
     private readonly DomainDocumentRepository _documentRepository;
     private readonly IObjectStore _store;
-    private readonly string _prefix;
 
-    public DocumentContentStorageService(DomainDocumentRepository documentRepository, IObjectStore store, IOptions<StorageOptions> options)
+    public DocumentContentStorageService(DomainDocumentRepository documentRepository, IObjectStore store)
     {
         _documentRepository = documentRepository;
         _store = store;
-        _prefix = options.Value.Prefix;
     }
 
     public async Task<DomainDocumentStorageResult> SaveAsync(Guid documentId, string fileName, string contentType, Stream content, CancellationToken cancellationToken = default)
@@ -73,7 +69,7 @@ public sealed class DocumentContentStorageService : DomainDocumentStorageService
         }
 
         var now = DateTimeOffset.UtcNow;
-        var key = StorageKey.Build(_prefix, now, documentId, extension);
+        var key = StorageKey.Build(null, now, documentId, extension);
 
         await using var buffer = new MemoryStream();
         await content.CopyToAsync(buffer, cancellationToken);

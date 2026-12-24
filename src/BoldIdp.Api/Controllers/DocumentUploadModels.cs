@@ -13,11 +13,6 @@ public sealed class UploadDocumentForm
     public Guid TenantId { get; init; }
 
     /// <summary>
-    /// Gets or sets the user identifier associated with the upload.
-    /// </summary>
-    public Guid? UserId { get; init; }
-
-    /// <summary>
     /// Gets or sets the uploaded document.
     /// </summary>
     [Required]

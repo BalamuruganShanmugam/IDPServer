@@ -66,7 +66,11 @@ public sealed record IntegrationDestinationResponse
     public required string Status { get; init; }
     public required string AuthMethod { get; init; }
     public required string CredentialRef { get; init; }
+    /// <summary>The configuration with every stored secret blanked; <see cref="SavedSecrets"/> names the ones that are saved.</summary>
     public required string ConfigurationJson { get; init; }
+
+    /// <summary>Settings with a saved secret (for example "secret"). The value is never returned; send it blank to keep it.</summary>
+    public IReadOnlyList<string> SavedSecrets { get; init; } = [];
     public required string DeliveryMode { get; init; }
     public required string LastTestResult { get; init; }
     public DateTimeOffset? LastTestedAtUtc { get; init; }
@@ -92,6 +96,9 @@ public sealed record UpdateIntegrationDestinationRequest
     public bool? IsEnabled { get; init; }
     public required int Version { get; init; }
 
+    /// <summary>The user chose the env:NAME secret again after changing the address or user name. Without it the saved reference is refused there.</summary>
+    public bool SecretsEnteredAgain { get; init; }
+
     /// <summary>Database only: structure changes the user confirmed in the wizard, applied before the destination is saved.</summary>
     public IReadOnlyList<BoldIdp.Application.Abstractions.DatabaseSchemaChange>? DatabaseChanges { get; init; }
 }
@@ -113,6 +120,12 @@ public sealed record TestIntegrationDestinationResponse
     public required string Result { get; init; }
     public string? Message { get; init; }
     public string? ErrorDetails { get; init; }
+
+    /// <summary>SFTP: the host key the server showed ("SHA256:...").</summary>
+    public string? HostKey { get; init; }
+
+    /// <summary>SFTP: "Unknown" when a person must accept the key first, "Changed" when it is not the saved one; otherwise null.</summary>
+    public string? HostKeyStatus { get; init; }
     public DateTimeOffset TestedAtUtc { get; init; } = DateTimeOffset.UtcNow;
 }
 
@@ -148,6 +161,12 @@ public sealed record AdHocDestinationRequest
 {
     public required string DestinationType { get; init; }
     public required string ConfigurationJson { get; init; }
+
+    /// <summary>The saved destination being edited; its saved secrets are used where the configuration leaves them blank.</summary>
+    public Guid? DestinationId { get; init; }
+
+    /// <summary>The user chose the env:NAME secret again after changing the address or user name. Without it the saved reference is refused there.</summary>
+    public bool SecretsEnteredAgain { get; init; }
 
     /// <summary>REST and SFTP sample only: the schema-shaped payload the wizard previews, before field mapping. Fixed sample data when empty.</summary>
     public string? SamplePayloadJson { get; init; }

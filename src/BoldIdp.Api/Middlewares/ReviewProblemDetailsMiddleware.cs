@@ -8,7 +8,8 @@ namespace BoldIdp.Api.Middlewares;
 
 /// <summary>
 /// Review API failures as RFC 9457 application/problem+json (S-004R 2.11). Applies only to /api/v1/reviews,
-/// including 401/403 produced by authorization and 404 for unknown review routes.
+/// including 401/403 produced by authorization and 404 for unknown review routes, and to refusals of the older approve address
+/// (/api/v1/documents/{id}/review/approve), which approves through the same command.
 /// </summary>
 public sealed class ReviewProblemDetailsMiddleware
 {
@@ -27,7 +28,8 @@ public sealed class ReviewProblemDetailsMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments(PathPrefix, StringComparison.OrdinalIgnoreCase))
+        var olderApprove = IsOlderApprove(context.Request.Path);
+        if (!olderApprove && !context.Request.Path.StartsWithSegments(PathPrefix, StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;
@@ -37,11 +39,13 @@ public sealed class ReviewProblemDetailsMiddleware
         {
             await _next(context);
         }
-        catch (Exception ex) when (!context.Response.HasStarted)
+        catch (Exception ex) when (!context.Response.HasStarted && !(ex is OperationCanceledException && context.RequestAborted.IsCancellationRequested))
         {
             var problem = ReviewProblemMapper.Map(ex, context.Request.Path, CorrelationContext.Current);
             if (problem.Status == StatusCodes.Status500InternalServerError)
             {
+                // Not a review refusal (an archived document, for example): the documents API answers it as for its other addresses.
+                if (olderApprove) throw;
                 _logger.LogError(ex, "Unhandled exception processing review request {Path}", context.Request.Path);
             }
 
@@ -49,6 +53,8 @@ public sealed class ReviewProblemDetailsMiddleware
             await WriteAsync(context, problem);
             return;
         }
+
+        if (olderApprove) return;
 
         var status = context.Response.StatusCode;
         if (!context.Response.HasStarted && context.Response.ContentLength is null or 0 && string.IsNullOrEmpty(context.Response.ContentType)
@@ -69,6 +75,9 @@ public sealed class ReviewProblemDetailsMiddleware
             await WriteAsync(context, problem);
         }
     }
+
+    private static bool IsOlderApprove(PathString path) =>
+        path.StartsWithSegments("/api/v1/documents", StringComparison.OrdinalIgnoreCase) && path.Value!.TrimEnd('/').EndsWith("/review/approve", StringComparison.OrdinalIgnoreCase);
 
     private static Task WriteAsync(HttpContext context, ReviewProblemDetails problem)
     {

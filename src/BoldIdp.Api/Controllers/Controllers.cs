@@ -152,7 +152,8 @@ public sealed class DocumentsController : ControllerBase
         {
             // TEMPORARY: incoming tenant ignored, the upload handler assigns the default tenant. Remove when SDK-015 Multi-Tenant Framework is implemented.
             TenantId = BoldIdp.Application.DefaultTenant.Id,
-            UserId = form.UserId,
+            // Always the signed-in user; the form has no user field, so one sent by a client is ignored.
+            UserId = Guid.TryParse(_viewerContextResolver.Resolve(User).ViewerId, out var signedInUser) ? signedInUser : null,
             FileName = form.Document.FileName,
             ContentType = string.IsNullOrWhiteSpace(form.Document.ContentType)
                 ? "application/octet-stream"
@@ -205,7 +206,15 @@ public sealed class DocumentsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var viewerContext = _viewerContextResolver.Resolve(User);
-        var response = await _mediator.Send(new OverrideDocumentClassificationCommand(documentId, request.DocumentType, request.Reason, viewerContext.TenantId), cancellationToken);
+        DocumentClassificationDto? response;
+        try
+        {
+            response = await _mediator.Send(new OverrideDocumentClassificationCommand(documentId, request.DocumentType, request.Reason, viewerContext.TenantId), cancellationToken);
+        }
+        catch (BoldIdp.Domain.DocumentLifecycleException ex)
+        {
+            return Conflict(ApiResponse<string>.Failure(ex.Message));
+        }
 
         if (response is null)
         {

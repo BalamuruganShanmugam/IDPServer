@@ -105,6 +105,10 @@ public sealed record RejectReviewRequest(
     Guid? SessionId = null,
     long? LockGeneration = null);
 
+/// <summary>Picks the schema of the reviewed document (ST-SCHSEL).</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ChooseReviewSchemaRequest(string? SchemaName, string? RowVersion, Guid? CorrelationId = null, Guid? SessionId = null, long? LockGeneration = null);
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssignReviewRequest(Guid ReviewerId, string? Notes, string? RowVersion, Guid? CorrelationId = null);
 

@@ -41,8 +41,8 @@ public sealed class AiDocumentClassifierTests
     {
         TenantId = DefaultTenant.Id,
         Enabled = true,
-        Provider = AiProvider.OpenRouter,
-        BaseUrl = "https://openrouter.ai/api/v1",
+        Provider = AiProvider.OpenAI,
+        BaseUrl = "https://OpenAI.ai/api/v1",
         Model = "vendor/model",
         EncryptedApiKey = _protector.Protect("sk"),
     });
@@ -118,7 +118,7 @@ public sealed class AiDocumentClassifierTests
         Assert.Equal("Invoice Processing", result.MatchedSchema);
         Assert.Equal(0.80m, result.ClassificationConfidence);
         Assert.Equal(ClassificationSource.Ai, result.ClassificationSource);
-        Assert.Equal("AI OpenRouter/vendor/model", result.ClassificationModel);
+        Assert.Equal("AI OpenAI/vendor/model", result.ClassificationModel);
         var entry = Assert.Single(document.AuditTrail);
         Assert.Equal(HistoryEventTypes.AiClassificationCompleted, entry.Action);
         Assert.Equal("Unknown", entry.Metadata["rulesDocumentType"]);

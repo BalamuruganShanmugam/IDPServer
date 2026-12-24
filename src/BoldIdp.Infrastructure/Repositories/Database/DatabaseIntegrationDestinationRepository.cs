@@ -93,6 +93,13 @@ public sealed class DatabaseIntegrationDestinationRepository : IIntegrationDesti
         return destination;
     }
 
+    public async Task<bool> TryReplaceConfigurationAsync(Guid id, Guid tenantId, string expected, string replacement, CancellationToken ct = default)
+    {
+        await using var db = await OpenAsync(ct);
+        return await db.IntegrationDestinations.Where(x => x.Id == id && x.TenantId == tenantId && x.ConfigurationJson == expected)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ConfigurationJson, replacement), ct) == 1;
+    }
+
     public async Task DeleteAsync(Guid id, Guid tenantId, CancellationToken ct = default)
     {
         await using var db = await OpenAsync(ct);

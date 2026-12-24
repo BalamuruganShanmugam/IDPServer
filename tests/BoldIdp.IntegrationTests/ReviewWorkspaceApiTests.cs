@@ -10,6 +10,7 @@ using Xunit;
 
 namespace BoldIdp.IntegrationTests;
 
+[Collection("ResponseTime")]
 public sealed class ReviewWorkspaceApiTests : IClassFixture<WebApplicationFactory<Program>>
 {
     private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");

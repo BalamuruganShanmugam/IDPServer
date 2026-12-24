@@ -58,7 +58,11 @@ public sealed record IntegrationSourceResponse
     public required string Status { get; init; }
     public required string AuthMethod { get; init; }
     public required string CredentialRef { get; init; }
+    /// <summary>The configuration with every stored secret blanked; <see cref="SavedSecrets"/> names the ones that are saved.</summary>
     public required string ConfigurationJson { get; init; }
+
+    /// <summary>Settings with a saved secret (for example "secret"). The value is never returned; send it blank to keep it.</summary>
+    public IReadOnlyList<string> SavedSecrets { get; init; } = [];
     public required string LastTestResult { get; init; }
     public DateTimeOffset? LastTestedAtUtc { get; init; }
     public DateTimeOffset? LastSyncAtUtc { get; init; }
@@ -80,6 +84,9 @@ public sealed record UpdateIntegrationSourceRequest
     public string? Notes { get; init; }
     public bool? IsEnabled { get; init; }
     public required int Version { get; init; } // For optimistic concurrency
+
+    /// <summary>The user chose the env:NAME secret again after changing the address or user name. Without it the saved reference is refused there.</summary>
+    public bool SecretsEnteredAgain { get; init; }
 }
 
 /// <summary>

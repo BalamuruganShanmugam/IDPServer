@@ -381,6 +381,10 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.PostgreSql
                         .HasColumnType("integer")
                         .HasColumnName("page_number");
 
+                    b.Property<int?>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("field_order");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -719,6 +723,10 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.PostgreSql
                         .HasColumnType("boolean")
                         .HasColumnName("manual_retry_pending");
 
+                    b.Property<string>("MappingSnapshot")
+                        .HasColumnType("text")
+                        .HasColumnName("mapping_snapshot");
+
                     b.Property<string>("PayloadHash")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -748,8 +756,12 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.PostgreSql
                         .HasName("pk_bold_export_jobs");
 
                     b.HasIndex("DocumentId")
+                        .HasDatabaseName("ix_bold_export_jobs_document");
+
+                    b.HasIndex("DocumentId", "DestinationId")
                         .IsUnique()
-                        .HasDatabaseName("ux_bold_export_jobs_document");
+                        .HasDatabaseName("ux_bold_export_jobs_document_destination")
+                        .HasFilter("destination_id <> ''");
 
                     b.HasIndex("Status", "CreatedOn")
                         .HasDatabaseName("ix_bold_export_jobs_status_created");

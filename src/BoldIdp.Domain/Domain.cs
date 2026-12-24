@@ -533,6 +533,13 @@ public sealed class DocumentExtractionField
     /// <summary>REQ-3: the label as written on the document (null when the extracted name was kept). Stored with the review, not in the extraction table.</summary>
     public string? SourceLabel { get; set; }
 
+    /// <summary>
+    /// The place of the field in the extraction, from 0 (see <see cref="ExtractionFieldOrder"/>); null when it was stored before this was recorded.
+    /// Only for the extraction table, which has no order of its own: a review keeps its fields as an ordered list.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? Position { get; set; }
+
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
@@ -594,9 +601,10 @@ public static class ExtractionPersistenceMapper
                 Array.Empty<DocumentExtractionField>());
         }
 
-        var fields = result.DetailedFields.Select(field => new DocumentExtractionField
+        var fields = result.DetailedFields.Select((field, index) => new DocumentExtractionField
         {
             Id = field.Id,
+            Position = index,
             ExtractionId = Guid.Empty,
             FieldName = field.Name,
             FieldValue = field.Value,
@@ -692,6 +700,31 @@ public sealed class ClassificationResult
 
     /// <summary>Who produced the result (FR-4C).</summary>
     public ClassificationSource ClassificationSource { get; set; } = ClassificationSource.Engine;
+
+    /// <summary>Why a person must look at the chosen schema (ST-SCHSEL); null when the choice is clear and may skip review.</summary>
+    public SchemaReviewReason? SchemaReview { get; set; }
+
+    /// <summary>The best scored schemas, best first (ST-SCHSEL). Empty for results stored before 0001 and for types chosen without scores.</summary>
+    public IReadOnlyCollection<SchemaCandidate> SchemaCandidates { get; set; } = Array.Empty<SchemaCandidate>();
+}
+
+/// <summary>A schema the rules scored for a document (ST-SCHSEL).</summary>
+public sealed record SchemaCandidate(string SchemaName, string DocumentType, bool BuiltIn, decimal Score);
+
+/// <summary>Why the chosen schema needs a person (ST-SCHSEL). Stored by number: do not renumber.</summary>
+public enum SchemaReviewReason
+{
+    /// <summary>The score is below the schema's threshold.</summary>
+    BelowThreshold = 1,
+
+    /// <summary>A built-in and a user schema are close: the user schema is used.</summary>
+    CloseToBuiltIn = 2,
+
+    /// <summary>Two schemas of the same kind are close: a person picks before the review can be approved.</summary>
+    PersonPicks = 3,
+
+    /// <summary>A person picked the schema.</summary>
+    PickedByPerson = 4
 }
 
 /// <summary>Origin of a classification result (FR-4C).</summary>

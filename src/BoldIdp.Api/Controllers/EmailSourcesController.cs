@@ -214,11 +214,11 @@ public sealed class EmailSourcesController : ControllerBase
     [HttpPost("{id:guid}/simulated-messages", Name = "SimulateEmailMessage")]
     [Authorize(Policy = EmailIntakePermissions.Manage)]
     [ApiExplorerSettings(IgnoreApi = true)]
-    public async Task<IActionResult> Simulate([FromRoute] Guid id, [FromBody] SimulatedMessageRequest request, [FromServices] IOptions<EmailIntakeOptions> options, [FromServices] TimeProvider clock, CancellationToken cancellationToken)
+    public async Task<IActionResult> Simulate([FromRoute] Guid id, [FromBody] SimulatedMessageRequest request, [FromServices] IOptions<EmailIntakeOptions> options, [FromServices] TimeProvider clock, [FromServices] Microsoft.AspNetCore.Hosting.IWebHostEnvironment environment, CancellationToken cancellationToken)
     {
-        // The fake mailbox exists only in Fake mode; Live mode never accepts simulated mail.
+        // The fake mailbox exists only in Fake mode; Live mode never accepts simulated mail. Development only: the setting is ignored elsewhere.
         var store = HttpContext.RequestServices.GetService<FakeMailboxStore>();
-        if (!options.Value.AllowSimulatedMail || store is null)
+        if (!environment.IsDevelopment() || !options.Value.AllowSimulatedMail || store is null)
         {
             return NotFound();
         }

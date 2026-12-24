@@ -67,18 +67,16 @@ public sealed class IdentityStoreRegistrationTests
 
 /// <summary>
 /// The database identity stores against a real PostgreSQL database (same setup as <see cref="DatabaseRepositoryTests"/>).
-/// Skipped unless BOLDIDP_TEST_POSTGRES is set.
+/// Skipped without a test database, see <see cref="PostgresFactAttribute"/>.
 /// </summary>
 public sealed class DatabaseIdentityStoreTests : IAsyncLifetime
 {
-    private static readonly string? Server = Environment.GetEnvironmentVariable("BOLDIDP_TEST_POSTGRES");
     private readonly string _database = "boldidp_test_" + Guid.NewGuid().ToString("N");
     private ServiceProvider? _services;
 
     public async Task InitializeAsync()
     {
-        if (Server is null) return;
-        var options = new DatabaseOptions { Provider = "PostgreSql", ConnectionString = Server + ";Database=" + _database, ApplyMigrationsOnStartup = true };
+        var options = new DatabaseOptions { Provider = "PostgreSql", ConnectionString = TestPostgres.Server + ";Database=" + _database, ApplyMigrationsOnStartup = true };
         var services = new ServiceCollection();
         services.AddSingleton<IOptions<DatabaseOptions>>(Options.Create(options));
         services.AddDbContextFactory<PostgreSqlBoldIdpDbContext>(b => b.UseNpgsql(options.ConnectionString));
@@ -87,18 +85,18 @@ public sealed class DatabaseIdentityStoreTests : IAsyncLifetime
         services.AddSingleton<Microsoft.Extensions.Logging.ILogger<PersistentStateStore>>(NullLogger<PersistentStateStore>.Instance);
         services.AddSingleton<PersistentStateStore>();
         _services = services.BuildServiceProvider();
-        await _services.GetRequiredService<PersistentStateStore>().EnsureDatabaseReadyAsync();
+        await _services!.GetRequiredService<PersistentStateStore>().EnsureDatabaseReadyAsync();
     }
 
     public async Task DisposeAsync()
     {
         if (_services is null) return;
-        await using (var db = await _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
         {
             await db.Database.EnsureDeletedAsync();
         }
 
-        await _services.DisposeAsync();
+        await _services!.DisposeAsync();
     }
 
     // A new store instance per call stands in for a restarted server: nothing is kept in process memory.
@@ -106,10 +104,9 @@ public sealed class DatabaseIdentityStoreTests : IAsyncLifetime
     private DatabaseAuthSessionStore Sessions() => new(_services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(), _services!.GetRequiredService<PersistentStateStore>());
     private DatabaseAdminAuditEventRepository Audit() => new(_services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(), _services!.GetRequiredService<PersistentStateStore>());
 
-    [Fact]
+    [PostgresFact]
     public async Task Every_Property_Of_A_User_Survives_Save_Update_And_A_New_Instance()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var user = IdentityTestSupport.Invited("Marco Ortiz", "Marco@Contoso.example",
             IdentityTestSupport.Role(UserRole.DocumentProcessor, false, "s1", "s2"), IdentityTestSupport.Role(UserRole.TenantAdmin));
         await Users().SaveAsync(user);
@@ -134,10 +131,9 @@ public sealed class DatabaseIdentityStoreTests : IAsyncLifetime
         Assert.Single(await Users().ListAsync(IdentityTestSupport.Tenant));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Deleted_Users_Are_Never_Returned_And_Free_Their_Email()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var user = IdentityTestSupport.Active();
         await Users().SaveAsync(user);
         user.MarkDeleted(IdentityTestSupport.Now.AddDays(1));
@@ -152,12 +148,11 @@ public sealed class DatabaseIdentityStoreTests : IAsyncLifetime
         Assert.Null(await Users().GetAsync(Guid.NewGuid(), user.Id));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Bootstrap_Admin_Is_Created_Once_Across_Restarts()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var settings = Options.Create(new IdentitySettings { BootstrapAdmin = new BootstrapAdminSettings { Name = "John", Email = "john@bold-idp.local", Password = "demo1234" } });
-        var hasher = new Pbkdf2PasswordHasher(Options.Create(new IdentitySettings { PasswordIterations = 1_000 }));
+        var hasher = new Pbkdf2PasswordHasher(1_000);
         for (var start = 0; start < 2; start++)
         {
             await new IdentityBootstrapHostedService(Users(), hasher, new DefaultTenantProvider(), new FixedClock(IdentityTestSupport.Now), settings, NullLogger<IdentityBootstrapHostedService>.Instance)
@@ -167,10 +162,9 @@ public sealed class DatabaseIdentityStoreTests : IAsyncLifetime
         Assert.Single(await Users().ListAsync(DefaultTenant.Id));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Sessions_Survive_And_Revoke_One_Or_All_For_A_User()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var userId = Guid.NewGuid();
         var now = IdentityTestSupport.Now;
         var a = new AuthSession(Guid.NewGuid(), IdentityTestSupport.Tenant, userId, "tok-a", now, now.AddHours(8), false);
@@ -189,10 +183,9 @@ public sealed class DatabaseIdentityStoreTests : IAsyncLifetime
         Assert.Null(await Sessions().FindByTokenHashAsync("missing"));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Audit_Events_Are_Newest_First_Filtered_Paged_And_Tenant_Scoped()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var t = IdentityTestSupport.Now;
         var tenant = IdentityTestSupport.Tenant;
         AdminAuditEvent E(int minute, string category, Guid? tenantId = null) =>

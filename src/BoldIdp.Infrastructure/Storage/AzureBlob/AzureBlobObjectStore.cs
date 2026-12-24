@@ -14,7 +14,6 @@ namespace Bold.IDP.Infrastructure.Storage.AzureBlob;
 public sealed class AzureBlobObjectStore : IObjectStore
 {
     private readonly BlobContainerClient _container;
-    private readonly bool _createIfMissing;
 
     public AzureBlobObjectStore(IOptions<StorageOptions> options)
     {
@@ -36,8 +35,6 @@ public sealed class AzureBlobObjectStore : IObjectStore
         {
             throw new InvalidOperationException("Set Storage:AzureBlob:ConnectionString or Storage:AzureBlob:AccountUrl when Storage:Provider is AzureBlob.");
         }
-
-        _createIfMissing = azure.CreateContainerIfMissing;
     }
 
     public string ProviderName => StorageProviderNames.AzureBlob;
@@ -80,11 +77,5 @@ public sealed class AzureBlobObjectStore : IObjectStore
         return response.Value;
     }
 
-    public async Task EnsureReadyAsync(CancellationToken cancellationToken = default)
-    {
-        if (_createIfMissing)
-        {
-            await _container.CreateIfNotExistsAsync(cancellationToken: cancellationToken);
-        }
-    }
+    public Task EnsureReadyAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

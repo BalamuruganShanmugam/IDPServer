@@ -23,19 +23,16 @@ namespace BoldIdp.UnitTests.Persistence;
 
 /// <summary>
 /// Runs the repository contracts against a real PostgreSQL database (migrations applied, fresh database per test class).
-/// Set BOLDIDP_TEST_POSTGRES to a connection string (for example "Host=localhost;Port=5432;Username=postgres;Password=postgres")
-/// to run them. Without it they are skipped, so a machine with no database still passes.
+/// Skipped without a test database, see <see cref="PostgresFactAttribute"/>.
 /// </summary>
 public sealed class DatabaseRepositoryTests : IAsyncLifetime
 {
-    private static readonly string? Server = Environment.GetEnvironmentVariable("BOLDIDP_TEST_POSTGRES");
     private readonly string _database = "boldidp_test_" + Guid.NewGuid().ToString("N");
     private ServiceProvider? _services;
 
     public async Task InitializeAsync()
     {
-        if (Server is null) return;
-        var options = new DatabaseOptions { Provider = "PostgreSql", ConnectionString = Server + ";Database=" + _database, ApplyMigrationsOnStartup = true };
+        var options = new DatabaseOptions { Provider = "PostgreSql", ConnectionString = TestPostgres.Server + ";Database=" + _database, ApplyMigrationsOnStartup = true };
         var services = new ServiceCollection();
         services.AddSingleton<IOptions<DatabaseOptions>>(Options.Create(options));
         services.AddDbContextFactory<PostgreSqlBoldIdpDbContext>(b => b.UseNpgsql(options.ConnectionString));
@@ -53,32 +50,31 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IDocumentRepository, DatabaseDocumentRecordRepository>();
         services.AddSingleton<BoldIdp.Domain.IDocumentExtractionRepository, DatabaseDocumentExtractionRepository>();
         _services = services.BuildServiceProvider();
-        await _services.GetRequiredService<PersistentStateStore>().EnsureDatabaseReadyAsync();
+        await _services!.GetRequiredService<PersistentStateStore>().EnsureDatabaseReadyAsync();
     }
 
     public async Task DisposeAsync()
     {
         if (_services is null) return;
-        await using (var db = await _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
         {
             await db.Database.EnsureDeletedAsync();
         }
 
-        await _services.DisposeAsync();
+        await _services!.DisposeAsync();
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Review_Update_Succeeds_Once_And_A_Stale_Writer_Gets_A_Conflict()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var reviews = _services.GetRequiredService<IReviewRepository>();
+        var reviews = _services!.GetRequiredService<IReviewRepository>();
         var created = InReview();
         await reviews.SaveAsync(created);
 
         // Two "server instances" load the same review (separate repository + objects, same database).
         var instanceB = new DatabaseReviewRepository(
-            _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(),
-            _services.GetRequiredService<PersistentStateStore>());
+            _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(),
+            _services!.GetRequiredService<PersistentStateStore>());
         var a = (await reviews.GetAsync(created.TenantId, created.Id))!;
         var b = (await instanceB.GetAsync(created.TenantId, created.Id))!;
 
@@ -100,16 +96,15 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.False(await reviews.UpdateAsync(InReview()));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Two_Instances_Racing_For_A_Lock_Only_One_Wins_And_Session_Columns_Persist()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set (TC-023)
-        var reviews = _services.GetRequiredService<IReviewRepository>();
+        var reviews = _services!.GetRequiredService<IReviewRepository>();
         var created = NewReview();
         await reviews.SaveAsync(created);
         var instanceB = new DatabaseReviewRepository(
-            _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(),
-            _services.GetRequiredService<PersistentStateStore>());
+            _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(),
+            _services!.GetRequiredService<PersistentStateStore>());
         var a = (await reviews.GetAsync(created.TenantId, created.Id))!;
         var b = (await instanceB.GetAsync(created.TenantId, created.Id))!;
 
@@ -125,10 +120,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Contains(created.Id, (await reviews.ListLockedAsync()).Select(x => x.ReviewId));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Audit_Sequence_Is_Unique_And_Ordered_And_Filters_By_Tenant()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var audit = _services!.GetRequiredService<IReviewAuditRepository>();
         var review = Guid.NewGuid();
         ReviewAudit Entry(string type, Guid tenant) => new(Guid.NewGuid(), review, tenant, type, UserA, Now, new Dictionary<string, string> { ["k"] = "v" });
@@ -142,10 +136,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         await Assert.ThrowsAsync<InvalidOperationException>(() => audit.StoreAuditAsync(a));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task SchemaPackages_Seed_System_Library_And_Reject_Duplicate_Names()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var packages = _services!.GetRequiredService<ISchemaPackageRepository>();
         var listed = await packages.ListAsync();
         Assert.NotEmpty(listed);
@@ -153,10 +146,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         await Assert.ThrowsAsync<DuplicatePackageNameException>(() => packages.AddAsync(existing));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task IntegrationSource_Create_Update_Conflict_And_Name_Check()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var sources = _services!.GetRequiredService<IIntegrationSourceRepository>();
         var tenant = Guid.NewGuid();
         var created = await sources.CreateAsync(new IntegrationSource { TenantId = tenant, Name = "My Source", SourceType = IntegrationSourceType.WebUpload });
@@ -178,16 +170,15 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
     private T Instance<T>(Func<IDbContextFactory<BoldIdpDbContext>, PersistenceSerializer, PersistentStateStore, T> make) =>
         make(_services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>(), _services!.GetRequiredService<PersistenceSerializer>(), _services!.GetRequiredService<PersistentStateStore>());
 
-    [Fact]
+    [PostgresFact]
     public async Task Outbox_Delivers_Each_Event_Once_Across_Two_Instances_And_Redelivers_After_A_Crash()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var a = Instance((c, s, st) => new DatabaseReviewEventOutbox(c, s, st));
         var b = Instance((c, s, st) => new DatabaseReviewEventOutbox(c, s, st));
         var t = Now;
         for (var i = 0; i < 6; i++)
         {
-            await a.PublishAsync(new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "r" + i, false, "n", t));
+            await a.PublishAsync(new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "r" + i, "n", t));
         }
 
         // Two consumers (two servers) read at the same time: together they see each event exactly once.
@@ -213,7 +204,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(6, seen.Distinct().Count());
 
         // Crash: an instance takes an event and never reports it done. After the lease runs out another instance gets it again.
-        var lost = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "lost", false, "n", t);
+        var lost = new ReviewRejected(Guid.NewGuid(), Tenant, UserA, "lost", "n", t);
         await a.PublishAsync(lost);
         using var stopA = new CancellationTokenSource();
         await using (var enumerator = a.ReadAllAsync(stopA.Token).GetAsyncEnumerator(stopA.Token))
@@ -222,7 +213,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
             Assert.Equal(lost.ReviewId, enumerator.Current.ReviewId); // claimed, "crashes" here without asking for the next one
         }
 
-        await using var db = await _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync();
+        await using var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync();
         await db.ReviewEventOutbox.Where(x => x.ReviewId == lost.ReviewId).ExecuteUpdateAsync(set => set.SetProperty(x => x.ClaimedUntilUtc, DateTime.UtcNow.AddMinutes(-1)));
         using var stopB = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var again = b.ReadAllAsync(stopB.Token).GetAsyncEnumerator(stopB.Token);
@@ -230,14 +221,13 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(lost.ReviewId, again.Current.ReviewId);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Failed_Event_And_Dead_Letter_Stores_Round_Trip_And_Are_Tenant_Scoped()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var failed = Instance((c, s, st) => new DatabaseReviewFailedEventStore(c, s, st));
         var dead = Instance((c, s, st) => new DatabaseReviewDeadLetterStore(c, s, st));
         var review = Guid.NewGuid();
-        var evt = new ReviewRejected(review, Tenant, UserA, "bad", true, "n", Now);
+        var evt = new ReviewRejected(review, Tenant, UserA, "bad", "n", Now);
         var record = new BoldIdp.Application.Reviews.Audit.FailedEventRecord { Event = evt, CorrelationId = "c", Error = "boom", ErrorType = "IOException" };
         await failed.RecordAsync(record);
 
@@ -260,10 +250,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Empty(await dead.GetDeadLettersAsync(Guid.NewGuid()));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Export_Lock_Has_One_Holder_Across_Instances_And_Frees_On_Dispose_Or_Expiry()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var one = Instance((c, s, st) => new DatabaseExportExecutionLock(c, st));
         var two = Instance((c, s, st) => new DatabaseExportExecutionLock(c, st));
         var job = Guid.NewGuid();
@@ -276,7 +265,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.NotNull(second);
 
         // A crashed holder never disposes: once its lease is in the past, the other instance can take over.
-        await using (var db = await _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
         {
             await db.ExportExecutionLocks.Where(x => x.ExportJobId == job).ExecuteUpdateAsync(set => set.SetProperty(x => x.ExpiresAtUtc, DateTime.UtcNow.AddMinutes(-1)));
         }
@@ -287,10 +276,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         second!.Dispose(); // the old holder disposing late must not remove the new holder's lock
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Export_Job_Is_Unique_Per_Document_And_Survives_A_New_Repository_Instance()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var jobs = Instance((c, s, st) => new DatabaseExportJobRepository(c, st));
         var doc = Guid.NewGuid();
         var first = BoldIdp.Domain.Exports.ExportJob.CreatePending(doc, "schema", "m", "1", "dest", "c1", "{}", "H", "t", Now);
@@ -307,10 +295,54 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Single(await jobs.GetByStatusAsync(BoldIdp.Domain.Exports.ExportStatus.Queued));
     }
 
-    [Fact]
+    [PostgresFact]
+    public async Task Every_Destination_Keeps_Its_Own_Export_Of_A_Document()
+    {
+        var jobs = Instance((c, s, st) => new DatabaseExportJobRepository(c, st));
+        var doc = Guid.NewGuid();
+        await jobs.SaveAsync(ExportJob.CreatePending(doc, "schema", "m", "1", "destination-a", "c1", "{}", "H", "t", Now));
+        await jobs.SaveAsync(ExportJob.CreatePending(doc, "schema", "m", "1", "destination-b", "c2", "{}", "H", "t", Now.AddSeconds(1)));
+        await jobs.SaveAsync(ExportJob.CreatePending(doc, "schema", "m", "1", "destination-b", "c3", "{}", "H", "t", Now.AddSeconds(2))); // same destination again: ignored
+        Assert.Equal(["destination-a", "destination-b"], (await jobs.GetByDocumentAsync(doc)).Select(j => j.DestinationId));
+
+        // An error that belongs to no destination is always recorded, whatever is already stored for the document.
+        await jobs.SaveAsync(ExportJob.CreateFailedPermanent(doc, "schema", null, null, null, "c4", "ValidationFailed", "t", Now.AddSeconds(3)));
+        await jobs.SaveAsync(ExportJob.CreateFailedPermanent(doc, "schema", null, null, null, "c5", "PayloadGenerationFailure", "t", Now.AddSeconds(4)));
+        Assert.Equal(["ValidationFailed", "PayloadGenerationFailure"], (await jobs.GetByStatusAsync(ExportStatus.FailedPermanent)).Select(j => j.FailureReason));
+    }
+
+    [PostgresFact]
+    public async Task The_Saved_Mapping_Of_An_Export_Changes_Only_When_Asked()
+    {
+        var jobs = Instance((c, s, st) => new DatabaseExportJobRepository(c, st));
+        var older = ExportJob.CreatePending(Guid.NewGuid(), "schema", "m", "1", "d", "c", "{}", "H", "t", Now);
+        var newer = ExportJob.CreatePending(Guid.NewGuid(), "schema", "m", "1", "d", "c", "{}", "H", "t", Now, "{\"a\":1}");
+        await jobs.SaveAsync(older);
+        await jobs.SaveAsync(newer);
+
+        await jobs.SaveMissingMappingAsync("d", "schema", "{\"b\":2}");
+        Assert.Equal("{\"b\":2}", (await jobs.GetAsync(older.Id))!.MappingSnapshot);
+        Assert.Equal("{\"a\":1}", (await jobs.GetAsync(newer.Id))!.MappingSnapshot);
+
+        // The scheduler holds a copy read before the change: saving its status must not put the old mapping back.
+        newer.Queue(Now);
+        await jobs.ReplaceMappingAsync(newer.Id, "{\"c\":3}");
+        await jobs.SaveAsync(newer);
+        var stored = (await jobs.GetAsync(newer.Id))!;
+        Assert.Equal((ExportStatus.Queued, "{\"c\":3}"), (stored.Status, stored.MappingSnapshot));
+
+        // A delivered export keeps what it was sent with.
+        newer.StartExecution(Now);
+        newer.MarkExported(Now);
+        await jobs.SaveAsync(newer);
+        await jobs.ReplaceMappingAsync(newer.Id, "{\"d\":4}");
+        Assert.Equal("{\"c\":3}", (await jobs.GetAsync(newer.Id))!.MappingSnapshot);
+        Assert.Equal([older.Id], (await jobs.UnfinishedAsync("d")).Select(j => j.Id));
+    }
+
+    [PostgresFact]
     public async Task Email_Intake_Store_Keeps_Handled_Keys_And_Allows_One_Run_At_A_Time_Across_Instances()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var one = Instance((c, s, st) => new DatabaseEmailIntakeRunStore(c, st));
         var two = Instance((c, s, st) => new DatabaseEmailIntakeRunStore(c, st));
         var source = Guid.NewGuid();
@@ -340,11 +372,10 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal("Run2", runs[0].Status); // newest first
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Second_Active_Review_For_The_Same_Extraction_Is_Refused_Even_From_Another_Instance()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var reviews = _services.GetRequiredService<IReviewRepository>();
+        var reviews = _services!.GetRequiredService<IReviewRepository>();
         var instanceB = Instance((c, s, st) => new DatabaseReviewRepository(c, st));
         var first = InReview();
         await reviews.SaveAsync(first);
@@ -359,11 +390,10 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.False(await reviews.HasActiveForExtractionAsync(first.TenantId, Guid.NewGuid()));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Queue_And_Stats_Run_In_The_Database_And_Match_The_In_Memory_Rules()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var reviews = _services.GetRequiredService<IReviewRepository>();
+        var reviews = _services!.GetRequiredService<IReviewRepository>();
         var made = new List<Review>();
         for (var i = 0; i < 7; i++)
         {
@@ -412,11 +442,10 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(all.Min(r => r.CreatedAt), stats.OldestNeedsReviewAt);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Job_Queue_Hands_Each_Job_To_One_Worker_Reclaims_A_Dead_Workers_Job_And_Skips_Finished_Ones()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var jobs = _services.GetRequiredService<IProcessingJobRepository>();
+        var jobs = _services!.GetRequiredService<IProcessingJobRepository>();
         var a = Instance((c, s, st) => new Bold.IDP.Infrastructure.Queues.DatabaseBackgroundJobQueue(c, st));
         var b = Instance((c, s, st) => new Bold.IDP.Infrastructure.Queues.DatabaseBackgroundJobQueue(c, st));
         Assert.True(a.ReclaimsUnfinishedJobs);
@@ -450,7 +479,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(ids.OrderBy(x => x), got.OrderBy(x => x));
 
         // A worker that takes a job and dies never updates it again: once its lease is over, another worker gets the same job.
-        await using (var db = await _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
         {
             await db.ProcessingJobs.Where(x => x.JobId == ids[0]).ExecuteUpdateAsync(set => set.SetProperty(x => EF.Property<DateTime?>(x, "ClaimedUntilUtc"), (DateTime?)DateTime.UtcNow.AddMinutes(-1)));
         }
@@ -461,7 +490,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         var done = (await jobs.GetAsync(ids[1]))!;
         done.Status = "Completed";
         await jobs.UpdateAsync(done);
-        await using (var db = await _services.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
         {
             await db.ProcessingJobs.ExecuteUpdateAsync(set => set.SetProperty(x => EF.Property<DateTime?>(x, "ClaimedUntilUtc"), (DateTime?)DateTime.UtcNow.AddMinutes(-1)));
         }
@@ -480,10 +509,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Contains(ids[0], again);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Schema_Maintenance_Time_Survives_And_Is_Shared()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var one = Instance((c, s, st) => new DatabaseSchemaAdministrationState(c, st));
         var two = Instance((c, s, st) => new DatabaseSchemaAdministrationState(c, st));
         Assert.Null(one.LastMaintenance);
@@ -494,10 +522,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(at.AddHours(1), two.LastMaintenance);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Document_Counts_And_Recent_Come_From_The_Database_And_Match_The_In_Memory_Answer()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var documents = Instance((c, s, st) => new DatabaseDocumentRepository(c, st));
         var statuses = new[] { DocumentStatus.Uploaded, DocumentStatus.Processing, DocumentStatus.ReviewRequired, DocumentStatus.ReviewRequired, DocumentStatus.Completed, DocumentStatus.Failed, DocumentStatus.Ready };
         var made = new List<DocumentContext>();
@@ -532,10 +559,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         public Task UpsertAsync(DocumentContext document, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Export_List_Filters_Sorts_And_Pages_In_The_Database_Like_The_In_Memory_Version()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var jobs = Instance((c, s, st) => new DatabaseExportJobRepository(c, st));
         var made = new List<ExportJob>();
         for (var i = 0; i < 7; i++)
@@ -618,10 +644,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Every_Property_Of_A_Processing_Job_And_A_Document_Record_Survives_Save_And_Load()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var t = new DateTimeOffset(2026, 3, 4, 5, 6, 7, 123, TimeSpan.Zero);
         var job = new BoldIdp.Domain.Processing.DocumentProcessingJob { JobId = Guid.NewGuid(), DocumentId = Guid.NewGuid(), Status = "Processing", CurrentStage = "ExtractionProcessing", Progress = 57, CreatedAtUtc = t, UpdatedAtUtc = t.AddMinutes(3) };
         var jobs = Instance((c, s, st) => new DatabaseProcessingJobRepository(c, st));
@@ -632,7 +657,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         AssertSameValues(job, (await jobs.GetAsync(job.JobId))!);
 
         var record = new BoldIdp.Domain.Documents.Document { Id = Guid.NewGuid(), FileName = "a b.pdf", StoragePath = "2026/03/x.pdf", ContentType = "application/pdf", FileSize = 123456789012, Status = "ReviewRequired", CurrentStage = "Completed", Progress = 100, CreatedAtUtc = t, UpdatedAtUtc = t.AddMinutes(1) };
-        var records = _services.GetRequiredService<BoldIdp.Application.Abstractions.Repositories.IDocumentRepository>();
+        var records = _services!.GetRequiredService<BoldIdp.Application.Abstractions.Repositories.IDocumentRepository>();
         await records.SaveAsync(record);
         AssertSameValues(record, (await records.GetAsync(record.Id))!);
         record.FileName = "renamed.pdf"; record.StoragePath = "2026/03/renamed.pdf"; record.ContentType = "image/png"; record.FileSize = 77; record.Status = "Completed"; record.CurrentStage = "Done"; record.Progress = 1; record.UpdatedAtUtc = t.AddHours(1);
@@ -640,13 +665,12 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         AssertSameValues(record, (await records.GetAsync(record.Id))!);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Every_Property_Of_An_Integration_Source_And_Destination_Survives_Save_And_Load()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var t = new DateTimeOffset(2026, 3, 4, 5, 6, 7, 123, TimeSpan.Zero);
         var tenant = Guid.NewGuid();
-        var sources = _services.GetRequiredService<IIntegrationSourceRepository>();
+        var sources = _services!.GetRequiredService<IIntegrationSourceRepository>();
         var source = new IntegrationSource
         {
             TenantId = tenant,
@@ -674,7 +698,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         await sources.UpdateAsync(loadedSource);
         AssertSameValues(loadedSource, (await sources.GetByIdAsync(source.Id, tenant))!);
 
-        var destinations = _services.GetRequiredService<IIntegrationDestinationRepository>();
+        var destinations = _services!.GetRequiredService<IIntegrationDestinationRepository>();
         var destination = new IntegrationDestination
         {
             TenantId = tenant,
@@ -705,10 +729,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         AssertSameValues(loadedDestination, (await destinations.GetByIdAsync(destination.Id, tenant))!);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Every_Property_Of_An_Export_Job_Delivery_Record_Attempt_And_Event_Survives_Save_And_Load()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var t = new DateTimeOffset(2026, 3, 4, 5, 6, 7, 123, TimeSpan.Zero);
         var jobs = Instance((c, s, st) => new DatabaseExportJobRepository(c, st));
         var job = BoldIdp.Domain.Exports.ExportJob.CreatePending(Guid.NewGuid(), "schema", "map", "2", "dest", "corr-9", "{\"x\":1}", "HASH9", "me", t);
@@ -747,11 +770,10 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(ev, (await events.GetByExportJobAsync(job.Id)).Single());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Every_Property_Of_An_Audit_Entry_And_An_Email_Run_Survives_Save_And_Load()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var audit = _services.GetRequiredService<IReviewAuditRepository>();
+        var audit = _services!.GetRequiredService<IReviewAuditRepository>();
         var entry = new ReviewAudit(Guid.NewGuid(), Guid.NewGuid(), Tenant, "FieldModified", UserA, new DateTime(2026, 3, 4, 5, 6, 7, 123, DateTimeKind.Utc), new Dictionary<string, string> { ["before"] = "A ä", ["after"] = "B" })
         { FieldId = Guid.NewGuid(), Signature = "c2ln", SignatureKeyId = "k1" };
         var stored = await audit.StoreAuditAsync(entry);
@@ -784,11 +806,10 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         AssertSameValues(run, (await runs.GetRunsAsync(run.IntegrationSourceId, 5)).Single());
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Every_Property_Of_An_Extraction_And_Its_Fields_Survives_Save_And_Load()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var extractions = _services.GetRequiredService<BoldIdp.Domain.IDocumentExtractionRepository>();
+        var extractions = _services!.GetRequiredService<BoldIdp.Domain.IDocumentExtractionRepository>();
         var t = new DateTimeOffset(2026, 3, 4, 5, 6, 7, 123, TimeSpan.Zero);
         var id = Guid.NewGuid();
         var extraction = new BoldIdp.Domain.DocumentExtraction(Guid.NewGuid(), "Invoice", "engine", "9.1", 0.8125m, t,
@@ -812,11 +833,36 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal("99.00", Assert.Single(after.Fields).FieldValue);
     }
 
-    [Fact]
+    // Work item 0001: a table returns its rows in no fixed order (in PostgreSQL a changed row moves), and the order decides the row of a line item.
+    [PostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_Fields_Of_An_Extraction_Come_Back_In_Their_Order_Also_When_Stored_Before_The_Order_Was_Recorded(bool recorded)
+    {
+        var extractions = _services!.GetRequiredService<BoldIdp.Domain.IDocumentExtractionRepository>();
+        var extraction = new BoldIdp.Domain.DocumentExtraction(Guid.NewGuid(), "Invoice", "e", "1", 90m, DateTimeOffset.UtcNow, Enumerable.Range(1, 6).Select(i => new BoldIdp.Domain.DocumentExtractionField
+        {
+            FieldName = "Amount",
+            FieldValue = $"{i}",
+            PageNumber = 1 + (i / 4),
+            LocationMetadata = $$"""{"PageNumber":1,"X":5,"Y":{{(i / 4 * -200) + (i * 20)}}}"""
+        }).ToList());
+        await extractions.CreateExtractionAsync(extraction);
+        await using var db = _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContext();
+        if (!recorded) await db.Database.ExecuteSqlRawAsync("UPDATE bold_document_extraction_fields SET field_order = NULL");
+
+        // Changing the first two moves them behind the others in the table, and must not make up an order that was never recorded.
+        foreach (var field in extraction.Fields.Take(2)) await extractions.UpdateValidationStatusAsync(extraction.Id, field.Id, "Validated");
+
+        Assert.Equal(["1", "2", "3", "4", "5", "6"], (await extractions.GetExtractionAsync(extraction.Id))!.Fields.Select(f => f.FieldValue));
+        Assert.Equal(["1", "2", "3", "4", "5", "6"], (await extractions.GetByDocumentIdAsync(extraction.DocumentId))!.Fields.Select(f => f.FieldValue));
+        Assert.Equal(recorded ? 6 : 0, await db.DocumentExtractions.SelectMany(e => e.Fields).CountAsync(f => f.Position != null));
+    }
+
+    [PostgresFact]
     public async Task Every_Property_Of_A_Review_Survives_Save_Draft_Approve_And_Load()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var reviews = _services.GetRequiredService<IReviewRepository>();
+        var reviews = _services!.GetRequiredService<IReviewRepository>();
         var review = InReview();
         await reviews.SaveAsync(review);
 
@@ -840,10 +886,9 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(afterDraft.RowVersion, approved.RowVersion);
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Every_Property_Of_A_Document_Survives_Save_And_Load_And_Counts_Match()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
         var documents = Instance((c, s, st) => new DatabaseDocumentRepository(c, st));
         var t = new DateTimeOffset(2026, 3, 4, 5, 6, 7, 123, TimeSpan.Zero);
         var document = new DocumentContext(DefaultTenant.Id, "orig ä.pdf", "application/pdf", 4321, "mail", "invoice", "creator", "shown.pdf", 3, ProcessingStage.ExtractionCompleted)
@@ -909,11 +954,10 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         Assert.Equal(1, (await documents.CountAsync()).Status(DocumentStatus.Completed));
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task A_Review_Can_Be_Locked_Unlocked_And_Locked_Again_Through_Updates()
     {
-        if (_services is null) return; // BOLDIDP_TEST_POSTGRES not set
-        var reviews = _services.GetRequiredService<IReviewRepository>();
+        var reviews = _services!.GetRequiredService<IReviewRepository>();
         var review = NewReview(); // never locked: the stored lock is empty
         await reviews.SaveAsync(review);
 

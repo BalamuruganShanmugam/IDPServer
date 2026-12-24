@@ -58,6 +58,9 @@ AI insights and recommendations, Cancel/Restart of transactions, executive and S
 - The mock `/api/v1/analytics/summary` and `/trends` controller was removed; the real controller replaces it.
 
 ### Known limitations
+- Documents that fail validation rules or are auto-approved are counted by the same definitions; an auto-approved document counts as straight-through.
+- Pipeline order in the answer is Ingest, Classify, Extract, Validate, Review, Export. The processor extracts before it classifies, and the client shows Extract first.
+- Nothing in the pipeline sets the stage behind Validate (`ValidationRequired`), so that count stays 0 for new documents.
 - The documents list (`GET /documents`) still filters in memory, as before this change; the new filters follow the existing ones.
 - `appsettings.Development.json` points at a developer SQL Server; tests run with `Database__Provider=InMemory`.
 
@@ -66,5 +69,7 @@ AI insights and recommendations, Cancel/Restart of transactions, executive and S
 |---|---|---|
 | FEAT-0001 (IDP-0010) | Analytics summary/timeseries/corrections/sources, Monitor pipeline/overview/errors (+CSV), `Analytics.Read`, documents list stage/from/to filters, two indexes | Tests: MetricDefinitions, query cases on InMemory and PostgreSQL, API (200/403/422/CSV, per-role sign-in), documents filters. `harness.py gate run --lane inner` NOT RUN (harness crashes on the list-form `gates` in harness.yaml; user chose to skip). |
 | TASK-0013 (IDP-0013) | `GET /api/v1/monitor/schema-health` (`Analytics.Read`): per schema package extraction accuracy, reviewed documents and label; `MetricDefinitions.SchemaAccuracy`/`SchemaHealth`; `ReviewedFieldRow.Empty` | Accuracy = approved reviews' fields unchanged / reviewed fields; filled-in missing fields count as incorrect, fields empty before and after are left out; rejected reviews ignored; label thresholds 80, 50 and minimum 5 documents; computed on read from stored original and approved values, so a completed review shows on the next read. Original values are never written (review save only updates the current value). Tests: `SchemaHealthTests`. Package is matched by schema name (unique among active packages). |
+| BUG-0026 (IDP-0026) | `GET /documents?stage=Export` (Monitor > Transactions) via `MetricDefinitions.IsInExport`; the Home Export count (`CountPendingExportsAsync`, in-memory and database) uses the same rule, so manual and auto approved documents are both counted once their export succeeds (`HomeExportCountTests`) | Export = documents with a successfully exported job; pending, queued, exporting, failed or no job are excluded. `GetDocumentsQueryHandler` takes the export job repository (optional) and reads it only for `stage=Export`. Tests: `DocumentListFilterTests.Export_Stage_Lists_Only_Successfully_Exported_Documents`. Unit suite: 5 pre-existing failures (`StoredPayloadCompatibilityTests`, `BackgroundDocumentProcessorTests`) fail on the base branch too. |
 | TASK-0008 | Classifier accuracy counts rejected and unclassified (Unknown / Document Classifier / empty type) documents as reviewed, and unclassified as wrong; corrections ordered by correction count | Tests: MetricDefinitionsTests (classifier, field accuracy). |
 
+| SPEC-REVIEW | Docs only, 2026-12-23 | Limitations checked against the code at 6f0fd84. Tests NOT RUN. |

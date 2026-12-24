@@ -149,25 +149,27 @@ public sealed class ReviewDecisionApiTests : IClassFixture<WebApplicationFactory
     }
 
     [Fact]
-    public async Task Reject_with_re_extraction_is_consumed_by_the_hosted_service_and_queues_a_job()
+    public async Task Reject_is_final_and_never_queues_the_document_for_extraction_again()
     {
         var (r, _) = await SeedAsync();
         var user = Guid.NewGuid();
         await PostAsync(r.Id, "lock", user);
         var rowVersion = (await _factory.Services.GetRequiredService<IReviewRepository>().GetAsync(Tenant, r.Id))!.RowVersion;
+
+        // The re-extraction flag was retired (work item 0001). An old client that still sends it gets an error instead of a silent change of meaning.
+        var old = await PostAsync(r.Id, "reject", user, new { reason = "Bad", notes = "n", requiresReExtraction = true, rowVersion = Convert.ToBase64String(rowVersion) });
+        Assert.Equal(HttpStatusCode.BadRequest, old.Response.StatusCode);
+
         var reject = await PostAsync(r.Id, "reject", user, new { reason = "Bad", notes = "n", rowVersion = Convert.ToBase64String(rowVersion) });
         Assert.Equal(HttpStatusCode.OK, reject.Response.StatusCode);
 
-        // The real BackgroundDocumentProcessor competes for the queue item, so assert on the persisted job instead.
+        // The hosted service handles the rejection in the background: give it two seconds, no job may appear in that time.
         var jobs = _factory.Services.GetRequiredService<IProcessingJobRepository>();
-        for (var i = 0; i < 100; i++)
+        for (var i = 0; i < 40; i++)
         {
-            if ((await jobs.GetAllAsync()).Any(j => j.DocumentId == r.DocumentId)) break;
+            Assert.DoesNotContain(await jobs.GetAllAsync(), j => j.DocumentId == r.DocumentId);
             await Task.Delay(50);
         }
-
-        var job = (await jobs.GetAllAsync()).SingleOrDefault(j => j.DocumentId == r.DocumentId);
-        Assert.NotNull(job);
     }
 
     [Fact]

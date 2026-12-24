@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using BoldIdp.Application.Abstractions;
+using BoldIdp.Application.Integrations;
 using Renci.SshNet;
 
 public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
@@ -14,7 +15,13 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
 
     private readonly ISecretResolver _secrets;
 
-    public SftpDestinationDispatcher(ISecretResolver secrets) => _secrets = secrets;
+    private readonly SftpHostPolicy _hosts;
+
+    public SftpDestinationDispatcher(ISecretResolver secrets, SftpHostPolicy hosts)
+    {
+        _secrets = secrets;
+        _hosts = hosts;
+    }
 
     public static string Extension(string format) => format.ToUpperInvariant() switch
     {
@@ -57,20 +64,21 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
 
     public async Task<SftpResult> TestAsync(Guid tenantId, SftpTarget target, CancellationToken ct = default)
     {
+        string? hostKey = null;
         var problem = await ValidateAsync(target);
         if (problem is not null) return new SftpResult(false, problem, Array.Empty<string>());
         try
         {
-            using var client = await ConnectAsync(tenantId, target, ct);
+            using var client = await ConnectAsync(tenantId, target, k => hostKey = k, ct);
             if (!client.Exists(target.Directory))
             {
-                return new SftpResult(false, $"Destination folder '{target.Directory}' does not exist; it can be created on save if \"Create folder if it does not exist\" is enabled.", Array.Empty<string>());
+                return new SftpResult(false, $"Destination folder '{target.Directory}' does not exist; it can be created on save if \"Create folder if it does not exist\" is enabled.", Array.Empty<string>(), hostKey);
             }
-            return new SftpResult(true, $"Connected to {target.Host} and found {target.Directory}.", Array.Empty<string>());
+            return new SftpResult(true, $"Connected to {target.Host} and found {target.Directory}.", Array.Empty<string>(), hostKey);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new SftpResult(false, Describe(ex), Array.Empty<string>());
+            return Failed(ex, hostKey);
         }
     }
 
@@ -101,22 +109,24 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
 
     public async Task<SftpResult> EnsureFolderAsync(Guid tenantId, SftpTarget target, CancellationToken ct = default)
     {
+        string? hostKey = null;
         var problem = await ValidateAsync(target);
         if (problem is not null) return new SftpResult(false, problem, Array.Empty<string>());
         try
         {
-            using var client = await ConnectAsync(tenantId, target, ct);
+            using var client = await ConnectAsync(tenantId, target, k => hostKey = k, ct);
             var folder = EnsureFolder(target.Directory, target.CreateFolderIfMissing, client.Exists, client.CreateDirectory);
-            return new SftpResult(folder.Status is SftpFolderStatus.Exists or SftpFolderStatus.Created, folder.Message, Array.Empty<string>());
+            return new SftpResult(folder.Status is SftpFolderStatus.Exists or SftpFolderStatus.Created, folder.Message, Array.Empty<string>(), hostKey);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new SftpResult(false, Describe(ex), Array.Empty<string>());
+            return Failed(ex, hostKey);
         }
     }
 
     public async Task<SftpResult> SendAsync(Guid tenantId, SftpDeliveryRequest request, CancellationToken ct = default)
     {
+        string? hostKey = null;
         var problem = await ValidateAsync(request.Target);
         if (problem is not null) return new SftpResult(false, problem, Array.Empty<string>());
 
@@ -129,10 +139,10 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
 
         try
         {
-            using var client = await ConnectAsync(tenantId, request.Target, ct);
+            using var client = await ConnectAsync(tenantId, request.Target, k => hostKey = k, ct);
             var folder = EnsureFolder(request.Target.Directory, request.Target.CreateFolderIfMissing, client.Exists, client.CreateDirectory);
             if (folder.Status is SftpFolderStatus.Missing or SftpFolderStatus.Failed)
-                return new SftpResult(false, folder.Message, Array.Empty<string>());
+                return new SftpResult(false, folder.Message, Array.Empty<string>(), hostKey);
             var dir = request.Target.Directory.TrimEnd('/');
             var sent = new List<string>();
 
@@ -150,11 +160,11 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
                 sent.Add(pdfName);
             }
 
-            return new SftpResult(true, $"Uploaded {sent.Count} file(s) to {request.Target.Directory}.", sent);
+            return new SftpResult(true, $"Uploaded {sent.Count} file(s) to {request.Target.Directory}.", sent, hostKey);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new SftpResult(false, Describe(ex), Array.Empty<string>());
+            return Failed(ex, hostKey);
         }
     }
 
@@ -185,14 +195,28 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
             return Task.FromResult<string?>("The SSH port must be between 1 and 65535.");
         if (!target.Directory.StartsWith('/') || target.Directory.Contains("..", StringComparison.Ordinal))
             return Task.FromResult<string?>("The remote directory must be an absolute path without '..'.");
-        if (Uri.CheckHostName(target.Host) == UriHostNameType.Unknown ||
-            RestDestinationDispatcher.IsBlockedHost(new Uri($"sftp://{target.Host}")))
-            return Task.FromResult<string?>("The SFTP host is invalid, or is a loopback or private address.");
+        if (Uri.CheckHostName(target.Host) == UriHostNameType.Unknown)
+            return Task.FromResult<string?>("The SFTP host is invalid.");
         return Task.FromResult<string?>(null);
     }
 
-    private async Task<SftpClient> ConnectAsync(Guid tenantId, SftpTarget target, CancellationToken ct)
+    /// <summary>The server was refused because of its host key.</summary>
+    private sealed class HostKeyRefusedException(SftpHostKeyStatus status, string hostKey, string message) : Exception(message)
     {
+        public SftpHostKeyStatus Status { get; } = status;
+
+        public string HostKey { get; } = hostKey;
+    }
+
+    private static SftpResult Failed(Exception ex, string? hostKey) => ex is HostKeyRefusedException refused
+        ? new SftpResult(false, refused.Message, Array.Empty<string>(), refused.HostKey, refused.Status)
+        : new SftpResult(false, Describe(ex), Array.Empty<string>(), hostKey);
+
+    /// <param name="signedIn">Called with the server's host key once it accepted the sign-in.</param>
+    private async Task<SftpClient> ConnectAsync(Guid tenantId, SftpTarget target, Action<string> signedIn, CancellationToken ct)
+    {
+        // Checked before the secret is read, and the connection below goes to a checked address, never back to the name.
+        var addresses = await _hosts.ResolveAsync(target.Host, target.Port, ct);
         var secret = await _secrets.ResolveSecretAsync(tenantId, target.SecretReference, ct);
         AuthenticationMethod method;
         if (target.AuthType.Equals("Password", StringComparison.OrdinalIgnoreCase))
@@ -206,22 +230,44 @@ public sealed class SftpDestinationDispatcher : ISftpDestinationDispatcher
             method = new PrivateKeyAuthenticationMethod(target.Username, keyFile);
         }
 
-        var client = new SftpClient(new ConnectionInfo(target.Host, target.Port, target.Username, method) { Timeout = TimeSpan.FromSeconds(10) });
-        try
+        for (var i = 0; ; i++)
         {
-            client.Connect();
-            return client;
-        }
-        catch
-        {
-            client.Dispose();
-            throw;
+            var client = new SftpClient(new ConnectionInfo(addresses[i].ToString(), target.Port, target.Username, method) { Timeout = TimeSpan.FromSeconds(10) });
+            var presented = string.Empty;
+            (SftpHostKeyStatus Status, string Message)? problem = null;
+            client.HostKeyReceived += (_, e) =>
+            {
+                presented = "SHA256:" + e.FingerPrintSHA256;
+                problem = SftpHostKeys.Problem(target, presented);
+                e.CanTrust = problem is null; // false closes the connection before the password or key is sent
+            };
+            try
+            {
+                client.Connect();
+                signedIn(presented);
+                return client;
+            }
+            catch (Exception) when (problem is not null)
+            {
+                client.Dispose();
+                throw new HostKeyRefusedException(problem.Value.Status, presented, problem.Value.Message);
+            }
+            catch (System.Net.Sockets.SocketException) when (i + 1 < addresses.Count)
+            {
+                client.Dispose(); // this address does not answer; the name has another one
+            }
+            catch
+            {
+                client.Dispose();
+                throw;
+            }
         }
     }
 
     private static string Describe(Exception ex) => ex switch
     {
         InvalidOperationException { Message: var m } when m.Contains("environment variable", StringComparison.OrdinalIgnoreCase) => m,
+        SftpHostNotAllowedException => ex.Message,
         Renci.SshNet.Common.SshAuthenticationException => "The SFTP server rejected the credentials.",
         _ => $"The SFTP connection or upload failed ({ex.GetType().Name}: {ex.Message}). Check the host, port, credentials and directory.",
     };

@@ -1,3 +1,4 @@
+using BoldIdp.Application;
 using BoldIdp.Application.Contracts.Integrations;
 using BoldIdp.Application.Integrations;
 using BoldIdp.Domain.Integrations;
@@ -16,12 +17,15 @@ public sealed class EnvironmentVariablesController : ControllerBase
     private readonly EnvironmentVariableService _service;
     private readonly IEnvironmentVariableRepository _repository;
     private readonly ILogger<EnvironmentVariablesController> _logger;
+    private readonly ITenantProvider _tenant;
 
     public EnvironmentVariablesController(
         EnvironmentVariableService service,
         IEnvironmentVariableRepository repository,
-        ILogger<EnvironmentVariablesController> logger)
+        ILogger<EnvironmentVariablesController> logger,
+        ITenantProvider tenant)
     {
+        _tenant = tenant;
         _service = service;
         _repository = repository;
         _logger = logger;
@@ -144,15 +148,8 @@ public sealed class EnvironmentVariablesController : ControllerBase
         };
     }
 
-    private Guid ResolveTenantId()
-    {
-        if (Request.Headers.TryGetValue("X-Tenant-Id", out var header) && Guid.TryParse(header, out var tenantId))
-        {
-            return tenantId;
-        }
-
-        return Guid.Parse("00000000-0000-0000-0000-000000000001");
-    }
+    /// <summary>The signed-in user's organisation, never one named in the request.</summary>
+    private Guid ResolveTenantId() => _tenant.GetTenantId();
 
     private static EnvironmentVariableDto MapToDto(EnvironmentVariable v) => new()
     {

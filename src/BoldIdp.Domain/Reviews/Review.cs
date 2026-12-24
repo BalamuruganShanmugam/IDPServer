@@ -11,6 +11,9 @@ public sealed class Review
 {
     private const string ReviewerSource = "Reviewer";
 
+    /// <summary>The source of a value that AI filled in. Such a value needs review until a person confirms, corrects or clears it.</summary>
+    public const string AiSource = "AI";
+
     // Not readonly: the database layer sets these when it loads a review.
     private List<DocumentExtractionField> _originalFields;
     private List<ReviewReason> _reasons;
@@ -685,6 +688,15 @@ public sealed class Review
     /// </summary>
     public void CloseForSchemaChange(string notes, DateTime now) => Supersede(SchemaChangedReason, notes, now);
 
+    /// <summary>The reason recorded when a person picked another schema for the document.</summary>
+    public const string SchemaPickedReason = "Another schema was picked";
+
+    /// <summary>
+    /// NeedsReview/InReview -> Superseded, when a person picked another schema: the saved text is matched to it and the document gets a
+    /// fresh review. Not a rejection. The draft is kept for audit.
+    /// </summary>
+    public void CloseForSchemaPick(string notes, DateTime now) => Supersede(SchemaPickedReason, notes, now);
+
     /// <summary>The reason recorded when a user reprocesses the document: classified again from the saved extraction (no OCR).</summary>
     public const string ManualReprocessReason = "Reprocessed manually";
 
@@ -895,12 +907,20 @@ public sealed class Review
                 // A human-entered or human-confirmed value is fully trusted, in drafts as well as on approval.
                 field.Confidence = 1.0m;
             }
+            else if (IsAiValue(original))
+            {
+                // Whatever status was stored: reviews opened before this rule follow it too.
+                field.ValidationStatus = nameof(FieldValidationStatus.NeedsReview);
+            }
 
             result.Add(field);
         }
 
         return result;
     }
+
+    /// <summary>True for a value (not an empty field) that AI filled in.</summary>
+    public static bool IsAiValue(DocumentExtractionField field) => field.Source == AiSource && !string.IsNullOrEmpty(field.FieldValue);
 
     /// <summary>The extracted fields followed by the cells the reviewer added: what every edit is measured against.</summary>
     private IEnumerable<DocumentExtractionField> BaseFields() => _originalFields.Concat(DraftData?.Added ?? []);

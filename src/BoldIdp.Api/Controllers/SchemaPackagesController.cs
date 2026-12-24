@@ -29,6 +29,9 @@ public sealed class SchemaPackagesController : ControllerBase
 
     private bool CanManage => User.HasClaim(SchemaPermissions.ClaimType, SchemaPermissions.Manage);
 
+    private bool CanManageDestinations =>
+        User.HasClaim(BoldIdp.Application.EmailIntake.EmailIntakePermissions.ClaimType, BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage);
+
     private string ActorId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub") ?? "unknown";
 
     /// <summary>The package version the caller edited, from If-Match (quotes and a weak prefix are ignored).</summary>
@@ -95,13 +98,17 @@ public sealed class SchemaPackagesController : ControllerBase
         return Ok(result.Schema);
     }
 
-    /// <summary>Saves schema.json only.</summary>
+    /// <summary>
+    /// Saves schema.json only. <paramref name="renameColumns"/> lists the database destinations whose columns are renamed with their
+    /// fields (offered by the impact preview; needs Integrations.Manage).
+    /// </summary>
     [HttpPut("{packageId}/schema", Name = "SaveSchemaArtifact")]
     [Authorize(Policy = SchemaPermissions.Manage)]
     [ProducesResponseType(typeof(SchemaPackageDetailDto), StatusCodes.Status200OK)]
     public Task<IActionResult> SaveSchema(string packageId, [FromBody] BoldIdp.Domain.SchemaPackages.SchemaDefinition body,
-        [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct) =>
-        SaveAndAuditAsync(packageId, new SchemaArtifactChange(body), ct, changes, notRenamed);
+        [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct,
+        [FromQuery] Guid[]? renameColumns = null) =>
+        SaveAndAuditAsync(packageId, new SchemaArtifactChange(body), ct, changes, notRenamed, renameColumns);
 
     /// <summary>
     /// What saving this schema would change across the application, without saving: the field changes, each destination whose field
@@ -115,7 +122,7 @@ public sealed class SchemaPackagesController : ControllerBase
     public async Task<IActionResult> SchemaChangeImpact(string packageId, [FromBody] BoldIdp.Domain.SchemaPackages.SchemaDefinition body,
         [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct)
     {
-        var impact = await changes.PreviewAsync(packageId, body, notRenamed ?? [], ct);
+        var impact = await changes.PreviewAsync(packageId, body, notRenamed ?? [], ct, CanManageDestinations);
         return impact is null ? NotFound() : Ok(impact);
     }
 
@@ -720,8 +727,9 @@ public sealed class SchemaPackagesController : ControllerBase
     [Authorize(Policy = SchemaPermissions.Manage)]
     [ProducesResponseType(typeof(SchemaPackageDetailDto), StatusCodes.Status200OK)]
     public Task<IActionResult> Save(string packageId, [FromBody] SavePackageRequest body,
-        [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct) =>
-        SaveAndAuditAsync(packageId, new PackageContentChange(body), ct, changes, notRenamed);
+        [FromServices] BoldIdp.Application.SchemaPackages.SchemaChangeService changes, [FromQuery] string[]? notRenamed, CancellationToken ct,
+        [FromQuery] Guid[]? renameColumns = null) =>
+        SaveAndAuditAsync(packageId, new PackageContentChange(body), ct, changes, notRenamed, renameColumns);
 
     private async Task<IActionResult> SaveAsync(string packageId, PackageArtifactChange change, CancellationToken ct) =>
         ToResult(await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage, ConfirmBreakingChanges), ct));
@@ -1118,16 +1126,20 @@ public sealed class SchemaPackagesController : ControllerBase
     /// and X-Documents-Reprocessing.
     /// </summary>
     private async Task<IActionResult> SaveAndAuditAsync(string packageId, PackageArtifactChange change, CancellationToken ct,
-        BoldIdp.Application.SchemaPackages.SchemaChangeService? changes = null, IReadOnlyCollection<string>? notRenamed = null)
+        BoldIdp.Application.SchemaPackages.SchemaChangeService? changes = null, IReadOnlyCollection<string>? notRenamed = null,
+        IReadOnlyCollection<Guid>? renameColumns = null)
     {
+        // Renaming a column changes a destination's database: that needs the permission to manage destinations too.
+        if (renameColumns is { Count: > 0 } && !CanManageDestinations) return Forbid();
         var result = await _mediator.Send(new SaveArtifactCommand(packageId, ExpectedVersion, change, CanManage, ConfirmBreakingChanges, notRenamed), ct);
         if (result.Outcome == SchemaPackageOutcome.Success)
         {
             await AuditSchemaAsync(AdminAuditActions.SchemaUpdated, result.Package, null, ct);
             if (changes is not null && result.FieldChanges.Count > 0 && result.SchemaName is not null)
             {
-                var outcome = await changes.ApplyAsync(result.SchemaName, result.FieldChanges, result.FromSchemaVersion, result.ToSchemaVersion, ct);
+                var outcome = await changes.ApplyAsync(result.SchemaName, result.FieldChanges, result.FromSchemaVersion, result.ToSchemaVersion, ct, renameColumns, result.Schema);
                 Response.Headers["X-Destinations-Updated"] = outcome.DestinationsUpdated.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Response.Headers["X-Columns-Not-Renamed"] = outcome.ColumnRenamesFailed.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 Response.Headers["X-Documents-Reprocessing"] = outcome.DocumentsReprocessing.ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
         }

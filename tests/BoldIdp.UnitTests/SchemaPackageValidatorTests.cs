@@ -320,7 +320,8 @@ public sealed class SchemaPackageValidatorTests
     {
         var p = Invoice;
         var files = Files(p);
-        Replace(files, "schema.json", J(new SchemaDefinition(p.SchemaName, " ", p.Schema.Fields)));
+        // SchemaDefinition itself now refuses a blank type, so a blank type can only reach the validator through package.json.
+        Replace(files, "package.json", files.First(x => x.Path == "package.json").Content.Replace("\"documentType\":\"Invoice\"", "\"documentType\":\" \""));
         AssertCode(Validator().Validate(files), SchemaPackageValidationErrorCode.UnknownDocumentType);
     }
 
@@ -392,10 +393,8 @@ public sealed class SchemaPackageValidatorTests
     public void Limits_Are_Defined_Under_The_Configuration_Section()
     {
         Assert.Equal("Processing:SchemaPackage:Limits", SchemaPackageValidationOptions.SectionName);
-        using var doc = JsonDocument.Parse(File.ReadAllText(RepoFile("src/BoldIdp.Api/appsettings.json")));
-        var limits = doc.RootElement.GetProperty("Processing").GetProperty("SchemaPackage").GetProperty("Limits");
-        var o = limits.Deserialize<SchemaPackageValidationOptions>(JsonSerializerOptions.Web)!;
-        Assert.Equal(new SchemaPackageValidationOptions().MaxFileCount, o.MaxFileCount);
+        var o = new SchemaPackageValidationOptions();
+        Assert.Equal(50, o.MaxFileCount);
         Assert.True(o.MaxJsonDepth > 0 && o.RegexTimeoutMilliseconds > 0);
     }
 

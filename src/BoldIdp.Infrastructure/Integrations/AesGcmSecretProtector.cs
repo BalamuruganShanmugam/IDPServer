@@ -39,14 +39,13 @@ public sealed class AesGcmSecretProtector : ISecretProtector
     }
 
     /// <summary>
-    /// Creates a protector from configuration (Integrations:SecretEncryptionKey or Security:EncryptionKey). Without a key, a fixed
+    /// Creates a protector from configuration (Integrations:SecretEncryptionKey). Without a key, a fixed
     /// development key is used only when <paramref name="allowDevelopmentKey"/> is true (local development); otherwise this throws,
     /// because that key is public and would let anyone with the database decrypt every stored secret.
     /// </summary>
     public static AesGcmSecretProtector Create(Microsoft.Extensions.Configuration.IConfiguration configuration, bool allowDevelopmentKey = true)
     {
-        var keyStr = configuration["Integrations:SecretEncryptionKey"]
-            ?? configuration["Security:EncryptionKey"];
+        var keyStr = configuration["Integrations:SecretEncryptionKey"];
         if (!string.IsNullOrWhiteSpace(keyStr))
         {
             if (keyStr.Length == 44 && Convert.TryFromBase64String(keyStr, new byte[32], out _))

@@ -85,6 +85,7 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
 
         try
         {
+            using var call = SyncfusionStreamCleanup.Track();
             using var processor = new OCRProcessor { TessDataPath = tessData };
             processor.Settings.Language = _options.Language;
             using var input = new MemoryStream(document.ContentBytes, writable: false);
@@ -154,6 +155,7 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
 
         try
         {
+            using var call = SyncfusionStreamCleanup.Track();
             using var processor = new OCRProcessor { TessDataPath = tessData };
             processor.Settings.Language = _options.Language;
             processor.Settings.PageSegment = PageSegMode.SingleBlock;

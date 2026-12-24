@@ -41,10 +41,10 @@ public sealed class DatabaseDocumentExtractionRepository : IDocumentExtractionRe
     public async Task<DocumentExtraction?> GetByDocumentIdAsync(Guid documentId, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
-        return await db.DocumentExtractions.AsNoTracking()
+        return InOrder(await db.DocumentExtractions.AsNoTracking()
             .Where(x => x.DocumentId == documentId)
             .OrderByDescending(x => x.ExtractedAtUtc).ThenByDescending(x => x.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+            .FirstOrDefaultAsync(cancellationToken));
     }
 
     public async Task<int> DeleteByDocumentIdAsync(Guid documentId, CancellationToken cancellationToken = default)
@@ -61,7 +61,7 @@ public sealed class DatabaseDocumentExtractionRepository : IDocumentExtractionRe
     public async Task<DocumentExtraction?> GetExtractionAsync(Guid extractionId, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
-        return await db.DocumentExtractions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == extractionId, cancellationToken);
+        return InOrder(await db.DocumentExtractions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == extractionId, cancellationToken));
     }
 
     public async Task<DocumentExtractionField?> GetFieldAsync(Guid extractionId, Guid fieldId, CancellationToken cancellationToken = default)
@@ -106,6 +106,13 @@ public sealed class DatabaseDocumentExtractionRepository : IDocumentExtractionRe
             .ToArray();
     }
 
+    // The table returns its rows in no fixed order.
+    private static DocumentExtraction? InOrder(DocumentExtraction? extraction)
+    {
+        if (extraction is not null) extraction.Fields = ExtractionFieldOrder.Sort(extraction.Fields);
+        return extraction;
+    }
+
     private static void Normalize(DocumentExtraction extraction, bool generateId)
     {
         if (generateId)
@@ -120,6 +127,8 @@ public sealed class DatabaseDocumentExtractionRepository : IDocumentExtractionRe
             field.CreatedAtUtc = field.CreatedAtUtc == default ? DateTime.UtcNow : field.CreatedAtUtc;
             return field;
         }).ToList();
+        // An extraction stored before the order was recorded stays without one: its order is worked out when it is read, never stored as if it were known.
+        if (generateId || extraction.Fields.Any(f => f.Position is not null)) ExtractionFieldOrder.Number(extraction.Fields);
     }
 
     private async Task UpsertAsync(DocumentExtraction extraction, CancellationToken cancellationToken)

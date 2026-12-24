@@ -84,7 +84,8 @@ public static class ReviewProblemMapper
                 return locked;
             case ReviewFailureKind.Validation:
                 var invalid = Build(422, "unprocessable-entity", "Unprocessable Entity", e.Message, instance, correlationId,
-                    e.UnresolvedFields.Select(f => new ValidationErrorDto($"fields[{f.FieldName}]", ApprovalBlocker.Message(f), "MissingRequiredField")).ToList());
+                    e.UnresolvedFields.Select(f => new ValidationErrorDto($"fields[{f.FieldName}]", ApprovalBlocker.Message(f), "MissingRequiredField"))
+                        .Concat(e.InvalidFields.Select(f => new ValidationErrorDto($"fields[{f.FieldName}]", f.Message, "NotANumber"))).ToList());
                 if (e.UnresolvedFields.Count > 0)
                 {
                     // Machine-readable reason for an approval blocked by unresolved fields; status and error list are unchanged.

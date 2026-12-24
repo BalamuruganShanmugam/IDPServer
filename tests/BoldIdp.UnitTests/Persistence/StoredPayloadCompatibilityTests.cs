@@ -67,8 +67,14 @@ public sealed class StoredPayloadCompatibilityTests
     // customers' databases. A name may be ADDED. A name must never disappear or change: old rows would silently lose that value.
     // If you rename a member on purpose, keep the old stored name working with an alias in PersistenceSerializer, then add the new
     // name here. Never edit or delete a line to make this test pass without that.
+    // A value that is dropped on purpose is listed in retired-stored-names.txt with the decision. Rows that hold it must still load.
 
     private static readonly string StoredNamesFile = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Persistence", "stored-names.txt");
+
+    private static readonly string RetiredNamesFile = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Persistence", "retired-stored-names.txt");
+
+    private static HashSet<string> Names(string file) =>
+        File.ReadAllLines(file).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToHashSet(StringComparer.Ordinal);
 
     private IEnumerable<string> CurrentNames()
     {
@@ -86,12 +92,40 @@ public sealed class StoredPayloadCompatibilityTests
     [Fact]
     public void Every_Stored_Name_Ever_Released_Is_Still_Readable()
     {
-        var released = File.ReadAllLines(StoredNamesFile).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToHashSet(StringComparer.Ordinal);
+        var released = Names(StoredNamesFile);
+        var retired = Names(RetiredNamesFile);
         var current = CurrentNames().ToHashSet(StringComparer.Ordinal);
 
-        var lost = released.Where(name => !current.Contains(name)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+        var lost = released.Where(name => !current.Contains(name) && !retired.Contains(name)).OrderBy(n => n, StringComparer.Ordinal).ToArray();
         Assert.True(lost.Length == 0,
             "These stored names are no longer read, so rows already in customers' databases would lose them: " + string.Join(", ", lost) +
             ". Keep the old name working (alias in PersistenceSerializer) instead of renaming it.");
+        Assert.All(retired, name => { Assert.Contains(name, released); Assert.DoesNotContain(name, current); });
+    }
+
+    [Theory]
+    [InlineData("\\u003CRequiresReExtraction\\u003Ek__BackingField\":true")]
+    [InlineData("requiresReExtraction\":true")]
+    public void A_Review_That_Asked_For_Re_Extraction_Still_Loads_Without_The_Retired_Flag(string stored)
+    {
+        const string flag = "\\u003CRequiresReExtraction\\u003Ek__BackingField\":false";
+        var payload = Load("review-legacy-v1.json");
+        Assert.Contains(flag, payload);
+
+        var review = (Review)_serializer.Deserialize(payload.Replace(flag, stored), typeof(Review));
+
+        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.Approved, review.ReviewStatus);
+        Assert.NotEmpty(review.OriginalFields);
+        Assert.DoesNotContain("RequiresReExtraction", _serializer.Serialize(review), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_Stored_Rejection_With_The_Retired_Flag_Still_Loads()
+    {
+        var stored = ReviewEventSerializer.Serialize(_serializer, new ReviewRejected(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Bad scan", "n", DateTime.UtcNow));
+
+        var read = Assert.IsType<ReviewRejected>(ReviewEventSerializer.Deserialize(_serializer, stored.TrimEnd('}') + ",\"RequiresReExtraction\":true}"));
+
+        Assert.Equal("Bad scan", read.Reason);
     }
 }

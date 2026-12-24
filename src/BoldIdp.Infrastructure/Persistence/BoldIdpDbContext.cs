@@ -487,6 +487,7 @@ public abstract class BoldIdpDbContext : DbContext
             e.Property(x => x.Attempts).HasColumnName("attempts");
             e.Property(x => x.PayloadSnapshot).HasColumnName("payload_snapshot").IsRequired();
             e.Property(x => x.PayloadHash).HasColumnName("payload_hash").HasMaxLength(128).IsRequired();
+            e.Property(x => x.MappingSnapshot).HasColumnName("mapping_snapshot");
             e.Property(x => x.FailureReason).HasColumnName("failure_reason");
             e.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(200).IsRequired();
             e.Property(x => x.CreatedOn).HasColumnName("created_on");
@@ -494,7 +495,9 @@ public abstract class BoldIdpDbContext : DbContext
             e.Property(x => x.LastAttemptOn).HasColumnName("last_attempt_on");
             e.Property(x => x.ManualRetryPending).HasColumnName("manual_retry_pending");
             e.HasIndex(x => new { x.Status, x.CreatedOn }).HasDatabaseName("ix_bold_export_jobs_status_created");
-            e.HasIndex(x => x.DocumentId).IsUnique().HasDatabaseName("ux_bold_export_jobs_document");
+            e.HasIndex(x => x.DocumentId).HasDatabaseName("ix_bold_export_jobs_document");
+            // One export per document and destination. A failure that belongs to no destination is always recorded.
+            e.HasIndex(x => new { x.DocumentId, x.DestinationId }).IsUnique().HasFilter("destination_id <> ''").HasDatabaseName("ux_bold_export_jobs_document_destination");
         });
 
         modelBuilder.Entity<DeliveryRecord>(e =>
@@ -595,6 +598,8 @@ public abstract class BoldIdpDbContext : DbContext
             e.Property(x => x.ValidationStatus).HasColumnName("validation_status").HasMaxLength(100).IsRequired();
             e.Property(x => x.LocationMetadata).HasColumnName("location_metadata");
             e.Property(x => x.ConfidenceSource).HasColumnName("confidence_source").HasMaxLength(200);
+            // The order of the fields, which decides the row of a table value. Null for rows stored before this column existed.
+            e.Property(x => x.Position).HasColumnName("field_order");
             e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
             e.HasIndex(x => x.ExtractionId).HasDatabaseName("ix_bold_document_extraction_fields_extraction");
         });
@@ -1047,7 +1052,7 @@ public sealed class SqlServerBoldIdpDbContextDesignTimeFactory : IDesignTimeDbCo
 {
     public SqlServerBoldIdpDbContext CreateDbContext(string[] args)
     {
-        var connection = DesignTimeArguments.Connection(args, "Server=localhost,1433;Database=boldidp;User Id=sa;Password=Design-time-only1;TrustServerCertificate=True");
+        var connection = DesignTimeArguments.Connection(args, "Server=localhost,1433;Database=boldidp;Integrated Security=True;TrustServerCertificate=True");
         var options = new DbContextOptionsBuilder<SqlServerBoldIdpDbContext>().UseSqlServer(connection).Options;
         return new SqlServerBoldIdpDbContext(options);
     }

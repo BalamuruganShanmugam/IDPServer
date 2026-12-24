@@ -1,11 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
 using BoldIdp.Application.Identity;
-using Microsoft.Extensions.Options;
 
 namespace BoldIdp.Infrastructure.Identity;
 
-/// <summary>D-28: PBKDF2-HMAC-SHA256, 16-byte salt, 32-byte key. Iterations from Identity:PasswordIterations (minimum 1,000).</summary>
+/// <summary>D-28: PBKDF2-HMAC-SHA256, 16-byte salt, 32-byte key. 310,000 iterations; tests pass fewer for speed (minimum 1,000).</summary>
 public sealed class Pbkdf2PasswordHasher : IUserPasswordHasher
 {
     private const string Prefix = "pbkdf2-sha256";
@@ -13,8 +12,8 @@ public sealed class Pbkdf2PasswordHasher : IUserPasswordHasher
     private const int KeySize = 32;
     private readonly int _iterations;
 
-    public Pbkdf2PasswordHasher(IOptions<IdentitySettings> settings) =>
-        _iterations = Math.Max(1_000, settings.Value.PasswordIterations);
+    public Pbkdf2PasswordHasher(int iterations = 310_000) =>
+        _iterations = Math.Max(1_000, iterations);
 
     public string Hash(string password)
     {

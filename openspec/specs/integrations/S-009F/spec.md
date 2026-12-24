@@ -5,7 +5,7 @@ Specification ID: S-009F
 Domain: integrations
 Repository: server (client counterpart: bold-idp `openspec/specs/integrations/S-009F/spec.md`)
 Work item: IDP-565804 (to confirm)
-Status: DRAFT (v1.0). Requirement: SRS "SFTP Source Connector" v1.1; design WP-013 T-206 (SRC-FT01..FT05)
+Status: IMPLEMENTED (v1.0). Requirement: SRS "SFTP Source Connector" v1.1; design WP-013 T-206 (SRC-FT01..FT05)
 Version: 1.0
 Depends on: S-009D server patterns (folder sources, source activity), UploadDocumentCommand
 
@@ -19,6 +19,7 @@ A tenant admin configures SFTP sources. A background poller connects to each run
 - Credential storage: password, private key and passphrase encrypted at rest with ASP.NET Core Data Protection (purpose `BoldIdp.SftpIntake.Secrets.v1`); never returned by any endpoint, never logged.
 - Authentication: Password, PrivateKey, PasswordAndKey. Keys: OpenSSH, PEM/PKCS#1, PKCS#8, PuTTY PPK v2/v3 (SSH.NET `PrivateKeyFile`); RSA ≥ 2048, ECDSA, Ed25519; DSA rejected at save.
 - Host key: **optional**. When a fingerprint is saved, a mismatch closes the connection before authentication (`HOST_KEY_MISMATCH`) and moves the source to Error. When empty, the connection proceeds and Test connection returns a Warning check "Host key not verified". The presented key is always returned by Test connection.
+- Private network: a source on a private address, or on a name that points to one, is refused on save, test and poll (`HostNotAllowed`) unless `name:port` is in `Sftp:AllowedPrivateServers`; loopback, link-local and metadata addresses are always refused. Full rule: `openspec/specs/integrations/spec.md`.
 - Discovery: Source folder, optional recursion (depth ≤ 10), extensions `.pdf .jpg .jpeg .png` case-insensitive; skip dot files, `.tmp .part .filepart .partial .crdownload`, zero-byte files, symlinks, and the processed/failed folders.
 - Stability: a file is imported only when size and modified time are unchanged for 30 s (`SftpIntake:StabilitySeconds`).
 - Validation before submit: size ≤ `SftpIntake:MaxFileSizeMb` (50), magic bytes match the extension, downloaded length equals remote length.
@@ -28,7 +29,9 @@ A tenant admin configures SFTP sources. A background poller connects to each run
 - State: Draft (never started), Running, Warning (3–9 consecutive failed cycles), Error (≥ 10 failed cycles or host key mismatch; polling stops), Paused.
 - Activity: rows written to the shared source activity log (`GET /source-activity`) with result Imported, Skipped or Failed.
 - Error codes: `HOST_UNREACHABLE`, `DNS_FAILED`, `TIMEOUT`, `HOST_KEY_MISMATCH`, `AUTH_FAILED`, `NOT_FOUND`, `PERMISSION_DENIED`, `FILE_TOO_LARGE`, `CONTENT_MISMATCH`, `DOWNLOAD_INCOMPLETE`.
-- Configuration `SftpIntake`: `Enabled` (true), `MaxFileSizeMb` (50), `StabilitySeconds` (30), `MaxFilesPerCycle` (500), `ConnectTimeoutSeconds` (15), `OperationTimeoutSeconds` (30), `SchedulerTickSeconds` (30).
+- Storage: `sftp-sources.json` and one ledger file per source in the email intake storage folder, or memory. Memory is the default unless email runs in Live mode, so sources and ledger are lost on restart (SG-05).
+- A password may be `env:NAME`; it is looked up under both tenant ids.
+- Configuration `SftpIntake`: `TestTimeoutSeconds` (10), `LedgerRetentionDays` (90), `PostActionWarningHours` (24), `Enabled` (true), `MaxFileSizeMb` (50), `StabilitySeconds` (30), `MaxFilesPerCycle` (500), `ConnectTimeoutSeconds` (15), `OperationTimeoutSeconds` (30), `SchedulerTickSeconds` (30).
 
 ### 1.2 Not in this spec
 
@@ -54,3 +57,5 @@ A tenant admin configures SFTP sources. A background poller connects to each run
 |---|---|---|---|
 | T-001 | 2026-11-29 | v1.0 draft from SRS v1.1 and WP-013 T-206; host key optional by user decision | n/a (no code yet) |
 | T-SFTP | 2026-11-29 | S-009F applied (server) | dotnet build and test NOT RUN (no .NET SDK in this environment) |
+| SPEC-REVIEW | 2026-12-23 | Docs only: status, storage, env password and three settings, from the code at 6f0fd84 | Tests NOT RUN |
+| 0001 | 2026-12-22 | Private addresses refused unless listed in server settings | see `openspec/specs/integrations/spec.md` |

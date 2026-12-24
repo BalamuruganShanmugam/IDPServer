@@ -11,6 +11,14 @@
 
 ---
 
+> Product overview. Details and later changes are in the leaf specs (`openspec/specs/INDEX.md`), which win over this file. Statements known to be out of date, checked at commit 6f0fd84:
+>
+> - Section 2: data can be stored in PostgreSQL or SQL Server with migrations; in memory is only the default (SV-FOUNDATION).
+> - Section 3: extraction runs before classification. Not every document is reviewed: automatic approval exists (SV-PIPELINE).
+> - Section 4.2: field weights, regex patterns and phrases do not affect the score; ticked fields do not either (SV-PIPELINE section 4).
+> - Section 4.4: field threshold is 90 unless the schema sets one; `lockedByName` is filled; Superseded is a fifth review status (SV-REVIEW).
+> - Section 4.7 and 5: deliveries to REST, databases and SFTP are implemented (SV-EXPORT). The route list is `Server-Api-Map.md`.
+
 ## 1. Purpose
 
 The server ingests documents, classifies them against schema packages, extracts fields, validates them against stored rules, routes them to human review, records the approve/reject decision, and exposes the result for a later export step. The client (Schema Designer, Repository, Review viewer) drives all of this through a versioned REST API (`/api/v1`).
@@ -25,10 +33,10 @@ Layered .NET 10 solution:
 | `BoldIdp.Application` | MediatR commands/queries, processing pipeline, classification, validation engine, review services |
 | `BoldIdp.Domain` | Document, Review aggregate, Schema package model, lifecycle rules |
 | `BoldIdp.Contracts` | Public DTOs |
-| `BoldIdp.Infrastructure` | In-memory repositories, Syncfusion extraction mapper, image-to-PDF converter |
+| `BoldIdp.Infrastructure` | Repositories (in memory and EF Core), storage, OCR and extraction, dispatchers, mail, SFTP, AI client |
 | `BoldIdp.BackgroundJobs` | Job hosting |
 
-Persistence is currently **in-memory** (process-local). No database migrations exist.
+Persistence: in memory by default, PostgreSQL or SQL Server by configuration, with EF Core migrations.
 
 ## 3. End-to-end workflow
 
@@ -37,17 +45,20 @@ flowchart TD
     A[Upload<br/>POST /documents/upload] --> B{Valid type?<br/>PDF PNG JPG JPEG TIF TIFF DOC DOCX}
     B -- no --> B1[422 rejected]
     B -- yes --> C[Status: Uploaded -> Processing<br/>Job queued]
-    C --> D[OCR / text extraction]
+    C --> D[OCR, then field extraction]
     D --> E[Classification<br/>hybrid: classification fields + keywords/regex]
     E --> F{Score >= minimumMatchScore?}
     F -- no --> G[Document type Unknown<br/>fallback schema]
     F -- yes --> H{autoAssignSchema?}
     H -- yes --> I[Schema assigned]
     H -- no --> G
-    I --> J[Field extraction]
+    I --> J[Match fields to the schema, optional AI]
     G --> J
-    J --> K[Validation engine<br/>stored rules of the schema package]
-    K --> L[Review always requested in V1<br/>reasons: failed error rule, missing required,<br/>low confidence, requireManualReview,<br/>otherwise ManualReviewRequired]
+    J --> AA{Required fields found<br/>above their thresholds?}
+    AA -- yes --> R2[Completed<br/>auto-approved]
+    R2 --> T
+    AA -- no --> K[Validation engine<br/>stored rules of the schema package]
+    K --> L[Review requested<br/>reasons: failed error rule, missing required,<br/>low confidence, requireManualReview,<br/>otherwise ManualReviewRequired]
     L --> N[Review created: NeedsReview<br/>Status: ReviewRequired]
     N --> O[Reviewer locks review<br/>InReview]
     O --> P[Edit fields / save draft]
@@ -55,8 +66,7 @@ flowchart TD
     Q -- Approve --> R[Review Approved<br/>Status: Completed]
     Q -- Reject --> S[Review Rejected<br/>Status: Rejected]
     S -. reprocess .-> C
-    R --> T[Export mapping<br/>Custom API - future]
-    M --> T
+    R --> T[Export to destinations<br/>REST, database, SFTP]
     C -. failure .-> X[Status: Failed]
     D -. failure .-> X
     J -. failure .-> X
@@ -70,7 +80,7 @@ stateDiagram-v2
     [*] --> Uploaded
     Uploaded --> Processing
     Uploaded --> Failed
-    Processing --> Ready: legacy only in V1
+    Processing --> Ready: auto approval
     Processing --> ReviewRequired
     Processing --> Failed
     Ready --> Completed
@@ -235,7 +245,7 @@ Review reasons: `LowConfidence, MissingRequiredField, ValidationError, Classific
 | Action | Endpoint | Body |
 |---|---|---|
 | Approve | `POST /reviews/{id}/approve` | `modifiedFields[]`, `notes`, `rowVersion` |
-| Reject | `POST /reviews/{id}/reject` | `reason` (max 100), `notes` (required, max 2000), `requiresReExtraction`, `rowVersion` |
+| Reject | `POST /reviews/{id}/reject` | `reason` (max 100), `notes` (required, max 2000), `rowVersion` |
 
 The client `action` property is not used; approve and reject are separate routes.
 

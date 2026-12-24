@@ -4,7 +4,7 @@ using BoldIdp.Domain.Ai;
 
 namespace BoldIdp.Application.Ai;
 
-/// <summary>Masking On or Off (requirements FR-7). On masks the values of schema fields marked Sensitive; Off masks nothing.</summary>
+/// <summary>Masking On or Off (requirements FR-7). On masks personal data found in the text (email, phone, SSN and so on); Off masks nothing.</summary>
 public sealed record AiMaskingPolicy(bool IsOn)
 {
     public static AiMaskingPolicy Off { get; } = new(false);
@@ -16,8 +16,14 @@ public sealed record AiMaskingPolicy(bool IsOn)
         settings is null || settings.MaskingMode == AiMaskingMode.Off ? Off : On;
 }
 
-/// <summary>A value of a field marked Sensitive, and the field it came from (its name becomes the placeholder's label).</summary>
+/// <summary>A sensitive value found in the text, and what kind it is (its name becomes the placeholder's label, such as EMAIL_ADDRESS).</summary>
 public sealed record AiSensitiveValue(string FieldName, string Value);
+
+/// <summary>Finds personal data (email, phone, SSN, card numbers and so on) in a text. Implemented over the Syncfusion AI SDK in Infrastructure.</summary>
+public interface IAiSensitiveDetector
+{
+    IReadOnlyList<AiSensitiveValue> Detect(string text);
+}
 
 /// <summary>
 /// The placeholders of one request and the real values behind them. Values never leave the server: the LLM sees
@@ -57,8 +63,7 @@ public sealed class AiMask
 }
 
 /// <summary>
-/// Masks the values of schema fields marked Sensitive wherever they appear in the text sent to AI (requirements FR-7). Only values the
-/// rules have already read can be masked: a Sensitive field the rules did not find has no known value yet. Pure.
+/// Masks the sensitive values found in the text wherever they appear in the text sent to AI (requirements FR-7). Pure.
 /// </summary>
 public static class AiMasking
 {
@@ -66,6 +71,10 @@ public static class AiMasking
     public const int MinLength = 3;
 
     public sealed record Found(int Start, int Length, string Label);
+
+    /// <summary>Masks the personal data the detector finds anywhere in the text, so the same value is masked wherever it appears.</summary>
+    public static (IReadOnlyList<AiTextEntry> Entries, AiMask Mask) Apply(IReadOnlyList<AiTextEntry> entries, AiMaskingPolicy policy, IAiSensitiveDetector? detector) =>
+        Apply(entries, policy, policy.IsOn && detector is not null ? entries.SelectMany(e => detector.Detect(e.Text)).ToList() : null);
 
     /// <summary>Masked copies of the entries (same IDs and boxes, no word positions) and the mask to restore answers with.</summary>
     public static (IReadOnlyList<AiTextEntry> Entries, AiMask Mask) Apply(

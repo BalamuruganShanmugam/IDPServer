@@ -15,6 +15,7 @@ public sealed class SyncfusionDocumentTypeDetector : ISmartDocumentTypeDetector
     {
         try
         {
+            using var call = SyncfusionStreamCleanup.Track();
             using var stream = new MemoryStream(content, writable: false);
             var type = new DataExtractor().DetectDocumentType(stream);
             return string.IsNullOrWhiteSpace(type) || string.Equals(type, "Unknown", StringComparison.OrdinalIgnoreCase) ? null : type;

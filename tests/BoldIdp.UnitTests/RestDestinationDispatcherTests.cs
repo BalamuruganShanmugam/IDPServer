@@ -7,6 +7,8 @@ namespace BoldIdp.UnitTests;
 
 public sealed class RestDestinationDispatcherTests
 {
+    private static readonly BoldIdp.Application.Integrations.RestHostPolicy Hosts = new(Microsoft.Extensions.Options.Options.Create(new BoldIdp.Application.Integrations.RestHostOptions()));
+
     private sealed class Handler : HttpMessageHandler
     {
         public HttpRequestMessage? Seen;
@@ -38,7 +40,7 @@ public sealed class RestDestinationDispatcherTests
     public async Task Sends_json_with_bearer_secret()
     {
         var h = new Handler();
-        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets()).SendAsync(Guid.NewGuid(), Req("https://api.example.com/v1"));
+        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), Req("https://api.example.com/v1"));
         Assert.True(result.Success);
         Assert.Equal("Bearer", h.Seen!.Headers.Authorization!.Scheme);
         Assert.Equal("tok123", h.Seen.Headers.Authorization.Parameter);
@@ -52,7 +54,7 @@ public sealed class RestDestinationDispatcherTests
     public async Task Always_posts_even_when_another_method_is_stored(string stored)
     {
         var h = new Handler();
-        await new RestDestinationDispatcher(new Factory(h), new Secrets()).SendAsync(Guid.NewGuid(), Req("https://api.example.com/v1") with { Method = stored });
+        await new RestDestinationDispatcher(new Factory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), Req("https://api.example.com/v1") with { Method = stored });
         Assert.Equal(HttpMethod.Post, h.Seen!.Method);
     }
 
@@ -60,7 +62,7 @@ public sealed class RestDestinationDispatcherTests
     public async Task Sends_xml_when_requested()
     {
         var h = new Handler();
-        await new RestDestinationDispatcher(new Factory(h), new Secrets()).SendAsync(Guid.NewGuid(), Req("https://api.example.com/v1", "XML"));
+        await new RestDestinationDispatcher(new Factory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), Req("https://api.example.com/v1", "XML"));
         Assert.Contains("<invoiceNumber>INV-1</invoiceNumber>", h.Body);
     }
 
@@ -73,7 +75,7 @@ public sealed class RestDestinationDispatcherTests
     public async Task Blocks_unsafe_targets(string url)
     {
         var h = new Handler();
-        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets()).SendAsync(Guid.NewGuid(), Req(url));
+        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), Req(url));
         Assert.False(result.Success);
         Assert.Null(h.Seen);
     }
@@ -82,7 +84,7 @@ public sealed class RestDestinationDispatcherTests
     public async Task Reports_missing_secret_without_sending()
     {
         var h = new Handler();
-        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets()).SendAsync(Guid.NewGuid(), Req("https://api.example.com", secret: "env:MISSING"));
+        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), Req("https://api.example.com", secret: "env:MISSING"));
         Assert.False(result.Success);
         Assert.Contains("MISSING", result.Message);
         Assert.Null(h.Seen);
@@ -92,7 +94,7 @@ public sealed class RestDestinationDispatcherTests
     public async Task Reports_failure_status()
     {
         var h = new Handler { Status = HttpStatusCode.InternalServerError };
-        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets()).SendAsync(Guid.NewGuid(), Req("https://api.example.com"));
+        var result = await new RestDestinationDispatcher(new Factory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), Req("https://api.example.com"));
         Assert.False(result.Success);
         Assert.Equal(500, result.StatusCode);
     }
@@ -119,7 +121,7 @@ public sealed class RestDestinationDispatcherTests
     {
         var h = new TokenHandler();
         var request = Req("https://api.example.com/v1") with { AuthType = RestDestinationDispatcher.OAuthClientCredentials, TokenUrl = "https://login.example.com/token", ClientId = "bold" };
-        var result = await new RestDestinationDispatcher(new TokenFactory(h), new Secrets()).SendAsync(Guid.NewGuid(), request);
+        var result = await new RestDestinationDispatcher(new TokenFactory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), request);
 
         Assert.True(result.Success);
         Assert.Equal(2, h.Calls.Count);
@@ -135,7 +137,7 @@ public sealed class RestDestinationDispatcherTests
     {
         var h = new TokenHandler();
         var request = Req("https://api.example.com/v1") with { AuthType = RestDestinationDispatcher.OAuthClientCredentials, TokenUrl = tokenUrl, ClientId = clientId };
-        var result = await new RestDestinationDispatcher(new TokenFactory(h), new Secrets()).SendAsync(Guid.NewGuid(), request);
+        var result = await new RestDestinationDispatcher(new TokenFactory(h), new Secrets(), Hosts).SendAsync(Guid.NewGuid(), request);
 
         Assert.False(result.Success);
         Assert.Empty(h.Calls);

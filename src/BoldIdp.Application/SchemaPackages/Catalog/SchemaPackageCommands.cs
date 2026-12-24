@@ -33,6 +33,9 @@ public sealed record SchemaPackageResult(SchemaPackageOutcome Outcome, SchemaPac
     public string? FromSchemaVersion { get; init; }
     public string? ToSchemaVersion { get; init; }
 
+    /// <summary>The schema as saved.</summary>
+    public SchemaDefinition? Schema { get; init; }
+
     public static SchemaPackageResult Ok(SchemaPackageDetailDto package) => new(SchemaPackageOutcome.Success, package, []);
     public static SchemaPackageResult Fail(SchemaPackageOutcome outcome, params string[] errors) => new(outcome, null, errors);
 }
@@ -136,8 +139,7 @@ public sealed record UpdateSchemaFieldRequest(
     IReadOnlyList<string>? Hints,
     int? DisplayOrder,
     string? DisplayName = null,
-    IReadOnlyList<FieldDefinition>? Children = null,
-    bool? Sensitive = null);
+    IReadOnlyList<FieldDefinition>? Children = null);
 
 public sealed record AddKeywordRequest(KeywordDefinition Keyword);
 public sealed record UpdateKeywordRequest(string? Term, double? Weight);
@@ -389,8 +391,7 @@ public sealed record UpdateSchemaFieldArtifactChange(string FieldId, UpdateSchem
             Request.DisplayName ?? (existing.DisplayName == SchemaFieldMetadata.DisplayNameFrom(existing.Name) ? null : existing.DisplayName),
             Request.Children ?? existing.Children,
             existing.ConfidenceThreshold,
-            existing.Id)
-        { Sensitive = Request.Sensitive ?? existing.Sensitive };
+            existing.Id);
 
         if (!string.Equals(existing.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)
             && fields.Where((_, i) => i != index).Any(x => string.Equals(x.Name, replacement.Name, StringComparison.OrdinalIgnoreCase)))
@@ -1076,7 +1077,7 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
         var classifier = new ClassifierDefinition(
             [new KeywordDefinition(name)], [], [], 0.5, [], LlmEscalationDefinition.Disabled,
             classificationFields: [new ClassificationFieldDefinition("DocumentNumber", true, ClassificationWeight.Medium)]);
-        var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], []);
+        var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], [], ReviewSettingsDefinition.ForNewSchema());
 
         package = package.WithSchema(BoldIdp.Application.SchemaPackages.SchemaFieldIds.Ensure(package.Schema));
         await _packages.AddAsync(package, ct);
@@ -1169,6 +1170,7 @@ public sealed class SaveArtifactCommandHandler : IRequestHandler<SaveArtifactCom
             SchemaName = existing.SchemaName,
             FromSchemaVersion = existing.SchemaVersion.Value,
             ToSchemaVersion = replacement.Package.SchemaVersion.Value,
+            Schema = replacement.Package.Schema,
         };
     }
 
@@ -1267,7 +1269,8 @@ public sealed class DuplicatePackageCommandHandler : IRequestHandler<DuplicatePa
                 // Tests name the schema they expect, so they follow the copy's new name (and its type, when that changed).
                 var tests = source.Tests.Select(t => PackageRules.DuplicateTest(t, name, source.DocumentType, documentType)).ToList();
                 var classifier = PackageRules.CustomClassifier(source.Classifier, source.DocumentType, name);
-                copy = new SchemaPackage(metadata, documentType, name, schema, classifier, source.Documentation, source.Mappings, tests, source.ValidationRules, source.TestAssetFiles, source.ReviewSettings);
+                copy = new SchemaPackage(metadata, documentType, name, schema, classifier, source.Documentation, source.Mappings, tests, source.ValidationRules, source.TestAssetFiles,
+                    ReviewSettingsDefinition.ForNewSchema(source.ReviewSettings));
             }
             catch (ArgumentException ex)
             {
@@ -1375,7 +1378,8 @@ public sealed class DuplicatePackageAdvancedCommandHandler : IRequestHandler<Dup
         SchemaPackage copy;
         try
         {
-            copy = new SchemaPackage(metadata, documentType, name, schema, classifier, documentation, mappings, tests, validationRules, testAssetFiles, request.Request.CopyValidation ? source.ReviewSettings : null);
+            copy = new SchemaPackage(metadata, documentType, name, schema, classifier, documentation, mappings, tests, validationRules, testAssetFiles,
+                ReviewSettingsDefinition.ForNewSchema(request.Request.CopyValidation ? source.ReviewSettings : null));
         }
         catch (ArgumentException ex)
         {

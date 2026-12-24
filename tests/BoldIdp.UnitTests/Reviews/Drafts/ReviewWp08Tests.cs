@@ -281,7 +281,7 @@ public sealed class ReviewWp08Tests
         Assert.False(v.Validate(ok with { Reason = new string('x', 101) }).IsValid);
         Assert.False(v.Validate(ok with { Reason = "" }).IsValid);
         Assert.False(v.Validate(ok with { Notes = new string('x', 2001) }).IsValid);
-        Assert.False(v.Validate(ok with { Notes = null }).IsValid);
+        Assert.True(v.Validate(ok with { Notes = null }).IsValid); // comments are optional: the reject dialog asks only for a reason
     }
 
     // ---------- T-08.5 rowVersion / drain / audit ----------

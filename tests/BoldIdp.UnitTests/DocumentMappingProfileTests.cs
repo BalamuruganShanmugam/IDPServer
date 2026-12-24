@@ -108,6 +108,16 @@ public sealed class DocumentMappingProfileTests
     }
 
     [Fact]
+    public void ToViewerMetadataDto_Should_Offer_View_And_Download_For_A_File_Held_Only_In_Storage()
+    {
+        var document = new DocumentContext { Id = Guid.NewGuid(), FileName = "Invoice.pdf", ContentType = "application/pdf", StoragePath = "documents/invoice.pdf" };
+
+        Assert.Contains("View", DocumentMappingProfile.ToViewerMetadataDto(document, canDownload: true).AvailableActions);
+        Assert.Contains("Download", DocumentMappingProfile.ToViewerMetadataDto(document, canDownload: true).AvailableActions);
+        Assert.DoesNotContain("Download", DocumentMappingProfile.ToViewerMetadataDto(document, canDownload: false).AvailableActions);
+    }
+
+    [Fact]
     public void ToViewerMetadataDto_Should_Map_Lifecycle_Content_And_Actions()
     {
         var document = new DocumentContext(Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), "Invoice.pdf", "application/pdf", 2048, "Portal", "Invoice", "user-2", "Invoice.pdf", 2, ProcessingStage.Completed)

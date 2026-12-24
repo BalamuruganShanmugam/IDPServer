@@ -65,6 +65,58 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     // never runs many OCR and extractor passes in parallel next to the upload worker.
     private readonly SemaphoreSlim _fullFallback = new(1, 1);
 
+    // Jobs using each document's file bytes right now. The in-memory repository hands every job the same document instance, so the bytes are
+    // only released when the last job using them ends.
+    private readonly Dictionary<Guid, int> _contentUsers = new();
+
+    private void HoldContent(Guid documentId)
+    {
+        lock (_contentUsers)
+        {
+            _contentUsers[documentId] = _contentUsers.GetValueOrDefault(documentId) + 1;
+        }
+    }
+
+    /// <summary>
+    /// Drops the file bytes once processing has ended, whatever the result. The original stays in file storage and is read from there again when
+    /// it is needed; without this the in-memory repository keeps every uploaded file for the life of the process.
+    /// </summary>
+    private void ReleaseContent(Document document, DocumentContext legacyDocument)
+    {
+        lock (_contentUsers)
+        {
+            var remaining = _contentUsers.GetValueOrDefault(document.Id) - 1;
+            if (remaining > 0)
+            {
+                _contentUsers[document.Id] = remaining;
+                return;
+            }
+
+            _contentUsers.Remove(document.Id);
+            if (!string.IsNullOrWhiteSpace(document.StoragePath) && !string.IsNullOrWhiteSpace(legacyDocument.StoragePath))
+            {
+                legacyDocument.ContentBytes = Array.Empty<byte>();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Loads the file for a run that reuses the saved extraction: rebuilding it places highlights from the PDF's text layer, and the document type
+    /// fallback reads the file. A file that cannot be read is logged and the run continues without it.
+    /// </summary>
+    private async Task EnsureContentAsync(Document document, DocumentContext legacyDocument, CancellationToken cancellationToken)
+    {
+        if (legacyDocument.ContentBytes is { Length: > 0 } || string.IsNullOrWhiteSpace(document.StoragePath)) return;
+        try
+        {
+            legacyDocument.ContentBytes = await ReadStorageBytesAsync(document.StoragePath, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "The file of DocumentId={DocumentId} could not be read; the saved extraction is reused without it.", document.Id);
+        }
+    }
+
     // A failed registry read keeps the previous snapshot of packages; it never fails the document.
     private async Task RefreshPackagesAsync(CancellationToken cancellationToken)
     {
@@ -204,17 +256,23 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         BoldIdp.SharedKernel.CorrelationContext.Current = string.IsNullOrWhiteSpace(legacyDocument.CorrelationId) ? Guid.NewGuid().ToString("N") : legacyDocument.CorrelationId;
         legacyDocument.TenantId = BoldIdp.Application.TenantGuard.EnsureTenant(legacyDocument.TenantId);
 
+        HoldContent(document.Id);
         try
         {
             await ProcessDocumentAsync(document, job, legacyDocument, cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            throw;
+            throw; // the server is stopping; the job is picked up again
         }
         catch (Exception ex)
         {
+            // Includes a cancellation the server did not ask for, such as a call that timed out: the document must not stay in Processing.
             await MarkFailedAsync(document, job, legacyDocument, ex, cancellationToken);
+        }
+        finally
+        {
+            ReleaseContent(document, legacyDocument);
         }
     }
 
@@ -398,9 +456,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         BoldIdp.SharedKernel.CorrelationContext.Current = string.IsNullOrWhiteSpace(legacyDocument.CorrelationId) ? Guid.NewGuid().ToString("N") : legacyDocument.CorrelationId;
         legacyDocument.TenantId = BoldIdp.Application.TenantGuard.EnsureTenant(legacyDocument.TenantId);
 
+        HoldContent(document.Id);
         try
         {
-            var replayed = string.IsNullOrWhiteSpace(legacyDocument.SchemaName) ? null : await TryReplaySavedExtractionAsync(legacyDocument, cancellationToken);
+            var replayed = string.IsNullOrWhiteSpace(legacyDocument.SchemaName) ? null : await TryReplaySavedExtractionAsync(document, legacyDocument, cancellationToken);
             if (replayed is null)
             {
                 _logger.LogInformation("Re-match of DocumentId={DocumentId} cannot reuse the saved extraction; processing it in full.", document.Id);
@@ -426,13 +485,18 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             await MatchSaveAndReviewAsync(document, job, legacyDocument, replayed.Normalized, cancellationToken);
             _logger.LogInformation("Re-match completed for JobId={JobId} DocumentId={DocumentId}", job.JobId, document.Id);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            throw;
+            throw; // the server is stopping; the job is picked up again
         }
         catch (Exception ex)
         {
+            // Includes a cancellation the server did not ask for, such as a call that timed out: the document must not stay in Processing.
             await MarkFailedAsync(document, job, legacyDocument, ex, cancellationToken);
+        }
+        finally
+        {
+            ReleaseContent(document, legacyDocument);
         }
     }
 
@@ -440,6 +504,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     {
         // Read before the first state update, which moves the job's stage on.
         var reclassify = string.Equals(job.CurrentStage, ManualReprocess.ReclassifyStage, StringComparison.Ordinal);
+        // ST-SCHSEL 10: a re-match that must run in full keeps the schema a person picked.
+        var picked = IsRematch(job) && legacyDocument.ClassificationResult is { SchemaReview: SchemaReviewReason.PickedByPerson } pick ? pick : null;
         _logger.LogInformation(
             "Processing started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
             job.JobId,
@@ -452,7 +518,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
         // A manual reprocess (default) classifies again from the saved extraction: no OCR, no extractor run. It falls back to the full
         // pipeline when the saved extraction cannot be reused (none yet, or a fallback result).
-        var replayed = reclassify ? await TryReplaySavedExtractionAsync(legacyDocument, cancellationToken) : null;
+        var replayed = reclassify ? await TryReplaySavedExtractionAsync(document, legacyDocument, cancellationToken) : null;
         if (replayed is not null)
         {
             legacyDocument.ExtractionResult = replayed;
@@ -482,14 +548,14 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         {
             // FR-7D.10: classify against the current enabled packages, custom ones included.
             await RefreshPackagesAsync(cancellationToken);
-            var classification = _classificationEngine.Classify(normalized);
-            if (_smartFallback is not null && string.Equals(classification.DocumentType, "Unknown", StringComparison.OrdinalIgnoreCase))
+            var classification = picked ?? _classificationEngine.Classify(normalized);
+            if (picked is null && _smartFallback is not null && string.Equals(classification.DocumentType, "Unknown", StringComparison.OrdinalIgnoreCase))
             {
                 classification = TrySmartFallback(legacyDocument) ?? classification;
             }
 
             // AI (requirements FR-3): only when the rules are unsure. Its answer may replace the type; a failure keeps the rules' type.
-            if (await RunAiClassificationAsync(document, legacyDocument, classification, normalized, cancellationToken) is { } ai)
+            if (picked is null && await RunAiClassificationAsync(document, legacyDocument, classification, normalized, cancellationToken) is { } ai)
             {
                 classification = ai.Result;
                 forceReview = ai.ForceReview;
@@ -527,7 +593,9 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             {
                 ["documentType"] = legacyDocument.DocumentType ?? string.Empty,
                 ["classificationConfidence"] = (legacyDocument.ClassificationConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                ["classificationSource"] = legacyDocument.ClassificationSource ?? string.Empty
+                ["classificationSource"] = legacyDocument.ClassificationSource ?? string.Empty,
+                ["schemaReview"] = classified.SchemaReview?.ToString() ?? string.Empty,
+                ["schemaScores"] = string.Join("; ", (classified.SchemaCandidates ?? []).Select(c => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{c.SchemaName} {c.Score:0.00}")))
             });
         }
 
@@ -597,8 +665,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         // so the pipeline never assigns Ready (the status stays in the enum for existing data).
         // Phase 1 auto approval (S-012): mandatory fields all have values at or above their thresholds -> Completed without a review.
         // A document no schema recognised (type Unknown, the Document Classifier fallback) is never auto approved: it goes to review.
-        var autoApproval = AutoApprovalEvaluator.Evaluate(legacyDocument.ClassificationResult?.DocumentType, package,
-            (legacyDocument.ExtractionResult?.DetailedFields ?? []).Select(f => (f.Name, (string?)f.Value, f.Confidence)));
+        var autoApproval = AutoApprovalEvaluator.Evaluate(legacyDocument.ClassificationResult, package,
+            legacyDocument.ExtractionResult?.DetailedFields ?? []);
         // FR-3, FR-5: when AI was needed but failed (or was unsure of the type), the rules' result is kept and a person reviews it.
         if (autoApproval.AutoApprove && !forceReview && aiOutcome?.Status != BoldIdp.Application.Ai.AiExtractionStatus.Failed)
         {
@@ -811,7 +879,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         if (DocumentContentCheck.FailureReason(legacyDocument) is { } noContent)
         {
             _logger.LogWarning("No meaningful content in DocumentId={DocumentId} FileName={FileName}: {Reason}", document.Id, document.FileName, noContent);
-            throw new DocumentContentEmptyException(noContent);
+            throw new DocumentFileFailureException(DocumentFailureReasons.NoExtractableContent, noContent);
         }
         if (DocumentFileInspector.FindEmptyContent(legacyDocument) is { } empty)
         {
@@ -820,11 +888,13 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     }
 
     /// <summary>The saved extraction rebuilt as the extractor produced it (no OCR, no extractor run), or null when it cannot be reused.</summary>
-    private async Task<ExtractionResult?> TryReplaySavedExtractionAsync(DocumentContext legacyDocument, CancellationToken cancellationToken)
+    private async Task<ExtractionResult?> TryReplaySavedExtractionAsync(Document document, DocumentContext legacyDocument, CancellationToken cancellationToken)
     {
         if (_replay is null) return null;
         var saved = await _extractionStorageService.GetExtractionByDocumentIdAsync(legacyDocument.Id, cancellationToken);
-        return saved is null ? null : _replay.Replay(legacyDocument, saved);
+        if (saved is null) return null;
+        await EnsureContentAsync(document, legacyDocument, cancellationToken);
+        return _replay.Replay(legacyDocument, saved);
     }
 
     // IDP-EX-003: the processor tells a real extraction from a fallback or an empty one and records it. The document still goes to review

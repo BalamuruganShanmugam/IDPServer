@@ -17,13 +17,16 @@ public sealed class ExportRetryApiTests : IClassFixture<WebApplicationFactory<Pr
     private async Task<ExportJob> SeedAsync(bool permanent)
     {
         var now = DateTimeOffset.UtcNow;
+        // The export belongs to a document that exists: a retry for a deleted document is refused.
+        var doc = new BoldIdp.Domain.DocumentContext { Id = Guid.NewGuid(), OriginalFileName = "inv.pdf", Status = BoldIdp.Domain.DocumentStatus.Completed };
+        await _factory.Services.GetRequiredService<BoldIdp.Domain.IDocumentRepository>().UpsertAsync(doc);
         var job = permanent
-            ? ExportJob.CreateFailedPermanent(Guid.NewGuid(), "s", "m", "1", "d", "corr", "ConnectorFailure", "u", now)
-            : ExportJob.CreatePending(Guid.NewGuid(), "s", "m", "1", "d", "corr", "{}", "h", "u", now);
+            ? ExportJob.CreateFailedPermanent(doc.Id, "s", "m", "1", "d", "corr", "ConnectorFailure", "u", now)
+            : ExportJob.CreatePending(doc.Id, "s", "m", "1", "d", "corr", "{}", "h", "u", now);
         if (permanent)
         {
             // A real FailedPermanent job has a snapshot; use the pending factory path then fail it through the state machine.
-            job = ExportJob.CreatePending(Guid.NewGuid(), "s", "m", "1", "d", "corr", "{}", "h", "u", now);
+            job = ExportJob.CreatePending(doc.Id, "s", "m", "1", "d", "corr", "{}", "h", "u", now);
             job.Queue(now);
             for (var i = 0; i < ExportJob.MaximumAttempts; i++)
             {
@@ -55,6 +58,16 @@ public sealed class ExportRetryApiTests : IClassFixture<WebApplicationFactory<Pr
         var data = body.TryGetProperty("data", out var d) ? d : body;
         Assert.Equal("Queued", data.GetProperty("status").GetString());
         Assert.Equal(4, data.GetProperty("attempt").GetInt32());
+    }
+
+    [Fact]
+    public async Task Retry_For_A_Deleted_Document_Is_409_And_Says_Why()
+    {
+        var job = await SeedAsync(permanent: true);
+        await _factory.Services.GetRequiredService<BoldIdp.Domain.IDocumentRepository>().DeleteAsync(job.DocumentId);
+        var response = await PostAsync(job.Id, "Review.Manage");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("document was deleted", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

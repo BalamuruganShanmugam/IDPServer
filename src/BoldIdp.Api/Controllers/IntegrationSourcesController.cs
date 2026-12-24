@@ -10,7 +10,7 @@ namespace BoldIdp.Api.Controllers;
 /// Integration Sources API — manage where documents come FROM
 /// </summary>
 [ApiController]
-[Microsoft.AspNetCore.Authorization.Authorize]
+[Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Read)]
 [Route("api/v1/integrations/sources")]
 public sealed class IntegrationSourcesController : ControllerBase
 {
@@ -195,7 +195,9 @@ public sealed class IntegrationSourcesController : ControllerBase
                 return BadRequest(validationError);
             }
 
-            source.ConfigurationJson = request.ConfigurationJson;
+            var (kept, again) = BoldIdp.Application.Integrations.SavedSecrets.Keep(request.ConfigurationJson, source.ConfigurationJson, request.SecretsEnteredAgain);
+            if (again is not null) return BadRequest(new { error = again });
+            source.ConfigurationJson = kept;
         }
 
         if (!string.IsNullOrWhiteSpace(request.CredentialPath))
@@ -270,7 +272,8 @@ public sealed class IntegrationSourcesController : ControllerBase
 
         if (source.SourceType == IntegrationSourceType.Email)
         {
-            var configJson = string.IsNullOrWhiteSpace(request?.OverrideConfigurationJson) ? source.ConfigurationJson : request.OverrideConfigurationJson;
+            var (configJson, again) = string.IsNullOrWhiteSpace(request?.OverrideConfigurationJson) ? (source.ConfigurationJson, null) : BoldIdp.Application.Integrations.SavedSecrets.Keep(request.OverrideConfigurationJson, source.ConfigurationJson);
+            if (again is not null) return BadRequest(new { error = again });
             var credentialPath = string.IsNullOrWhiteSpace(request?.OverrideCredentialPath) ? source.CredentialPath : request.OverrideCredentialPath;
             var emailConfig = EmailSourceConfig.TryParse(configJson);
             if (emailConfig is null)
@@ -391,6 +394,7 @@ public sealed class IntegrationSourcesController : ControllerBase
 
     private static IntegrationSourceResponse MapToResponse(IntegrationSource source)
     {
+        var (configurationJson, savedSecrets) = BoldIdp.Application.Integrations.SavedSecrets.Hide(source.ConfigurationJson);
         return new IntegrationSourceResponse
         {
             Id = source.Id,
@@ -399,7 +403,8 @@ public sealed class IntegrationSourcesController : ControllerBase
             Status = source.Status.ToString(),
             AuthMethod = source.AuthMethod.ToString(),
             CredentialRef = source.CredentialRef.ToString(),
-            ConfigurationJson = source.ConfigurationJson,
+            ConfigurationJson = configurationJson,
+            SavedSecrets = savedSecrets,
             LastTestResult = source.LastTestResult.ToString(),
             LastTestedAtUtc = source.LastTestedAtUtc,
             LastSyncAtUtc = source.LastSyncAtUtc,

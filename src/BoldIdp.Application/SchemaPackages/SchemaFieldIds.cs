@@ -41,7 +41,7 @@ public static class SchemaFieldIds
             }
 
             changed = true;
-            result.Add(new FieldDefinition(field.Name, field.DataType, field.Required, field.Hints, field.DisplayOrder, field.DisplayName, children, field.ConfidenceThreshold, id) { Sensitive = field.Sensitive });
+            result.Add(new FieldDefinition(field.Name, field.DataType, field.Required, field.Hints, field.DisplayOrder, field.DisplayName, children, field.ConfidenceThreshold, id));
         }
 
         return result;

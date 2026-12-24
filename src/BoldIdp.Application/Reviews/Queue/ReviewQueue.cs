@@ -13,7 +13,7 @@ using MediatR;
 namespace BoldIdp.Application.Reviews.Queue;
 
 /// <summary>
-/// Queue item (S-004R §2.1): the six core fields plus the identifier; assignee and lock owner are optional. No repository, processing or extracted-value fields.
+/// Queue item (S-004R §2.1): the six core fields plus the identifier; assignee and lock owner are optional. DocumentId lets a client open a document's review without a lookup per candidate. No repository, processing or extracted-value fields.
 /// The display names are null when the user store is not available or the user was deleted.
 /// </summary>
 public sealed record ReviewQueueItemDto(
@@ -30,7 +30,8 @@ public sealed record ReviewQueueItemDto(
     Guid? AssignedTo = null,
     Guid? LockedBy = null,
     string? AssignedToName = null,
-    string? LockedByName = null);
+    string? LockedByName = null,
+    Guid? DocumentId = null);
 
 public sealed record ReviewQueueResponse(IReadOnlyList<ReviewQueueItemDto> Items, int TotalCount, int Page, int PageSize, bool HasMore);
 
@@ -254,7 +255,7 @@ public sealed class GetReviewQueueQueryHandler : IRequestHandler<GetReviewQueueQ
 
     private static ReviewQueueItemDto ToItem(Review r, DateTime now) => new(
         r.Id, r.DocumentName, r.DocumentType, r.SchemaName, r.SchemaVersion, r.ReviewReason, r.IssueCount, r.OverallConfidence, r.ReviewStatus, r.UpdatedAt,
-        r.AssignedTo, r.Lock is { } l && !l.IsExpired(now) ? l.LockedBy : null);
+        r.AssignedTo, r.Lock is { } l && !l.IsExpired(now) ? l.LockedBy : null, DocumentId: r.DocumentId);
 }
 
 /// <summary>Filter semantics shared by the queue and the statistics (§2.9: counts equal queue totals).</summary>

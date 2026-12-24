@@ -20,14 +20,17 @@ public sealed class ReviewWorkflowController : ControllerBase
 {
     private readonly IMediator _mediator;
     private readonly IViewerContextResolver _viewerContextResolver;
+    private readonly IReviewPrincipalResolver _principal;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ReviewWorkflowController"/> class.
     /// </summary>
     /// <param name="mediator">The mediator used to dispatch review commands and queries.</param>
     /// <param name="viewerContextResolver">The viewer context resolver.</param>
-    public ReviewWorkflowController(IMediator mediator, IViewerContextResolver viewerContextResolver)
+    /// <param name="principal">The caller as the review API sees them, for the approval.</param>
+    public ReviewWorkflowController(IMediator mediator, IViewerContextResolver viewerContextResolver, IReviewPrincipalResolver principal)
     {
+        _principal = principal;
         _mediator = mediator;
         _viewerContextResolver = viewerContextResolver;
     }
@@ -116,20 +119,27 @@ public sealed class ReviewWorkflowController : ControllerBase
     }
 
     /// <summary>
-    /// Approves a document review.
+    /// Approves the document's open review, with every check of POST /reviews/{reviewId}/approve. Prefer that address.
     /// </summary>
     [HttpPost("approve")]
     [Authorize(Policy = ReviewPermissions.Work)]
     [ProducesResponseType(typeof(DocumentReviewDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(StatusCodes.Status423Locked)]
     public async Task<ActionResult<DocumentReviewDto>> Approve(
         [FromRoute] Guid documentId,
         [FromBody] ReviewApproveRequest request,
         CancellationToken cancellationToken)
     {
         var viewerContext = _viewerContextResolver.Resolve(User);
-        var response = await _mediator.Send(new ApproveDocumentReviewCommand(documentId, request.Comments, viewerContext.ViewerId, viewerContext.TenantId), cancellationToken);
+        var caller = _principal.Resolve(User);
+        var approval = new BoldIdp.Application.Reviews.Decisions.ApproveReviewCommand(caller.TenantId, caller.RequireUserId(), Guid.Empty, caller.Permissions.Contains(ReviewPermissions.Manage), null,
+            request.Comments, request.RowVersion, request.CorrelationId, request.OverrideReason, caller.Permissions.Contains(ReviewPermissions.Override), request.SessionId, request.LockGeneration);
+        var response = await _mediator.Send(new ApproveDocumentReviewCommand(documentId, request.Comments, viewerContext.ViewerId, viewerContext.TenantId, approval), cancellationToken);
 
         if (response.Forbidden)
         {

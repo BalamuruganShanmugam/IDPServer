@@ -163,7 +163,8 @@ public static class SchemaFieldMatcher
         {
             if (result.Paths[i] is not { } path) continue;
             var field = defined[path];
-            fields[i].Confidence = Score(fields[i].Confidence, MatchQuality(fields[i].Name, field, abbr), field.DataType, fields[i].Value);
+            // A matched field scores like one from a regular PDF: the rules' score, whatever the OCR per-word confidence was.
+            fields[i].Confidence = Score(RulesEngineScore, MatchQuality(fields[i].Name, field, abbr));
             fields[i].ConfidenceSource = "engine x schema match";
             fields[i].SourceLabel ??= fields[i].Name;
             fields[i].Name = path;
@@ -246,29 +247,14 @@ public static class SchemaFieldMatcher
 
     /// <summary>
     /// The engine reports little more than 0 or 0.9, so a matched field's confidence is the engine score (0.5 when it gave none)
-    /// times how closely the label matched, times 0.7 when the value does not read as the field's type.
+    /// times how closely the label matched. The value's data type does not affect it.
     /// </summary>
-    public static decimal Score(decimal engine, decimal matchQuality, FieldDataType type, string? value)
+    public const decimal RulesEngineScore = 1.0m;
+
+    public static decimal Score(decimal engine, decimal matchQuality)
     {
         var score = (engine > 0m ? engine : 0.5m) * matchQuality;
-        if (!ReadsAs(type, value)) score *= 0.7m;
         return Math.Round(Math.Clamp(score, 0m, 1m), 2);
-    }
-
-    private static bool ReadsAs(FieldDataType type, string? value)
-    {
-        var text = (value ?? string.Empty).Trim();
-        if (text.Length == 0) return true;
-        var money = System.Globalization.NumberStyles.Currency | System.Globalization.NumberStyles.AllowThousands;
-        var culture = System.Globalization.CultureInfo.InvariantCulture;
-        return type switch
-        {
-            FieldDataType.Number or FieldDataType.Decimal => decimal.TryParse(text, money, culture, out _),
-            FieldDataType.Integer => decimal.TryParse(text, money, culture, out var n) && n == decimal.Truncate(n),
-            FieldDataType.Date => DateTime.TryParse(text, culture, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out _),
-            FieldDataType.Boolean => bool.TryParse(text, out _) || text.ToLowerInvariant() is "yes" or "no" or "y" or "n" or "1" or "0",
-            _ => true,
-        };
     }
 
     private static void Flatten(IReadOnlyList<FieldDefinition> fields, string? parent, Dictionary<string, FieldDefinition> defined)

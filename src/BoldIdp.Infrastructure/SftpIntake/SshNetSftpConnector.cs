@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using BoldIdp.Application.Integrations;
 using BoldIdp.Application.SftpIntake;
 using BoldIdp.Domain.SftpIntake;
 using Renci.SshNet;
@@ -15,10 +16,39 @@ namespace BoldIdp.Infrastructure.SftpIntake;
 /// </summary>
 public sealed class SshNetSftpConnector : ISftpConnector
 {
+    private readonly SftpHostPolicy _hosts;
+
+    public SshNetSftpConnector(SftpHostPolicy hosts) => _hosts = hosts;
+
     private static readonly string[] WeakKeyExchange = { "diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1" };
     private static readonly string[] WeakHostKeys = { "ssh-rsa", "ssh-rsa-cert-v01@openssh.com", "ssh-dss" };
 
     public async Task<ISftpSession> ConnectAsync(SftpConnectionRequest request, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<System.Net.IPAddress> addresses;
+        try
+        {
+            addresses = await _hosts.ResolveAsync(request.Host, request.Port, cancellationToken);
+        }
+        catch (Exception ex) when (ex is SftpHostNotAllowedException or SocketException)
+        {
+            throw Map(ex, null);
+        }
+
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                return await ConnectAsync(request, addresses[i], cancellationToken);
+            }
+            catch (SftpConnectorException ex) when (ex.InnerException is SocketException && i + 1 < addresses.Count)
+            {
+                // this address does not answer; the name has another one
+            }
+        }
+    }
+
+    private static async Task<ISftpSession> ConnectAsync(SftpConnectionRequest request, System.Net.IPAddress address, CancellationToken cancellationToken)
     {
         PrivateKeyFile? keyFile = null;
         var methods = new List<AuthenticationMethod>();
@@ -47,7 +77,7 @@ public sealed class SshNetSftpConnector : ISftpConnector
             throw new SftpConnectorException(SftpErrorCode.AuthFailed, "Authentication failed. No credentials are saved for this source.");
         }
 
-        var info = new ConnectionInfo(request.Host, request.Port, request.Username, methods.ToArray()) { Timeout = request.ConnectTimeout };
+        var info = new ConnectionInfo(address.ToString(), request.Port, request.Username, methods.ToArray()) { Timeout = request.ConnectTimeout };
         Harden(info);
         var client = new SftpClient(info) { OperationTimeout = request.OperationTimeout };
 
@@ -130,6 +160,7 @@ public sealed class SshNetSftpConnector : ISftpConnector
     internal static SftpConnectorException Map(Exception ex, SftpHostKey? presented) => ex switch
     {
         SftpConnectorException known => known,
+        SftpHostNotAllowedException => new SftpConnectorException(SftpErrorCode.HostNotAllowed, ex.Message, presented, ex),
         SshPassPhraseNullOrEmptyException => new SftpConnectorException(SftpErrorCode.AuthFailed, "Authentication failed. The private key needs its passphrase.", presented, ex),
         SshAuthenticationException => new SftpConnectorException(SftpErrorCode.AuthFailed, "Authentication failed. Check the user name and credentials.", presented, ex),
         SftpPermissionDeniedException => new SftpConnectorException(SftpErrorCode.PermissionDenied, "Permission denied.", presented, ex),

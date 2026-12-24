@@ -49,8 +49,27 @@ public sealed record DatabaseOperationResult(bool Success, string Message);
 /// <summary>A table in the destination's database schema, for picking it by name.</summary>
 public sealed record DatabaseTableSummary(string Name, bool Managed);
 
+/// <summary>
+/// The hold on a destination's tables while an export writes (shared) or columns are renamed (alone). <see cref="Problem"/> says why it
+/// was not given; then nothing may be written or renamed.
+/// </summary>
+public sealed class DestinationTablesHold(string? problem = null, Func<ValueTask>? release = null) : IAsyncDisposable
+{
+    public string? Problem { get; } = problem;
+
+    public ValueTask DisposeAsync() => release?.Invoke() ?? ValueTask.CompletedTask;
+}
+
 public interface IDatabaseDestinationDispatcher
 {
+    /// <summary>
+    /// Holds the tables of the destination's database schema until the result is disposed. Exports hold them together; a rename holds them
+    /// alone, so it waits for running exports and exports wait for it. The hold lives in the destination's own database, so it also works
+    /// between several servers. It waits at most <paramref name="wait"/>.
+    /// </summary>
+    Task<DestinationTablesHold> HoldTablesAsync(Guid tenantId, DatabaseTarget target, bool alone, TimeSpan wait, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new DestinationTablesHold());
+
     Task<DatabaseOperationResult> TestAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<DatabaseColumn>> DiscoverColumnsAsync(Guid tenantId, DatabaseTarget target, CancellationToken cancellationToken = default);

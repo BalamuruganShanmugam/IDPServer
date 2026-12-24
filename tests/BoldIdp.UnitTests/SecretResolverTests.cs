@@ -32,6 +32,15 @@ public sealed class SecretResolverTests
     }
 
     [Fact]
+    public async Task A_destination_uses_the_variables_of_the_organisation()
+    {
+        var variables = new BoldIdp.Infrastructure.Repositories.InMemoryEnvironmentVariableRepository();
+        await variables.CreateAsync(new EnvironmentVariable { Name = "ERP_TOKEN", TenantId = BoldIdp.Application.DefaultTenant.Id, EncryptedValue = Protector.Protect("s3cret") });
+
+        Assert.Equal("s3cret", await new SecretResolver(variables, Protector).ResolveSecretAsync(BoldIdp.Application.DefaultTenant.IntegrationsId, "env:ERP_TOKEN"));
+    }
+
+    [Fact]
     public async Task Missing_variable_throws_with_its_name()
     {
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Create(null).ResolveSecretAsync(Tenant, "env:ERP_TOKEN"));

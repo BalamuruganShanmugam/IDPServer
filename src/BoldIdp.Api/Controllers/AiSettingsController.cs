@@ -41,16 +41,6 @@ public sealed class AiSettingsController : ControllerBase
     public Task<ActionResult<AiConnectionTestResponse>> Test([FromBody] SaveAiSettingsRequest request, CancellationToken cancellationToken) =>
         Run(() => _settings.TestAsync(request, Actor(), cancellationToken));
 
-    /// <summary>
-    /// The provider's models for the model dropdown, for the values in the body (saved or not). A POST because the body may carry a key.
-    /// Failure is not an error: it returns one message and the admin types the model name instead.
-    /// </summary>
-    [HttpPost("settings/models", Name = "ListAiModels")]
-    [ProducesResponseType(typeof(AiModelListResult), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
-    public Task<ActionResult<AiModelListResult>> Models([FromBody] SaveAiSettingsRequest request, CancellationToken cancellationToken) =>
-        Run(() => _settings.ListModelsAsync(request, cancellationToken));
-
     /// <summary>Usage per day, provider and model. Default: the last 30 days.</summary>
     [HttpGet("usage", Name = "GetAiUsage")]
     [ProducesResponseType(typeof(IReadOnlyList<AiUsageDto>), StatusCodes.Status200OK)]

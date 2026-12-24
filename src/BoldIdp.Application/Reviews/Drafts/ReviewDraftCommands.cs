@@ -209,7 +209,11 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
             var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, cancellationToken);
             var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
             var rows = request.RowOperations is { Count: > 0 } ops ? ReviewRowEditor.Build(review.GetEffectiveFields(), package?.Schema, ops, now) : null;
-            review.SaveDraft(request.UserId, ReviewFieldChangeMapper.ToChanges(request.ModifiedFields), request.Notes, _locks.Options.Duration, now, request.CanManage, scope, rows, _locks.ClaimFor(request.SessionId, request.LockGeneration));
+            var changes = ReviewFieldChangeMapper.ToChanges(request.ModifiedFields);
+            var claim = _locks.ClaimFor(request.SessionId, request.LockGeneration);
+            review.EnsureCanWrite(request.UserId, now, requireInReview: false, "save a draft", request.CanManage, claim);
+            RefuseTextInNumberFields(review, package, changes);
+            review.SaveDraft(request.UserId, changes, request.Notes, _locks.Options.Duration, now, request.CanManage, scope, rows, claim);
             if (rows is not null)
             {
                 // Added and deleted cells change what the reviewer sees, so the stored counts are judged on the new set.
@@ -223,6 +227,18 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
                 review.Id, review.DocumentId, request.UserId, request.ModifiedFields?.Count ?? 0, review.IssueCount);
             return await ResponseAsync(review, now, cancellationToken);
         }, cancellationToken);
+
+    // Only the values of this save are checked, so a value the reviewer has not reached yet never blocks saving the others.
+    private static void RefuseTextInNumberFields(Review review, BoldIdp.Domain.SchemaPackages.SchemaPackage? package, IReadOnlyList<FieldChange> changes)
+    {
+        if (package is null || changes.Count == 0) return;
+        var values = changes.GroupBy(c => c.FieldId).ToDictionary(g => g.Key, g => g.Last().FieldValue);
+        // The whole form is placed, so a table cell without a number in its name is reported with its own row.
+        var fields = review.GetEffectiveFields();
+        var problems = ReviewNumberCheck.Problems(package.Schema, fields.Select(f => (f.FieldName, (string?)(values.GetValueOrDefault(f.Id) ?? f.FieldValue))).ToList())
+            .Where(p => values.ContainsKey(fields[p.Index].Id)).ToList();
+        if (problems.Count > 0) throw ReviewNumberCheck.Refusal(problems);
+    }
 
     private async Task<SaveReviewDraftResponse> ResponseAsync(Review review, DateTime savedAt, CancellationToken cancellationToken) =>
         new(review.Id, review.ReviewStatus, ReviewSummaryDto.From(review.GetSummary()), DateTime.SpecifyKind(savedAt, DateTimeKind.Utc), ReviewRowVersion.Encode(review.RowVersion),

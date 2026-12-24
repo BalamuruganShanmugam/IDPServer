@@ -18,7 +18,7 @@ public sealed class AuthServiceTests
     private readonly InMemoryAuthSessionStore _sessions = new();
     private readonly InMemoryAdminAuditEventRepository _events = new();
     private readonly SecureTokenService _tokens = new();
-    private readonly Pbkdf2PasswordHasher _hasher = new(Options.Create(new IdentitySettings { PasswordIterations = 1_000 }));
+    private readonly Pbkdf2PasswordHasher _hasher = new(1_000);
     private readonly AuthService _auth;
 
     public AuthServiceTests()
@@ -26,7 +26,7 @@ public sealed class AuthServiceTests
         var tenant = new DefaultTenantProvider();
         var audit = new AdminAuditLog(_events, tenant, _clock, NullLogger<AdminAuditLog>.Instance);
         _auth = new AuthService(_users, _sessions, _hasher, _tokens, audit, new UserMutationGate(), tenant,
-            Options.Create(new IdentitySettings()), _clock, NullLogger<AuthService>.Instance);
+            _clock, NullLogger<AuthService>.Instance);
     }
 
     private async Task<TenantUser> SeedActiveAsync(string email = "asha@contoso.example", params UserRole[] roles)

@@ -146,8 +146,18 @@ public sealed class ReviewQueueTests
         var names = typeof(ReviewQueueItemDto).GetProperties().Select(p => p.Name).OrderBy(n => n).ToArray();
         Assert.Equal(new[]
         {
-            "AssignedTo", "AssignedToName", "Confidence", "DocumentName", "DocumentType", "IssueCount", "LockedBy", "LockedByName", "ReviewId", "ReviewReason", "ReviewStatus", "SchemaName", "SchemaVersion", "UpdatedAt"
+            "AssignedTo", "AssignedToName", "Confidence", "DocumentId", "DocumentName", "DocumentType", "IssueCount", "LockedBy", "LockedByName", "ReviewId", "ReviewReason", "ReviewStatus", "SchemaName", "SchemaVersion", "UpdatedAt"
         }, names);
+    }
+
+    [Fact]
+    public async Task Queue_item_carries_the_document_id_so_same_named_documents_are_told_apart()
+    {
+        var first = await Add("invoice.pdf", new[] { ReviewReason.LowConfidence });
+        var second = await Add("invoice.pdf", new[] { ReviewReason.LowConfidence });
+        var items = (await Run(q => q with { Search = "invoice.pdf" })).Items;
+        Assert.Equal(first.DocumentId, items.Single(i => i.ReviewId == first.Id).DocumentId);
+        Assert.Equal(second.DocumentId, items.Single(i => i.ReviewId == second.Id).DocumentId);
     }
 
     [Fact]

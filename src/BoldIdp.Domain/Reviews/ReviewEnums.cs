@@ -67,6 +67,9 @@ public enum ReviewFailureKind
 /// </summary>
 public sealed record UnresolvedRequiredField(string FieldName, bool HasValue, bool Required = true);
 
+/// <summary>A value that its field does not accept, with the text to show.</summary>
+public sealed record InvalidFieldValue(string FieldName, string Message);
+
 /// <summary>A schema rule that a review's final values break. <paramref name="Severity"/> is "error", "warning" or "info".</summary>
 public sealed record ApprovalRuleIssue(string FieldName, string RuleId, string Code, string Severity, string Message);
 
@@ -76,7 +79,7 @@ public sealed record ApprovalOverride(string Reason);
 public sealed class ReviewDomainException : BoldIdp.SharedKernel.BoldIdpException
 {
     public ReviewDomainException(ReviewFailureKind kind, string message, Guid? lockedBy = null, DateTime? lockExpiresAt = null, IReadOnlyList<UnresolvedRequiredField>? unresolvedFields = null,
-        IReadOnlyList<ApprovalRuleIssue>? ruleIssues = null, string? lockReason = null)
+        IReadOnlyList<ApprovalRuleIssue>? ruleIssues = null, string? lockReason = null, IReadOnlyList<InvalidFieldValue>? invalidFields = null)
         : base(message)
     {
         LockReason = lockReason;
@@ -84,11 +87,15 @@ public sealed class ReviewDomainException : BoldIdp.SharedKernel.BoldIdpExceptio
         LockedBy = lockedBy;
         LockExpiresAt = lockExpiresAt;
         UnresolvedFields = unresolvedFields ?? Array.Empty<UnresolvedRequiredField>();
+        InvalidFields = invalidFields ?? Array.Empty<InvalidFieldValue>();
         RuleIssues = ruleIssues ?? Array.Empty<ApprovalRuleIssue>();
     }
 
     /// <summary>Per-field detail when approval is refused because required fields are unresolved (S-004R §2.5).</summary>
     public IReadOnlyList<UnresolvedRequiredField> UnresolvedFields { get; }
+
+    /// <summary>Values that their fields do not accept, such as text in a number field; empty otherwise.</summary>
+    public IReadOnlyList<InvalidFieldValue> InvalidFields { get; }
 
     /// <summary>Error-severity rule violations that refuse approval; empty otherwise.</summary>
     public IReadOnlyList<ApprovalRuleIssue> RuleIssues { get; }

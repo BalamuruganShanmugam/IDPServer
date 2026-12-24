@@ -110,12 +110,45 @@ public sealed class SchemaFieldMatcherTests
         Assert.Equal((decimal)expected, SchemaFieldMatcher.MatchQuality(label, (FieldDefinition)Schema.Fields[0]));
 
     [Theory]
-    [InlineData(0.9, 1.00, FieldDataType.String, "INV-1", 0.9)]
-    [InlineData(0.9, 0.85, FieldDataType.String, "INV-1", 0.76)]
-    [InlineData(0.9, 1.00, FieldDataType.Decimal, "abc", 0.63)]
-    [InlineData(0.0, 1.00, FieldDataType.Date, "2024-05-01", 0.5)]
-    public void Confidence_Is_Engine_Score_Times_Match_Quality(double engine, double quality, FieldDataType type, string value, double expected) =>
-        Assert.Equal((decimal)expected, SchemaFieldMatcher.Score((decimal)engine, (decimal)quality, type, value));
+    [InlineData(0.9, 1.00, 0.9)]
+    [InlineData(0.9, 0.85, 0.76)]
+    [InlineData(0.0, 1.00, 0.5)]
+    public void Confidence_Is_Engine_Score_Times_Match_Quality(double engine, double quality, double expected) =>
+        Assert.Equal((decimal)expected, SchemaFieldMatcher.Score((decimal)engine, (decimal)quality));
+
+    [Theory]
+    [InlineData(0.2)]
+    [InlineData(0.0)]
+    [InlineData(0.5)]
+    public void Apply_Scores_An_Ocr_Field_Like_A_Regular_Pdf_Field(double ocr)
+    {
+        var fields = new List<ExtractedField> { new() { Name = "InvoiceNumber", Value = "A1", Confidence = (decimal)ocr } };
+        SchemaFieldMatcher.Apply(fields, Schema);
+        Assert.Equal(1m, fields[0].Confidence);
+    }
+
+    [Fact]
+    public void Apply_Does_Not_Lower_A_Regular_Pdf_Score()
+    {
+        var fields = new List<ExtractedField> { new() { Name = "InvoiceNumber", Value = "A1", Confidence = 1m } };
+        SchemaFieldMatcher.Apply(fields, Schema);
+        Assert.Equal(1m, fields[0].Confidence);
+    }
+
+    [Theory]
+    [InlineData(FieldDataType.Decimal, "abc")]
+    [InlineData(FieldDataType.Number, "abc")]
+    [InlineData(FieldDataType.Integer, "1.5")]
+    [InlineData(FieldDataType.Date, "not a date")]
+    [InlineData(FieldDataType.Boolean, "maybe")]
+    [InlineData(FieldDataType.String, "INV-1")]
+    public void Type_Mismatch_Does_Not_Lower_Confidence(FieldDataType type, string value)
+    {
+        var schema = new SchemaDefinition("Test", "Test", [new FieldDefinition("Value", type, false, null, 1)]);
+        var fields = new List<ExtractedField> { new() { Name = "Value", Value = value, Confidence = 0.9m } };
+        SchemaFieldMatcher.Apply(fields, schema);
+        Assert.Equal(1m, fields[0].Confidence);
+    }
 
     [Fact]
     public void Apply_Scores_A_Keyword_Match_Lower_Than_A_Name_Match()
@@ -126,8 +159,8 @@ public sealed class SchemaFieldMatcherTests
             new() { Name = "Inv #", Value = "A2", Confidence = 0.9m },
         };
         SchemaFieldMatcher.Apply(fields, Schema);
-        Assert.Equal(0.9m, fields[0].Confidence);
-        Assert.Equal(0.81m, fields[1].Confidence);
+        Assert.Equal(1m, fields[0].Confidence);
+        Assert.Equal(0.9m, fields[1].Confidence);
     }
 
     [Theory]

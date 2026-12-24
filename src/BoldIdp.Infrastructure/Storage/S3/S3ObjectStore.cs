@@ -121,18 +121,7 @@ public sealed class S3ObjectStore : IObjectStore, IDisposable
         return true;
     }
 
-    public async Task EnsureReadyAsync(CancellationToken cancellationToken = default)
-    {
-        if (!_options.CreateBucketIfMissing)
-        {
-            return;
-        }
-
-        if (!await AmazonS3Util.DoesS3BucketExistV2Async(_client, _options.BucketName))
-        {
-            await _client.PutBucketAsync(new PutBucketRequest { BucketName = _options.BucketName, UseClientRegion = true }, cancellationToken);
-        }
-    }
+    public Task EnsureReadyAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     public void Dispose() => _client.Dispose();
 }

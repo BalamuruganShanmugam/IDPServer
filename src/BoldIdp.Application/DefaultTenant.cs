@@ -6,6 +6,12 @@ namespace BoldIdp.Application;
 public static class DefaultTenant
 {
     public static readonly Guid Id = Guid.Parse("11111111-1111-1111-1111-111111111111");
+
+    /// <summary>The fixed ID that destinations, email sources and exports are stored under. They belong to the organisation <see cref="Id"/>.</summary>
+    public static readonly Guid IntegrationsId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+
+    /// <summary>Whose environment variables a stored record may use: the organisation's, also for records stored under <see cref="IntegrationsId"/>.</summary>
+    public static Guid VariablesOwner(Guid tenantId) => tenantId == IntegrationsId ? Id : tenantId;
 }
 
 // TEMPORARY

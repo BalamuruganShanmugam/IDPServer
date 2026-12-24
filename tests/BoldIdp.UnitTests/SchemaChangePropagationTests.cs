@@ -144,7 +144,7 @@ public sealed class SchemaChangePropagationTests
         JsonNode.Parse(JsonNode.Parse(config)!["fieldMappings"]!.GetValue<string>())![schema]!.AsObject();
 
     [Fact]
-    public void Rest_keeps_sending_a_renamed_field_under_its_old_name_and_drops_rules_of_removed_fields()
+    public void Rest_sends_a_renamed_field_under_its_new_name_keeps_chosen_names_and_drops_rules_of_removed_fields()
     {
         var config = """{"url":"https://x","fieldMappings":"{\"Invoice\":{\"Vendor\":{\"exclude\":true},\"LineItems.Amount\":{\"name\":\"amt\"}}}"}""";
         var result = DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.RESTWebhook, config, "invoice",
@@ -152,25 +152,35 @@ public sealed class SchemaChangePropagationTests
 
         Assert.True(result.Changed);
         var rules = RulesOf(result.ConfigJson);
-        Assert.Equal("InvoiceNumber", rules["InvoiceNo"]!["name"]!.GetValue<string>());
+        // Work item 0001: no old name is added; a name a person chose moves with the field.
+        Assert.Null(rules["InvoiceNo"]);
         Assert.Equal("amt", rules["Lines.Amount"]!["name"]!.GetValue<string>());
-        Assert.Equal("LineItems", rules["Lines"]!["name"]!.GetValue<string>());
+        Assert.Null(rules["Lines"]);
         Assert.Null(rules["Vendor"]);
         Assert.Equal("https://x", JsonNode.Parse(result.ConfigJson)!["url"]!.GetValue<string>());
-        Assert.Contains("InvoiceNumber renamed to InvoiceNo; still sent as \"InvoiceNumber\".", result.Notes);
+        Assert.Contains("InvoiceNumber renamed to InvoiceNo; new exports send it as \"InvoiceNo\".", result.Notes);
         Assert.Contains("Vendor is no longer sent.", result.Notes);
 
-        // The pinned name is what the payload carries after the rename.
+        // The new name is what the payload carries after the rename.
         var payload = new Dictionary<string, object?> { ["InvoiceNo"] = "A-1" };
-        Assert.Equal("A-1", PayloadFieldMapper.Apply(payload, PayloadFieldMapper.Resolve(DestinationOperationsService.ParseConfig(result.ConfigJson), "Invoice"))["InvoiceNumber"]);
+        Assert.Equal("A-1", PayloadFieldMapper.Apply(payload, PayloadFieldMapper.Resolve(DestinationOperationsService.ParseConfig(result.ConfigJson), "Invoice"))["InvoiceNo"]);
     }
 
     [Fact]
-    public void Sftp_without_any_mapping_gets_one_for_a_renamed_field()
+    public void Sftp_without_any_mapping_stays_without_one_when_a_field_is_renamed()
     {
         var result = DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.SFTP, """{"host":"h"}""", "Invoice", [Renamed("Total", "GrandTotal")]);
-        Assert.Equal("Total", RulesOf(result.ConfigJson)["GrandTotal"]!["name"]!.GetValue<string>());
+        Assert.False(result.Changed);
+        Assert.Contains("Total renamed to GrandTotal; new exports send it as \"GrandTotal\".", result.Notes);
         Assert.False(DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.SFTP, """{"host":"h"}""", "Invoice", [new SchemaFieldChange(SchemaFieldChangeKind.Added, "X")]).Changed);
+    }
+
+    [Fact]
+    public void An_old_name_added_by_an_earlier_version_stays()
+    {
+        var config = """{"fieldMappings":"{\"Invoice\":{\"InvoiceNo\":{\"name\":\"InvoiceNumber\"}}}"}""";
+        var result = DestinationSchemaReconciler.Reconcile(IntegrationDestinationType.RESTWebhook, config, "Invoice", [Renamed("InvoiceNo", "Number")]);
+        Assert.Equal("InvoiceNumber", RulesOf(result.ConfigJson)["Number"]!["name"]!.GetValue<string>());
     }
 
     // ---- Database ----------------------------------------------------------------------------------------------

@@ -6,7 +6,16 @@ using BoldIdp.Domain.SchemaPackages;
 namespace BoldIdp.Application.Ai;
 
 /// <summary>A value the LLM returned, found in the document: the document's own text, how well it matched, and where it is.</summary>
-public sealed record AiGrounded(string Value, decimal Score, AiTextEntry Entry, AiBox? Box);
+public sealed record AiGrounded(string Value, decimal Score, AiTextEntry Entry, AiBox? Box)
+{
+    /// <summary>Where the value starts in the text of <see cref="Entry"/>.</summary>
+    public int Start { get; init; }
+
+    /// <summary>For a value on several lines: the last line, and where the value ends in it.</summary>
+    public AiTextEntry? Last { get; init; }
+
+    public int? End { get; init; }
+}
 
 /// <summary>
 /// Grounding (requirements FR-4): an LLM value is used only if it is found in the document. Scores: exactly in the cited line or cell 1.00;
@@ -31,20 +40,22 @@ public static class AiGrounding
         var wanted = (value ?? string.Empty).Trim();
         if (wanted.Length == 0) return null;
 
-        var cited = sourceId is null ? null : entries.FirstOrDefault(e => string.Equals(e.Id, sourceId.Trim(), StringComparison.OrdinalIgnoreCase));
+        var cited = Cited(sourceId, entries);
+        // An ID given back as "[L12]" tells the place, but the score stays the lower one, so a person still checks the value.
+        var top = IsBare(sourceId) ? Exact : OtherLine;
         if (cited is not null)
         {
             var at = IndexOfToken(cited, wanted, used);
             if (at >= 0)
             {
                 used?.Add((cited.Id, at));
-                return new AiGrounded(wanted, Exact, cited, BoxOf(cited, at, wanted.Length));
+                return new AiGrounded(wanted, top, cited, BoxOf(cited, at, wanted.Length)) { Start = at };
             }
 
             if (LooseFind(cited.Text, wanted) is { } loose)
             {
                 var text = cited.Text.Substring(loose.Start, loose.Length);
-                return new AiGrounded(text, Loose, cited, BoxOf(cited, loose.Start, loose.Length));
+                return new AiGrounded(text, Math.Min(Loose, top), cited, BoxOf(cited, loose.Start, loose.Length)) { Start = loose.Start };
             }
         }
 
@@ -54,10 +65,19 @@ public static class AiGrounding
             var at = IndexOfToken(entry, wanted, used);
             if (at < 0) continue;
             used?.Add((entry.Id, at));
-            return new AiGrounded(wanted, OtherLine, entry, BoxOf(entry, at, wanted.Length));
+            return new AiGrounded(wanted, OtherLine, entry, BoxOf(entry, at, wanted.Length)) { Start = at };
         }
 
         return null;
+    }
+
+    internal static bool IsBare(string? sourceId) => sourceId?.TrimStart().StartsWith('[') != true;
+
+    /// <summary>The line or cell the AI named. It is shown as <c>[L12]</c>, so an ID given back with its brackets is the same ID.</summary>
+    internal static AiTextEntry? Cited(string? sourceId, IReadOnlyList<AiTextEntry> entries)
+    {
+        var id = sourceId?.Trim().TrimStart('[').TrimEnd(']').Trim();
+        return string.IsNullOrEmpty(id) ? null : entries.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 
     private static int IndexOfToken(AiTextEntry entry, string wanted, ISet<(string Id, int Start)>? used)

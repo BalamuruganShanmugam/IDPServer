@@ -54,7 +54,8 @@ public sealed record ReviewWorkspaceViewerDto(string DocumentUrl, string? Conten
 /// <summary>
 /// The extraction field shape (S-004R §1.2). Confidence is 0-100; IsModified is true once a reviewer changed the value.
 /// SchemaPath, RowIndex and Required place the field on the package schema (<see cref="ReviewFieldStructure"/>); they are null/false
-/// when the review has no enabled package or the field matches no schema field.
+/// when the review has no enabled package or the field matches no schema field. FilledByAi is true for a value that AI filled in, also after
+/// the reviewer confirmed it; a value the reviewer changed is the reviewer's.
 /// </summary>
 public sealed record ReviewWorkspaceFieldDto(
     Guid FieldId,
@@ -70,7 +71,8 @@ public sealed record ReviewWorkspaceFieldDto(
     string? SchemaPath = null,
     int? RowIndex = null,
     bool Required = false,
-    string? SourceLabel = null);
+    string? SourceLabel = null,
+    bool FilledByAi = false);
 
 /// <summary>A field that currently blocks approval. <c>Reason</c> is NoValue or NeedsReview.</summary>
 public sealed record ReviewApprovalBlockerDto(string FieldName, string Reason, bool Required);
@@ -95,7 +97,8 @@ public sealed record ReviewWorkspaceResponse(
     ReviewWorkspaceValidationDto? Validation = null,
     ReviewApprovalDto? Approval = null,
     IReadOnlyList<ReviewSchemaNodeDto>? Structure = null,
-    string? PackageVersion = null);
+    string? PackageVersion = null,
+    BoldIdp.Application.Reviews.Decisions.ReviewSchemaChoiceDto? SchemaChoice = null);
 
 /// <summary>A stored validation rule the field fails. Severity is error, warning or info.</summary>
 public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string RuleId, string Code, string Severity, string Message, string? SchemaPath = null, int? RowIndex = null, IReadOnlyList<string>? RelatedFields = null, string? Evaluation = null);
@@ -209,7 +212,9 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var review = await _guard.GetReviewAsync(request.TenantId, request.ReviewId, cancellationToken);
         var document = await _documents.GetAsync(review.DocumentId, cancellationToken);
         var now = DateTime.UtcNow;
-        var classification = _contexts is null ? null : (await _contexts.GetByIdAsync(review.DocumentId, cancellationToken))?.ClassificationConfidence;
+        var context = _contexts is null ? null : await _contexts.GetByIdAsync(review.DocumentId, cancellationToken);
+        var classification = context?.ClassificationConfidence;
+        var schemaChoice = review.IsTerminal ? null : await BoldIdp.Application.Reviews.Decisions.SchemaChoice.DescribeAsync(context, _packages, cancellationToken);
 
         var effective = review.GetEffectiveFields();
         var parsed = effective.Select(f => ParseLocation(f.LocationMetadata)).ToList();
@@ -220,10 +225,12 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var placements = package is null ? null : ReviewFieldStructure.Place(effective.Select(f => f.FieldName).ToList(), package.Schema);
         var scope = ReviewScope.Resolve(package, effective, review.OriginalFields);
         bool InScope(DocumentExtractionField f) => scope is null || scope.Visible.Contains(f.Id);
+        var aiValues = review.OriginalFields.Where(Review.IsAiValue).ToDictionary(f => f.Id, f => f.FieldValue);
         var fields = effective
             .Select((f, i) => (Field: f, Index: i))
             .Where(x => InScope(x.Field))
             .Select(x => ToField(x.Field, unit == ViewerCoordinates.Normalized && parsed[x.Index] is { } l ? ViewerCoordinates.Normalize(l) : parsed[x.Index], placements?[x.Index]))
+            .Select(f => f with { FilledByAi = aiValues.TryGetValue(f.FieldId, out var filled) && filled == f.FieldValue })
             .ToList();
         var summary = ReviewSummaryDto.From(ReviewSummaryCalculator.Calculate(effective.Where(InScope).ToList()));
 
@@ -251,12 +258,12 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
             classification is { } cc ? ConfidenceScale.ToPercent(cc) : null);
         dto = await WithAssignmentAsync(dto, review, request.TenantId, cancellationToken);
 
-        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, package is null ? effective : WithoutCandidates(effective, review.OriginalFields, package.Schema), await ReviewRuleCheck.OverriddenAsync(_audit, review, cancellationToken)), await BuildApprovalAsync(review, scope, cancellationToken),
-            package is null ? null : ReviewFieldStructure.Nodes(package.Schema), package?.PackageVersion.Value);
+        return new ReviewWorkspaceResponse(dto, summary, viewer, fields, BuildValidation(package, package is null ? effective : WithoutCandidates(effective, review.OriginalFields, package.Schema), await ReviewRuleCheck.OverriddenAsync(_audit, review, cancellationToken)), await BuildApprovalAsync(review, scope, schemaChoice?.MustPick == true, cancellationToken),
+            package is null ? null : ReviewFieldStructure.Nodes(package.Schema), package?.PackageVersion.Value, schemaChoice);
     }
 
     // Same inputs as the approve call: the schema's required fields plus the persisted draft. Terminal reviews have nothing left to approve.
-    private async Task<ReviewApprovalDto?> BuildApprovalAsync(Review review, BoldIdp.Domain.Reviews.ReviewFieldScope? scope, CancellationToken cancellationToken)
+    private async Task<ReviewApprovalDto?> BuildApprovalAsync(Review review, BoldIdp.Domain.Reviews.ReviewFieldScope? scope, bool mustPickSchema, CancellationToken cancellationToken)
     {
         if (review.IsTerminal)
         {
@@ -265,7 +272,8 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
 
         var schema = _schemas is null ? null : await _schemas.GetSchemaAsync(review.DocumentType, cancellationToken);
         var required = BoldIdp.Application.Reviews.Creation.RequiredFieldResolver.RequiredFields(schema).Select(f => f.Name).ToList();
-        return ReviewApprovalDto.From(review.GetApprovalBlockers(required, scope));
+        var approval = ReviewApprovalDto.From(review.GetApprovalBlockers(required, scope));
+        return mustPickSchema ? approval with { CanApprove = false } : approval;
     }
 
     // Re-evaluates the stored rules against the current (possibly edited) values, so fixing a field clears its issue.
@@ -289,6 +297,11 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var issues = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(package.ValidationRules, inputs, package.Schema)
             .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message, v.SchemaPath, v.RowIndex, v.RelatedFields))
             .ToList();
+        // Text in a number field, unless a number rule of the same cell already says so.
+        issues.AddRange(ReviewNumberCheck.Problems(package.Schema, inputs.Select(i => (i.FieldName, i.Value)).ToList())
+            .Where(p => !issues.Any(i => i.Code == "number" && i.RowIndex == p.RowIndex && string.Equals(i.SchemaPath, p.SchemaPath, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => new ReviewWorkspaceValidationIssueDto(p.FieldName, "type:number", "number", "error", p.Message, p.SchemaPath, p.RowIndex, null))
+            .ToList());
         // A rule that could not run (a field it reads is missing) is reported apart, never counted as a failure and never blocking.
         var notEvaluated = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.NotEvaluated(inputs, package.Schema)
             .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message, v.SchemaPath, v.RowIndex, v.RelatedFields, "notEvaluated"))

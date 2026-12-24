@@ -129,6 +129,18 @@ internal sealed class GlobalExceptionMiddleware
                 await context.Response.WriteAsync(JsonSerializer.Serialize(ApiResponse<string>.Failure("Lifecycle transition rejected.", ex.Message)));
             }
         }
+        catch (FluentValidation.ValidationException ex)
+        {
+            // The caller sent something the request validator refuses: say what, instead of answering with a server error.
+            if (!context.Response.HasStarted)
+            {
+                var messages = ex.Errors.Select(e => e.ErrorMessage).DefaultIfEmpty(ex.Message).Distinct(StringComparer.Ordinal).ToArray();
+                context.Response.Clear();
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync(JsonSerializer.Serialize(ApiResponse<string>.Failure(string.Join(" ", messages), messages), JsonSerializerOptions.Web));
+            }
+        }
         catch (BoldIdp.Application.Identity.OutOfScopeException)
         {
             // D-06: an object outside the caller's schema scope looks like one that does not exist.
@@ -138,6 +150,16 @@ internal sealed class GlobalExceptionMiddleware
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsync(JsonSerializer.Serialize(ApiResponse<string>.Failure("Not found.", "Not found.")));
+            }
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The browser closed or gave up on the request (page change, reload, client timeout); it is not a server fault.
+            _logger.LogInformation("Request {Path} was cancelled by the client", context.Request.Path);
+            if (!context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
             }
         }
         catch (Exception ex)

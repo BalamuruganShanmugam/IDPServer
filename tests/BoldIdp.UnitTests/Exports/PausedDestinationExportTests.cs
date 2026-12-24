@@ -162,4 +162,50 @@ public sealed class PausedDestinationExportTests
         var held = (await e.Jobs.GetAsync(job.Id))!;
         Assert.Equal((ExportStatus.Queued, 0), (held.Status, held.Attempts));
     }
+
+    [Fact]
+    public async Task An_auto_approved_document_waits_for_a_paused_destination_and_is_sent_once_when_resumed()
+    {
+        var e = new Env();
+        await e.SchemaAsync();
+        await e.RestDestinationAsync(enabled: true);
+        var paused = await e.RestDestinationAsync(enabled: false);
+        var documentId = Guid.NewGuid();
+        await e.Docs.UpsertAsync(new DocumentContext { Id = documentId, SchemaName = "Invoice Processing" });
+
+        await e.Handler.HandleAutoApprovedAsync(documentId);
+        Assert.Equal(2, (await e.Jobs.GetByDocumentAsync(documentId)).Count);
+
+        await e.Scheduler.RunOnceAsync();
+        Assert.Equal(1, e.Rest.Sent);
+        Assert.Equal(ExportStatus.Pending, (await e.Jobs.GetByDocumentAsync(documentId)).Single(j => j.DestinationId == paused.Id.ToString()).Status);
+
+        paused.IsEnabled = true;
+        await e.Destinations.UpdateAsync(paused);
+        await e.Handler.HandleAutoApprovedAsync(documentId); // a repeated event adds nothing
+        await e.Scheduler.RunOnceAsync();
+        await e.Scheduler.RunOnceAsync();
+        Assert.Equal(2, e.Rest.Sent);
+        Assert.All(await e.Jobs.GetByDocumentAsync(documentId), j => Assert.Equal(ExportStatus.Exported, j.Status));
+    }
+
+    [Fact]
+    public async Task Retrying_an_export_without_a_payload_reports_what_really_happened()
+    {
+        var e = new Env();
+        await e.RestDestinationAsync(enabled: true);
+        var failed = (await e.Handler.HandleAsync(await e.ApprovedAsync()))!; // no schema yet: nothing can be built
+        Assert.Equal(ExportStatus.FailedPermanent, failed.Status);
+        var retry = new ManualRetryService(e.Jobs, e.Events, null, e.Handler);
+
+        // Still failing: the user gets the reason, not a success.
+        var error = await Assert.ThrowsAsync<ExportStateException>(() => retry.RetryAsync(failed.Id, null));
+        Assert.Contains(ExportFailureReasons.PayloadGenerationFailure, error.Message);
+
+        // Fixed: the retry reports the new export, not "no destination".
+        await e.SchemaAsync();
+        Assert.Equal(ExportStatus.Pending, (await retry.RetryAsync(failed.Id, null)).Status);
+        await e.Scheduler.RunOnceAsync();
+        Assert.Equal(1, e.Rest.Sent);
+    }
 }

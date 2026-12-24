@@ -251,7 +251,6 @@ public sealed class EmailIntakeOptions
 {
     public const string SectionName = "EmailIntake";
 
-    public bool Enabled { get; set; } = true;
 
     /// <summary>How often the scheduler looks for due sources.</summary>
     public int TickSeconds { get; set; } = 30;

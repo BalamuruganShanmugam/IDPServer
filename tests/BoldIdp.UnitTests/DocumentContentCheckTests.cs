@@ -15,16 +15,16 @@ public sealed class DocumentContentCheckTests
     // A blank page as the extractor returns it: the page, often an empty image on it, and no text.
     private static DocumentContext Document(byte[] bytes, int pages, string? text = null, string? ocrText = null, ExtractionResultMetadata? metadata = null,
         NormalizedPageObject[]? objects = null, NormalizedField[]? fields = null) => new()
-    {
-        ContentBytes = bytes,
-        OcrResult = ocrText is null ? null : new OcrResult { RawText = ocrText },
-        ExtractionResult = new ExtractionResult
         {
-            Normalized = new NormalizedExtractionResult(text, fields, null, null, null,
+            ContentBytes = bytes,
+            OcrResult = ocrText is null ? null : new OcrResult { RawText = ocrText },
+            ExtractionResult = new ExtractionResult
+            {
+                Normalized = new NormalizedExtractionResult(text, fields, null, null, null,
                 objects ?? [new NormalizedPageObject("Image", 1, null, [0, 0, 612, 792], null)], null, null, Pages(pages)),
-            Metadata = metadata ?? ExtractionResultMetadata.Real,
-        },
-    };
+                Metadata = metadata ?? ExtractionResultMetadata.Real,
+            },
+        };
 
     [Fact]
     public void An_empty_file_fails_as_empty()

@@ -7,7 +7,7 @@ namespace BoldIdp.UnitTests.Monitoring;
 public sealed class SchemaHealthTests
 {
     private static DecidedReviewRow Review(bool approved, params ReviewedFieldRow[] fields) =>
-        new(Guid.NewGuid(), approved, false, "Invoice", null, DateTimeOffset.UnixEpoch, fields);
+        new(Guid.NewGuid(), approved, false, true, "Invoice", null, DateTimeOffset.UnixEpoch, fields);
 
     private static ReviewedFieldRow Ok => new("F", false);
     private static ReviewedFieldRow Modified => new("F", true);

@@ -23,6 +23,8 @@ public sealed class SftpIntakeTests
     private readonly FakeServer _server = new();
     private readonly RecordingIngestor _ingestor = new();
     private readonly PlainProtector _protector = new();
+    private readonly BoldIdp.Application.Integrations.SftpHostPolicy _hosts = new(new BoldIdp.Application.Integrations.SftpHostOptions(),
+        (host, _) => Task.FromResult(new[] { System.Net.IPAddress.Parse(host.EndsWith(".corp.example", StringComparison.Ordinal) ? "10.1.2.3" : "93.184.216.34") }));
 
     private sealed class ManualClock : TimeProvider
     {
@@ -146,7 +148,7 @@ public sealed class SftpIntakeTests
         new(_sources, _ledger, _activity, _server, _protector, new NoSecrets(), _ingestor, Options(), _clock, NullLogger<SftpIntakeProcessor>.Instance);
 
     private SftpSourceService Service() =>
-        new(_sources, _ledger, _activity, _server, _protector, new NoSecrets(), new Tenancy(), Options(), _clock, NullLogger<SftpSourceService>.Instance);
+        new(_sources, _ledger, _activity, _server, _protector, new NoSecrets(), new Tenancy(), Options(), _clock, NullLogger<SftpSourceService>.Instance, _hosts);
 
     private static SftpSourceRequest Request(string afterImport = "Move", string? fingerprint = Fingerprint, string? failed = "/failed") => new()
     {
@@ -169,6 +171,20 @@ public sealed class SftpIntakeTests
     {
         var dto = await Service().CreateAsync(request);
         return (await _sources.GetAsync(Tenant, dto.Id))!;
+    }
+
+    /// <summary>Work item 0001: a private server is refused on create and on update, so nothing is saved that the poller would refuse.</summary>
+    [Fact]
+    public async Task Saving_a_source_on_a_private_server_is_refused_with_a_host_error()
+    {
+        var request = Request() with { Host = "files.corp.example" };
+        var create = await Assert.ThrowsAsync<SftpSourceValidationException>(() => Service().CreateAsync(request));
+        Assert.Contains(create.Errors, e => e.Field == "host" && e.Message == BoldIdp.Application.Integrations.SftpHostPolicy.PrivateNetworkMessage);
+        Assert.Empty(await _sources.ListAsync(Tenant));
+
+        var saved = await CreateAsync(Request());
+        await Assert.ThrowsAsync<SftpSourceValidationException>(() => Service().UpdateAsync(saved.Id, request));
+        Assert.Equal("sftp.company.com", (await _sources.GetAsync(Tenant, saved.Id))!.Settings.Host);
     }
 
     private async Task PollAsync(Guid id, TimeSpan after)

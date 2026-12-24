@@ -100,7 +100,6 @@ public sealed class EmailIntakeSourcePollingHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_options.Enabled) return;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(1, _options.TickSeconds)));
         do
         {

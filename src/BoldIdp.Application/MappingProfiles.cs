@@ -401,7 +401,9 @@ public static class DocumentMappingProfile
     {
         if (BoldIdp.Application.Processing.DocumentFailureInfo.FileLevelReason(document) is { } fileReason)
         {
-            return fileReason.Text;
+            // A file-level failure records a business text, which can say more than the reason itself ("all pages are blank").
+            return document.AuditTrail.Where(a => a.Metadata.ContainsKey(DocumentFailureReasons.MetadataKey)).OrderByDescending(a => a.CreatedAtUtc)
+                .Select(a => a.Metadata.GetValueOrDefault(HistoryEventTypes.ErrorMetadata.Message)).FirstOrDefault() is { Length: > 0 } text ? text : fileReason.Text;
         }
 
         var entry = document.AuditTrail
@@ -764,13 +766,15 @@ public static class DocumentMappingProfile
     private static IReadOnlyCollection<string> BuildAvailableViewerActions(DocumentContext document, bool canDownload)
     {
         var actions = new List<string> { "Open" };
+        // The bytes are only in memory while the document is processed; afterwards the file is served from storage.
+        var hasContent = document.ContentBytes.Length > 0 || !string.IsNullOrWhiteSpace(document.StoragePath);
 
-        if (document.ContentBytes.Length > 0)
+        if (hasContent)
         {
             actions.Add("View");
         }
 
-        if (canDownload && document.ContentBytes.Length > 0)
+        if (canDownload && hasContent)
         {
             actions.Add("Download");
         }

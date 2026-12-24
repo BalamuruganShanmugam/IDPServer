@@ -68,6 +68,9 @@ public static class HistoryEventTypes
     /// <summary>After a schema change the saved extraction was matched to the new schema again, without OCR or re-extraction.</summary>
     public const string SchemaRematched = nameof(SchemaRematched);
 
+    /// <summary>A person picked the schema because several fitted almost equally well.</summary>
+    public const string SchemaPicked = nameof(SchemaPicked);
+
     /// <summary>A manual reprocess classified the document again from its saved extraction, without OCR or re-extraction.</summary>
     public const string SavedExtractionReused = nameof(SavedExtractionReused);
     /// <summary>The LLM was asked for fields the rules left empty or unsure. Metadata: provider, model, counts, masking. Never the document text.</summary>
@@ -157,6 +160,7 @@ public static class HistoryEventTypes
         [ReviewSuperseded] = new("Review Replaced (Schema Changed)", HistoryCategories.Review, ReviewSuperseded),
         [ReprocessRequested] = new("Reprocessing Requested", HistoryCategories.Workflow, ReprocessRequested),
         [SchemaRematched] = new("Matched to Updated Schema", HistoryCategories.Workflow, SchemaRematched),
+        [SchemaPicked] = new("Schema Picked", HistoryCategories.Workflow, SchemaPicked),
         [SavedExtractionReused] = new("Classified Again (Saved Extraction)", HistoryCategories.Workflow, SavedExtractionReused),
         [AiExtractionCompleted] = new("AI Extraction Completed", HistoryCategories.System, AiExtractionCompleted),
         [AiExtractionFailed] = new("AI Unavailable, Rules Result Used", HistoryCategories.Error, AiExtractionFailed),

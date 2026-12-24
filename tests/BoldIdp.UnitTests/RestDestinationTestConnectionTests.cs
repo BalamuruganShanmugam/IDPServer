@@ -7,6 +7,8 @@ namespace BoldIdp.UnitTests;
 
 public sealed class RestDestinationTestConnectionTests
 {
+    private static readonly BoldIdp.Application.Integrations.RestHostPolicy Hosts = new(Microsoft.Extensions.Options.Options.Create(new BoldIdp.Application.Integrations.RestHostOptions()));
+
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public List<HttpMethod> Methods { get; } = new();
@@ -35,11 +37,35 @@ public sealed class RestDestinationTestConnectionTests
     private static async Task<(RestDeliveryResult Result, StubHandler Handler)> Run(Func<HttpRequestMessage, HttpResponseMessage> respond, string url = Url)
     {
         var handler = new StubHandler(respond);
-        var result = await new RestDestinationDispatcher(new Factory(handler), new NoSecrets()).TestAsync(Guid.NewGuid(), Request(url));
+        var result = await new RestDestinationDispatcher(new Factory(handler), new NoSecrets(), Hosts).TestAsync(Guid.NewGuid(), Request(url));
         return (result, handler);
     }
 
     private static HttpResponseMessage Status(HttpStatusCode code) => new(code);
+
+    [Theory]
+    [InlineData(HttpStatusCode.MovedPermanently)]
+    [InlineData(HttpStatusCode.Found)]
+    [InlineData(HttpStatusCode.TemporaryRedirect)]
+    [InlineData(HttpStatusCode.PermanentRedirect)]
+    public async Task A_redirect_is_an_error_that_names_the_new_site(HttpStatusCode code)
+    {
+        HttpResponseMessage Redirect(HttpRequestMessage _) => new(code) { Headers = { Location = new Uri("https://new.example.com/hook?key=abc") } };
+        var expected = $"The endpoint answered {(int)code}: it redirects to https://new.example.com. Redirects are not followed. Enter the final address as the URL.";
+
+        var (test, handler) = await Run(Redirect);
+        Assert.Equal((false, expected), (test.Success, test.Message));
+        Assert.Single(handler.Methods);
+
+        var send = await new RestDestinationDispatcher(new Factory(new StubHandler(Redirect)), new NoSecrets(), Hosts).SendAsync(Guid.NewGuid(),
+            new RestDeliveryRequest(Url, "POST", "JSON", "None", string.Empty, new Dictionary<string, string>(), new Dictionary<string, object?>()));
+        Assert.Equal((false, expected), (send.Success, send.Message));
+
+        // The token address too: the client secret must not travel on.
+        var token = await new RestDestinationDispatcher(new Factory(new StubHandler(Redirect)), new NoSecrets(), Hosts).TestAsync(Guid.NewGuid(),
+            Request() with { AuthType = RestDestinationDispatcher.OAuthClientCredentials, TokenUrl = "https://203.0.113.11/token", ClientId = "c" });
+        Assert.Equal((false, expected.Replace("The endpoint", "The OAuth token URL", StringComparison.Ordinal)), (token.Success, token.Message));
+    }
 
     [Fact]
     public async Task Reachable_endpoint_passes_with_a_head_request_only()

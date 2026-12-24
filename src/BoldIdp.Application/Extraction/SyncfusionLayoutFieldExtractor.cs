@@ -50,7 +50,6 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             var colonLess = new List<(string Text, decimal[] Bounds, decimal Confidence)>();
             // Body text blocks in page order, for item tables that came back as plain lines (scanned images); used only when the page has no Table object.
             var bodyBlocks = new List<(decimal Top, decimal Left, int Order, string[] Lines, decimal Confidence, string? Location)>();
-            var pageHasTable = false;
             // Single-line objects that gave exactly one field, with that field's index: its value may wrap onto the line object below.
             var singleLineFields = new List<(int FieldIndex, decimal[] Bounds)>();
             foreach (var pageObject in pageObjects.EnumerateArray())
@@ -76,7 +75,6 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
                         continue;
                     }
 
-                    pageHasTable = true;
                     ReadTable(pageObject, pageNumber, pageWidth, pageHeight, source, pageFields, ocrLines);
                     continue;
                 }

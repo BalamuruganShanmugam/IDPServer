@@ -10,7 +10,7 @@ public static class IdentityInfrastructureRegistration
     {
         services.AddSingleton<ITenantUserRepository, InMemoryTenantUserRepository>();
         services.AddSingleton<IAuthSessionStore, InMemoryAuthSessionStore>();
-        services.AddSingleton<IUserPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddSingleton<IUserPasswordHasher>(_ => new Pbkdf2PasswordHasher());
         services.AddSingleton<ISecureTokenService, SecureTokenService>();
         services.AddSingleton<InMemoryInvitationOutbox>();
         services.AddOptions<EmailSettings>().BindConfiguration(EmailSettings.SectionName);

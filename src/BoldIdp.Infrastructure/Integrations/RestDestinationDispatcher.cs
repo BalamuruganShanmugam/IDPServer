@@ -6,14 +6,17 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using BoldIdp.Application.Abstractions;
+using BoldIdp.Application.Integrations;
 
 public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ISecretResolver _secrets;
+    private readonly RestHostPolicy _hosts;
 
-    public RestDestinationDispatcher(IHttpClientFactory httpClientFactory, ISecretResolver secrets)
+    public RestDestinationDispatcher(IHttpClientFactory httpClientFactory, ISecretResolver secrets, RestHostPolicy hosts)
     {
+        _hosts = hosts;
         _httpClientFactory = httpClientFactory;
         _secrets = secrets;
     }
@@ -25,15 +28,8 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
             return new RestDeliveryResult(false, null, "The endpoint URL must be an absolute http or https URL.");
         }
 
-        if (IsBlockedHost(uri))
-        {
-            return new RestDeliveryResult(false, null, "The endpoint host is a loopback or private address and is not allowed.");
-        }
-
-        if (await ResolvesToBlockedAddressAsync(uri, cancellationToken))
-        {
-            return new RestDeliveryResult(false, null, "The endpoint host resolves to a loopback or private address and is not allowed.");
-        }
+        // Checked again when the connection is made; here so that no secret is read for a refused server.
+        if (await _hosts.RefusalAsync(uri, cancellationToken) is { } refused) return new RestDeliveryResult(false, null, refused);
 
         var method = HttpMethod.Post;
 
@@ -66,12 +62,17 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
 
             using var response = await client.SendAsync(message, cancellationToken);
             var code = (int)response.StatusCode;
+            if (RedirectProblem(response, "The endpoint") is { } redirect) return new RestDeliveryResult(false, code, redirect);
             return new RestDeliveryResult(response.IsSuccessStatusCode, code,
                 response.IsSuccessStatusCode ? $"Delivered. The endpoint answered {code}." : $"The endpoint answered {code}.");
         }
         catch (InvalidOperationException ex)
         {
             return new RestDeliveryResult(false, null, ex.Message);
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is SftpHostNotAllowedException refusal)
+        {
+            return new RestDeliveryResult(false, null, refusal.Message);
         }
         catch (HttpRequestException ex)
         {
@@ -88,8 +89,7 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
         const string Unreachable = "Connection failed: The configured REST API endpoint is invalid or unreachable.";
         if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
             return new RestDeliveryResult(false, null, Unreachable + " The URL must be an absolute http or https URL.");
-        if (IsBlockedHost(uri) || await ResolvesToBlockedAddressAsync(uri, cancellationToken))
-            return new RestDeliveryResult(false, null, "The endpoint host is a loopback or private address and is not allowed.");
+        if (await _hosts.RefusalAsync(uri, cancellationToken) is { } refused) return new RestDeliveryResult(false, null, refused);
 
         try
         {
@@ -105,9 +105,11 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            string? redirect = null;
             var status = await ProbeAsync(HttpMethod.Head);
             if (status is 405 or 501) status = await ProbeAsync(HttpMethod.Get);
 
+            if (redirect is not null) return new RestDeliveryResult(false, status, redirect);
             return status switch
             {
                 < 400 => new RestDeliveryResult(true, status, $"Connected. The endpoint answered {status}."),
@@ -123,12 +125,17 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
                 if (bearer is not null) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
                 else ApplyAuth(message, request.AuthType, secret);
                 using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                redirect = RedirectProblem(response, "The endpoint");
                 return (int)response.StatusCode;
             }
         }
         catch (InvalidOperationException ex)
         {
             return new RestDeliveryResult(false, null, ex.Message);
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is SftpHostNotAllowedException refusal)
+        {
+            return new RestDeliveryResult(false, null, refusal.Message);
         }
         catch (HttpRequestException)
         {
@@ -142,14 +149,13 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
 
     public const string OAuthClientCredentials = "OAuth 2.0 Client Credentials";
 
-    private static async Task<(string? Value, string? Error)> FetchOAuthTokenAsync(HttpClient client, string? tokenUrl, string? clientId, string clientSecret, CancellationToken cancellationToken)
+    private async Task<(string? Value, string? Error)> FetchOAuthTokenAsync(HttpClient client, string? tokenUrl, string? clientId, string clientSecret, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrEmpty(clientSecret))
             return (null, "OAuth needs a client ID and a client secret.");
         if (!Uri.TryCreate(tokenUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             return (null, "The OAuth token URL must be an absolute https URL.");
-        if (IsBlockedHost(uri) || await ResolvesToBlockedAddressAsync(uri, cancellationToken))
-            return (null, "The OAuth token host is a loopback or private address and is not allowed.");
+        if (await _hosts.RefusalAsync(uri, cancellationToken) is { } refused) return (null, $"The OAuth token URL: {refused}");
 
         using var tokenRequest = new HttpRequestMessage(HttpMethod.Post, uri)
         {
@@ -161,6 +167,7 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
             }),
         };
         using var response = await client.SendAsync(tokenRequest, cancellationToken);
+        if (RedirectProblem(response, "The OAuth token URL") is { } redirect) return (null, redirect);
         if (!response.IsSuccessStatusCode) return (null, $"The OAuth token request failed (HTTP {(int)response.StatusCode}).");
         try
         {
@@ -172,6 +179,20 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
         {
             return (null, "The OAuth response was not valid JSON.");
         }
+    }
+
+    /// <summary>
+    /// The error for an answer that redirects, or null. Redirects are never followed (the client is set up without them): the document
+    /// and the secret would go to an address nobody chose or checked. Only the site is named; the full address may hold a key.
+    /// </summary>
+    private static string? RedirectProblem(HttpResponseMessage response, string what)
+    {
+        var code = (int)response.StatusCode;
+        if (code is < 300 or > 399) return null;
+        var to = response.Headers.Location is { } location && (location.IsAbsoluteUri || response.RequestMessage?.RequestUri is not null)
+            ? $": it redirects to {(location.IsAbsoluteUri ? location : new Uri(response.RequestMessage!.RequestUri!, location)).GetLeftPart(UriPartial.Authority)}"
+            : string.Empty;
+        return $"{what} answered {code}{to}. Redirects are not followed. Enter the final address as the URL.";
     }
 
     private static void ApplyAuth(HttpRequestMessage message, string authType, string secret)
@@ -189,30 +210,6 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
                 message.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(secret)));
                 break;
         }
-    }
-
-    private static async Task<bool> ResolvesToBlockedAddressAsync(Uri uri, CancellationToken cancellationToken)
-    {
-        if (IPAddress.TryParse(uri.Host, out _)) return false;
-        try
-        {
-            var addresses = await Dns.GetHostAddressesAsync(uri.Host, cancellationToken);
-            return addresses.Any(a => IsBlockedHost(new Uri($"http://{(a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? $"[{a}]" : a.ToString())}")));
-        }
-        catch (System.Net.Sockets.SocketException)
-        {
-            return false;
-        }
-    }
-
-    internal static bool IsBlockedHost(Uri uri)
-    {
-        if (uri.IsLoopback || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
-        if (!IPAddress.TryParse(uri.Host, out var ip)) return false;
-        if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal) return true;
-        var b = ip.GetAddressBytes();
-        return ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
-               (b[0] == 10 || b[0] == 127 || b[0] == 0 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254));
     }
 
     // FR-7D.5: tables, lists and groups keep their nesting in XML.

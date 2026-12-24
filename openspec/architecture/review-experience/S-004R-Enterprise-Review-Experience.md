@@ -359,7 +359,7 @@ Base path `/api/v1`. All endpoints require authentication, are tenant-scoped (te
 }
 ```
 
-Queue item fields are limited to: Document Name, Review Reason, Issue Count, Confidence, Review Status, Updated Time (plus the identifier `reviewId`). Optional, non-core: `assignedTo` / `assignedToName`, `lockedBy`. Repository-centric fields (document type folders, storage paths, repository ids, processing lifecycle/stage) and extracted field values are **not** returned in the queue; processing lifecycle belongs to the document/extraction APIs and is not duplicated here. `confidence` is the review `overallConfidence` (1.5 / 5.2).
+Queue item fields are limited to: Document Name, Review Reason, Issue Count, Confidence, Review Status, Updated Time (plus the identifier `reviewId`). Optional, non-core: `assignedTo` / `assignedToName`, `lockedBy` / `lockedByName` (the names of the people, so the queue shows who holds a review). Repository-centric fields (document type folders, storage paths, repository ids, processing lifecycle/stage) and extracted field values are **not** returned in the queue; processing lifecycle belongs to the document/extraction APIs and is not duplicated here. `confidence` is the review `overallConfidence` (1.5 / 5.2).
 
 **Errors:** 400 (invalid paging/filter/sort), 401, 403.
 
@@ -567,8 +567,7 @@ The approved field set is stored as `ApprovedData` and uses the same extraction 
 ```json
 {
   "reason": "VendorMismatch",
-  "notes": "Vendor does not match PO. Requesting re-extraction.",
-  "requiresReExtraction": true,
+  "notes": "Vendor does not match PO.",
   "rowVersion": "AAAAAAAAB9F=",
   "correlationId": "3f2504e0-4f89-11d3-9a0c-0305e82c3303"
 }
@@ -583,14 +582,13 @@ The approved field set is stored as `ApprovedData` and uses the same extraction 
   "rejectedBy": "5d9e0a2b-7c44-4e0f-b1a2-3c4d5e6f7a8b",
   "rejectedAt": "2026-10-22T14:35:00Z",
   "reason": "VendorMismatch",
-  "requiresReExtraction": true,
   "documentStatus": "Rejected",
   "documentId": "b1c9a3f4-0d1e-4e7a-8c52-5f1d2f9a7e11"
 }
 ```
 `documentStatus` (optional, additive) is the document lifecycle status after the rejection has been applied; `documentId` identifies the document. A rejected review ends review processing: the document does not proceed to completion or any downstream step.
 
-**Rules:** requires lock ownership and satisfied assignment ownership (Section 4.4); allowed only from `InReview`; draft data is retained for audit; lock is released. `requiresReExtraction = true` raises `ReviewRejected` with the flag so the extraction pipeline can create a new extraction (and later a new review). `Rejected` is terminal for this review.
+**Rules:** requires lock ownership and satisfied assignment ownership (Section 4.4); allowed only from `InReview`; draft data is retained for audit; lock is released. Rejecting is final: it never starts a new extraction. The `requiresReExtraction` flag was retired in December 2026 (work item 0001); a request that still sends it gets 400, and stored reviews and events that hold it still load. `Rejected` is terminal for this review.
 
 **Errors:** 401, 403 (missing permission or assignment ownership violation), 404, 409, 422, 423.
 
@@ -759,7 +757,6 @@ public class Review : AggregateRoot
     public DateTime? CompletedAt { get; private set; }
     public Guid? CompletedBy { get; private set; }
     public string RejectionReason { get; private set; }
-    public bool RequiresReExtraction { get; private set; }
     public string Notes { get; private set; }
 
     public byte[] RowVersion { get; private set; }
@@ -770,7 +767,7 @@ public class Review : AggregateRoot
     public void ReleaseLock(Guid userId, bool force);
     public void SaveDraft(Guid reviewerId, IEnumerable<FieldChange> changes, string notes);
     public void Approve(Guid reviewerId, IEnumerable<FieldChange> changes, string notes);
-    public void Reject(Guid reviewerId, string reason, bool requiresReExtraction, string notes);
+    public void Reject(Guid reviewerId, string reason, string notes);
     public void Assign(Guid reviewerId);
     public void Reassign(Guid toReviewerId, string reason);
 }
@@ -830,7 +827,7 @@ Acquisition is atomic (single conditional insert/update on `ReviewLock`) so two 
 - The lock is held on the Review aggregate; `IReviewLockRepository` is retained for Phase 2 and is not used until then.
 - The lock duration is clamped to 5–60 minutes (default 15); out-of-range configuration is silently clamped.
 - Domain events are drained at save: extract, write audit, clear; Phase 2 uses a transactional outbox. Events are never processed twice. Implemented in WP-S004R-08; made replayable after an audit failure in WP-S004R-08R (D-S004R-08-03).
-- `ReviewApproved`/`ReviewRejected` are published to a bounded in-process channel (capacity 1024, back-pressure by waiting, no drops) and consumed by a hosted service; a reject with `requiresReExtraction=true` queues a re-extraction job on the background queue (D-S004R-08-03). Phase 2 replaces the channel with the outbox.
+- `ReviewApproved`/`ReviewRejected` are published to a bounded in-process channel (capacity 1024, back-pressure by waiting, no drops) and consumed by a hosted service; a reject never queues an extraction (the re-extraction flag was retired in December 2026, work item 0001, replacing D-S004R-08-03). Phase 2 replaces the channel with the outbox.
 - `Review.Manage` bypasses assignment ownership only; the lock, state and rowVersion checks still apply (D-S004R-08-01).
 - Acceptance (WP-S004R-08): `rowVersion` changes on every mutation (draft save/update, approve, reject, lock renew/release).
 
@@ -995,7 +992,7 @@ Every state-changing action writes one immutable `ReviewAuditEntry` in the same 
 | **FieldCorrected** | Reviewer | Per field, reviewer intent: the value was changed (same before/after payload as `FieldModified`) |
 | **ReviewCompleted** | Reviewer | Approval only: the review is complete and the document is released as reviewed (`decision=Approved`, `documentId`). Recorded immediately before `ReviewApproved`. Integration extension point (Section 8.3) |
 | **ReviewApproved** | Reviewer | status InReview → Approved, final summary, notes |
-| **ReviewRejected** | Reviewer | status InReview → Rejected, reason, requiresReExtraction, notes |
+| **ReviewRejected** | Reviewer | status InReview → Rejected, reason, notes |
 
 ### 8.3 Before / After and Field-Level Tracking
 - Every entry records `before` and `after` for each changed attribute (status, assignment, lock, notes).
@@ -1023,6 +1020,7 @@ Aligned with the platform's CQRS/DDD approach: commands mutate the Review aggreg
 | GetReviewWorkspaceQuery | `GET /reviews/{reviewId}/workspace` | `ReviewWorkspaceResponse` |
 | GetReviewAuditQuery | `GET /reviews/{reviewId}/audit` | `ReviewAuditResponse` |
 | GetReviewStatsQuery | `GET /reviews/stats` | `ReviewStatsResponse` |
+| GetAssignableReviewersQuery | `GET /reviews/reviewers` (needs `Review.Assign`) | People a review can be assigned to: active users with a review role, each with the number of open reviews |
 
 ### 9.2 Commands
 | Command | Endpoint | Event(s) |

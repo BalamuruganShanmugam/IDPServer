@@ -426,11 +426,6 @@ public sealed class SftpIntakeHostedService : BackgroundService
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(1, _options.CurrentValue.SchedulerTickSeconds)));
         do
         {
-            if (!_options.CurrentValue.Enabled)
-            {
-                continue;
-            }
-
             try
             {
                 using var scope = _scopes.CreateScope();

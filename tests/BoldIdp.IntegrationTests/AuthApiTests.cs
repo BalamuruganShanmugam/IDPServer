@@ -253,6 +253,43 @@ public sealed class AuthApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task Placeholder_Is_Ignored_Outside_Development_Even_When_Switched_On()
+    {
+        using var factory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Staging");
+            b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Identity:AllowPlaceholderAuthentication"] = "true",
+                ["Integrations:SecretEncryptionKey"] = Convert.ToBase64String(new byte[32]),
+                ["Audit:Integrity:ActiveKeyId"] = "test",
+                ["Audit:Integrity:Keys:test"] = Convert.ToBase64String(new byte[32]),
+            }));
+        });
+        var client = factory.CreateClient();
+
+        var anonymous = new HttpRequestMessage(HttpMethod.Get, "/api/v1/schema-packages");
+        anonymous.Headers.Add("X-User-Id", Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(anonymous)).StatusCode);
+    }
+
+    [Fact]
+    public void Ephemeral_Audit_Key_Is_Ignored_Outside_Development_So_The_Server_Does_Not_Start_Without_A_Key()
+    {
+        using var factory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Staging");
+            b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Integrations:SecretEncryptionKey"] = Convert.ToBase64String(new byte[32]),
+                ["Audit:Integrity:AllowEphemeralKey"] = "true",
+            }));
+        });
+
+        Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+    }
+
+    [Fact]
     public async Task Placeholder_Off_Requires_Bearer()
     {
         using var factory = _factory.WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) =>

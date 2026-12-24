@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using BoldIdp.Api.Controllers;
+using BoldIdp.Application;
 using BoldIdp.Application.Contracts.Integrations;
 using BoldIdp.Application.Integrations;
 using BoldIdp.Domain.Integrations;
@@ -27,7 +28,8 @@ public sealed class EnvironmentVariablesControllerTests
         _controller = new EnvironmentVariablesController(
             service,
             _variables,
-            NullLogger<EnvironmentVariablesController>.Instance);
+            NullLogger<EnvironmentVariablesController>.Instance,
+            new DefaultTenantProvider());
 
         _controller.ControllerContext = new ControllerContext
         {

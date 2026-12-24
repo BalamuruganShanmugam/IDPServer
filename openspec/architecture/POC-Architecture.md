@@ -1,5 +1,7 @@
 # Bold IDP Server POC Architecture
 
+> Historical. Written for the proof of concept. Current routes: `Server-Api-Map.md`. Current behaviour: the leaf specs in `openspec/specs/INDEX.md`.
+
 ## 1. Purpose
 
 Define the minimal backend architecture to validate the server-side POC flow.

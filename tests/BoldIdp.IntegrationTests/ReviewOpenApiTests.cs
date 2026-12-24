@@ -19,7 +19,7 @@ public sealed class ReviewOpenApiTests : IClassFixture<WebApplicationFactory<Pro
     private static readonly string[] ReviewOperations =
     {
         "GetReviewQueue", "GetReviewStats", "GetReviewWorkspace", "GetReviewAudit", "GetReviewHistory", "ExportReviewAudit", "AcquireReviewLock",
-        "ReleaseReviewLock", "HeartbeatReviewLock", "SaveReviewDraft", "ApproveReview", "RejectReview", "AssignReview", "ReassignReview", "ValidateReview"
+        "ReleaseReviewLock", "HeartbeatReviewLock", "SaveReviewDraft", "ApproveReview", "ChooseReviewSchema", "RejectReview", "AssignReview", "ReassignReview", "ValidateReview", "GetAssignableReviewers"
     };
 
     private readonly WebApplicationFactory<Program> _factory;
@@ -78,6 +78,7 @@ public sealed class ReviewOpenApiTests : IClassFixture<WebApplicationFactory<Pro
     [InlineData("GetReviewWorkspace", new[] { "401", "403", "404" })]
     [InlineData("SaveReviewDraft", new[] { "400", "401", "403", "404", "409", "422", "423" })]
     [InlineData("ApproveReview", new[] { "400", "401", "403", "404", "409", "422", "423" })]
+    [InlineData("ChooseReviewSchema", new[] { "400", "401", "403", "404", "409", "422", "423" })]
     [InlineData("AcquireReviewLock", new[] { "401", "403", "404", "409", "423" })]
     [InlineData("GetReviewAudit", new[] { "400", "401", "403", "404" })]
     [InlineData("ExportReviewAudit", new[] { "400", "401", "403", "404" })]

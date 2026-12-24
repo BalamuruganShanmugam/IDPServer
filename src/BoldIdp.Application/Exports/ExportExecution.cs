@@ -1,5 +1,6 @@
 using BoldIdp.Application.Abstractions.Repositories;
 using BoldIdp.Application.Exports.Connectors;
+using BoldIdp.Application.Integrations;
 using BoldIdp.Domain.Exports;
 using Microsoft.Extensions.Logging;
 
@@ -43,12 +44,14 @@ public sealed class ExportExecutor
     private readonly ILogger<ExportExecutor> _logger;
     private readonly BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? _destinations;
     private readonly BoldIdp.Application.Integrations.DestinationOperationsService? _operations;
-    private static readonly Guid DefaultTenantId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    private readonly BoldIdp.Domain.IDocumentRepository? _documents;
+    internal static readonly Guid DefaultTenantId = Guid.Parse("00000000-0000-0000-0000-000000000001");
 
-    public ExportExecutor(IExportJobRepository jobs, IDeliveryRecordRepository records, IDeliveryAttemptRepository attempts, IExportEventRepository events, IExportExecutionLock executionLock, IExportMappingResolver resolver, IDestinationConnector connector, IConnectorCredentialProvider credentials, ILogger<ExportExecutor> logger, TimeProvider? time = null, BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? destinations = null, BoldIdp.Application.Integrations.DestinationOperationsService? operations = null)
+    public ExportExecutor(IExportJobRepository jobs, IDeliveryRecordRepository records, IDeliveryAttemptRepository attempts, IExportEventRepository events, IExportExecutionLock executionLock, IExportMappingResolver resolver, IDestinationConnector connector, IConnectorCredentialProvider credentials, ILogger<ExportExecutor> logger, TimeProvider? time = null, BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? destinations = null, BoldIdp.Application.Integrations.DestinationOperationsService? operations = null, BoldIdp.Domain.IDocumentRepository? documents = null)
     {
         _destinations = destinations;
         _operations = operations;
+        _documents = documents;
         _jobs = jobs;
         _records = records;
         _attempts = attempts;
@@ -77,10 +80,23 @@ public sealed class ExportExecutor
             return ExportExecutionOutcome.Skipped;
         }
 
+        // Deleted by another server, or while this export was being created: its data is never sent.
+        if (_documents is not null && await _documents.GetByIdAsync(job.DocumentId, cancellationToken) is null)
+        {
+            await Processing.DocumentDeleteService.StopAsync(_jobs, _events, job, _time.GetUtcNow(), cancellationToken);
+            return ExportExecutionOutcome.FailedPermanent;
+        }
+
         // A paused destination receives nothing: the export waits, without using an attempt, until the destination is resumed.
         if (await DestinationPausedAsync(_destinations, job, cancellationToken))
         {
             return ExportExecutionOutcome.Skipped;
+        }
+
+        if (await DestinationRemovalService.IsDeletedAsync(_destinations, job.DestinationId, cancellationToken))
+        {
+            await DestinationRemovalService.StopAsync(_jobs, _events, job, _time.GetUtcNow(), cancellationToken);
+            return ExportExecutionOutcome.FailedPermanent;
         }
 
         var manual = job.ManualRetryPending;
@@ -148,7 +164,22 @@ public sealed class ExportExecutor
             {
                 try
                 {
-                    var delivered = await _operations.DeliverAsync(DefaultTenantId, saved.DestinationType, saved.ConfigurationJson, job.PayloadSnapshot, job.Id, job.DocumentId, cancellationToken, job.SchemaId);
+                    var mapping = job.MappingSnapshot;
+                    // While columns are renamed the export waits. Afterwards it reads the names again, so it never adds an old column back.
+                    await using var tables = saved.DestinationType == BoldIdp.Domain.Integrations.IntegrationDestinationType.SqlDatabase
+                        ? await _operations.HoldTablesAsync(DefaultTenantId, saved.ConfigurationJson, alone: false, cancellationToken) : null;
+                    if (tables?.Problem is { } problem)
+                        return (new ConnectorResult(false, null, ConnectorFailureCodes.ConnectorFailure, problem, true, string.Empty, TimeSpan.Zero), job.PayloadSnapshot, null);
+                    if (tables is not null)
+                    {
+                        saved = await _destinations.GetByIdAsync(destinationGuid, DefaultTenantId, cancellationToken);
+                        if (saved is null) return (null, job.PayloadSnapshot, (ExportMappingIssueCodes.DestinationMissing, ExportJob.DestinationDeleted));
+                        mapping = (await _jobs.GetAsync(job.Id, cancellationToken))?.MappingSnapshot ?? mapping;
+                    }
+
+                    var delivered = await _operations.DeliverAsync(DefaultTenantId, saved.DestinationType, saved.ConfigurationJson, job.PayloadSnapshot, job.Id, job.DocumentId, cancellationToken, job.SchemaId, mapping);
+                    if (saved.DestinationType == BoldIdp.Domain.Integrations.IntegrationDestinationType.SFTP && delivered is { HostKey: { } hostKey, HostKeyProblem: null })
+                        await RecordHostKeyAsync(_destinations, destinationGuid, DefaultTenantId, hostKey, _logger, cancellationToken);
                     var duration = TimeSpan.Zero;
                     return delivered.Success
                         ? (ConnectorResult.Ok(200, delivered.Message, duration), job.PayloadSnapshot, null)
@@ -160,6 +191,9 @@ public sealed class ExportExecutor
                     return (null, job.PayloadSnapshot, (ConnectorFailureCodes.ConnectorFailure, ex.GetType().Name));
                 }
             }
+
+            // Deleted after the check above: never the schema's own address instead.
+            return (null, job.PayloadSnapshot, (ExportMappingIssueCodes.DestinationMissing, ExportJob.DestinationDeleted));
         }
 
         // The payload comes from the stored snapshot (AC-PAY-002); only the destination endpoint is read from the schema package.
@@ -188,6 +222,29 @@ public sealed class ExportExecutor
         {
             _logger.LogWarning(ex, "Connector threw for ExportJob {JobId} CorrelationId={CorrelationId}", job.Id, job.CorrelationId);
             return (null, job.PayloadSnapshot, (ConnectorFailureCodes.ConnectorFailure, ex.GetType().Name));
+        }
+    }
+
+    /// <summary>
+    /// Saves the key of a saved SFTP destination that has none. Never replaces a key, and never fails the caller: the connection was
+    /// made, and the next one records the key.
+    /// </summary>
+    public static async Task RecordHostKeyAsync(BoldIdp.Domain.Integrations.IIntegrationDestinationRepository destinations, Guid id, Guid tenantId, string hostKey, ILogger logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                var current = (await destinations.GetByIdAsync(id, tenantId, cancellationToken))?.ConfigurationJson;
+                if (current is null || SftpHostKeys.HasKey(current)) return;
+                if (!await destinations.TryReplaceConfigurationAsync(id, tenantId, current, SftpHostKeys.Record(current, hostKey), cancellationToken)) continue; // changed meanwhile: read it again
+                logger.LogInformation("Audit: host key {HostKey} recorded automatically for SFTP destination {DestinationId}", hostKey, id);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "The host key of SFTP destination {DestinationId} could not be recorded.", id);
         }
     }
 
@@ -272,14 +329,19 @@ public sealed class ExportNotFoundException(Guid id) : Exception($"Export {id} w
 /// <summary>Manual retry (S-009A §30): FailedPermanent to Queued only, never resets the job, appends audit events.</summary>
 public sealed class ManualRetryService
 {
+    private readonly BoldIdp.Domain.IDocumentRepository? _documents;
     private readonly IExportJobRepository _jobs;
     private readonly IExportEventRepository _events;
     private readonly TimeProvider _time;
 
     private readonly CreateExportJobHandler? _rebuild;
+    private readonly BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? _destinations;
 
-    public ManualRetryService(IExportJobRepository jobs, IExportEventRepository events, TimeProvider? time = null, CreateExportJobHandler? rebuild = null)
+    public ManualRetryService(IExportJobRepository jobs, IExportEventRepository events, TimeProvider? time = null, CreateExportJobHandler? rebuild = null,
+        BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? destinations = null, BoldIdp.Domain.IDocumentRepository? documents = null)
     {
+        _documents = documents;
+        _destinations = destinations;
         _rebuild = rebuild;
         _jobs = jobs;
         _events = events;
@@ -293,14 +355,30 @@ public sealed class ManualRetryService
         var job = await _jobs.GetAsync(exportJobId, cancellationToken) ?? throw new ExportNotFoundException(exportJobId);
         var now = _time.GetUtcNow();
 
+        if (_documents is not null && await _documents.GetByIdAsync(job.DocumentId, cancellationToken) is null)
+        {
+            throw new ExportStateException("The document was deleted, so this export cannot be retried.");
+        }
+
         // An export that failed before its payload was built (no destination was available) cannot be sent again as it is: it is
         // built again from the approved review for the destinations saved now. The document's export status follows the new export.
         if (job.Status == ExportStatus.FailedPermanent && string.IsNullOrEmpty(job.PayloadSnapshot) && _rebuild is not null)
         {
             var rebuilt = await _rebuild.RebuildAsync(job, requestedBy, cancellationToken)
-                ?? throw new ExportStateException("There is no destination to export to. Add or resume a destination, then retry.");
+                ?? throw new ExportStateException("There is nothing new to export. Every saved destination already has this document, or no destination is saved.");
+            if (rebuilt.Status == ExportStatus.FailedPermanent)
+            {
+                await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.ManualRetryRequested, job.CorrelationId, now, $"Failed again as export {rebuilt.Id}: {rebuilt.FailureReason}"), cancellationToken);
+                throw new ExportStateException($"The export failed again: {rebuilt.FailureReason}.");
+            }
+
             await _events.AddAsync(new ExportEvent(Guid.NewGuid(), job.Id, ExportEventTypes.ManualRetryRequested, job.CorrelationId, now, $"Rebuilt as export {rebuilt.Id}"), cancellationToken);
             return new ManualRetryResult(rebuilt.Status, 1);
+        }
+
+        if (await DestinationRemovalService.IsDeletedAsync(_destinations, job.DestinationId, cancellationToken))
+        {
+            throw new ExportStateException("The destination was deleted, so this export cannot be retried.");
         }
 
         job.ManualRetry(now);

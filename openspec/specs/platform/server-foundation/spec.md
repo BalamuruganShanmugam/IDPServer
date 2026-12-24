@@ -1,0 +1,124 @@
+# Server Foundation
+
+Spec format: leaf-v3
+Specification ID: SV-FOUNDATION
+Domain: platform
+Repository: server
+Status: AS-BUILT (product approval of the leaf is pending)
+
+What every server module depends on: start-up, authentication schemes, error bodies, tenants, persistence, queues, storage, background services and configuration. Module behaviour is in the other leaves.
+
+## 1. Projects
+
+| Project | Holds |
+|---|---|
+| `BoldIdp.Api` | controllers, authentication handlers, middleware, `Program.cs` |
+| `BoldIdp.Application` | MediatR commands and queries, pipeline, reviews, schemas, exports, intake, identity, AI |
+| `BoldIdp.Domain` | aggregates, value objects, rules without I/O |
+| `BoldIdp.Infrastructure` | EF Core, storage, OCR and extraction, dispatchers, mail, SFTP, AI client |
+| `BoldIdp.Contracts`, `BoldIdp.SharedKernel` | document DTOs; correlation id, results, constants |
+| `BoldIdp.BackgroundJobs` | registration stub; the real workers are hosted services in Application |
+
+Some interfaces exist twice under the same name: `BoldIdp.Domain.IDocumentRepository` (the full `DocumentContext`) and `BoldIdp.Application.Abstractions.Repositories.IDocumentRepository` (the small `Document` record used by the job runner). Older storage and queue code uses the namespace `Bold.IDP`. Check the namespace before injecting.
+
+## 2. Requests
+
+Order: forwarded headers, correlation id, review metrics, request log, response header, global exceptions, review problem details, monitoring problem details, routing, CORS, rate limiter, authentication, authorization, controllers. `ValidationMiddleware` is empty.
+
+- Every endpoint needs a signed-in caller unless it has `[AllowAnonymous]` (fallback policy). `/health/*` and `/` are open. Swagger is on in every environment.
+- Authentication: a `Bearer` token uses `SessionAuthenticationHandler`. Without one, `PlaceholderAuthenticationHandler` answers only in the Development environment and only when `Identity:AllowPlaceholderAuthentication` is true. It signs any caller in as a tenant administrator, adjustable with `X-User-Id`, `X-User-Name`, `X-User-Role` and `X-User-Permissions`. It is ignored outside Development, so it cannot be enabled in production.
+- Permissions are claims from `RolePermissionMap`; schema limits are `schema_scope` claims (S-MR).
+- MediatR behaviours, in order: `ValidationBehavior` (FluentValidation), `ReviewScopeBehavior`, `DocumentScopeBehavior`.
+- `X-Correlation-Id` is read or created, returned, and stored on audit entries.
+
+## 3. Error bodies
+
+| Area | Shape |
+|---|---|
+| `/api/v1/reviews*` | `application/problem+json` for every failure, also 401, 403 and 404 (`ReviewProblemMapper`) |
+| `/api/v1/monitor*`, `/api/v1/analytics*` | problem+json for 401, 403, 422 |
+| Schema packages, sources, users, AI | `ProblemDetails` built in the controller |
+| Documents, destinations, environment variables | `{ "error": "..." }` or plain text |
+| Any other failure | `GlobalExceptionMiddleware`: `ApiResponse` with 409 for `DocumentLifecycleException`, 404 for `OutOfScopeException`, otherwise 500 with a reference (the exception text only in Development and Testing) |
+
+Trap: outside `/reviews`, a FluentValidation failure is not mapped and becomes a 500 (SG-04). Validate in the controller or map it before relying on a validator.
+
+## 4. Tenants
+
+Single tenant (ST-001). Two ids are in use and they are different:
+
+| Id | Used for |
+|---|---|
+| `DefaultTenant.Id` = `11111111-...` | documents, reviews, users, email, folder, SFTP and REST API sources, AI settings |
+| `00000000-0000-0000-0000-000000000001` | destinations, environment variables, `/integrations/sources`, export jobs |
+
+Code that crosses the two must choose the right one. Places that do not are SG-02 and SG-03.
+
+`X-Tenant-Id` is ignored everywhere except in `IntegrationDestinationsController.ResolveTenantId` and `EnvironmentVariablesController`, which trust it (SG-11).
+
+## 5. Persistence
+
+- `Database:Provider`: `InMemory` (default, everything is lost on restart), `PostgreSql`, `SqlServer`. Registration: the in-memory set first, then database replacements in `Infrastructure.cs`.
+- Migrations per engine under `Persistence/Migrations`: InitialCreate, AddEnvironmentVariablesAndSftp, AddIdentityTables, AddReviewLockSessions. Applied at start-up unless `Database:ApplyMigrationsOnStartup` is false; then a missing migration stops start-up.
+- Rules for columns, JSON and stored names: ST-002.
+- Generic table `bold_entities`: AI settings and usage, package version copies and review pins.
+- Not in the database, whatever the provider: email, folder and SFTP sources, mailbox sign-ins and import ledgers (file or memory, section 8), source activity, OAuth state, connector credentials.
+
+## 6. Background services
+
+| Service | Interval | Purpose |
+|---|---|---|
+| `BackgroundDocumentProcessor` | queue | document processing, `Processing:Workers` (0 = half the CPUs, 1 to 4; at most 16) |
+| `RematchWorker` | queue | schema re-match, `Processing:SchemaRematch:Workers` (4) |
+| `ReviewLockExpiryService` | 30 s | releases expired locks |
+| `ReviewEventConsumerHostedService`, `ReviewFailedEventRetryHostedService` | stream, 30 s | review outcomes |
+| `ExportSchedulerHostedService` | 30 s | exports |
+| Email, folder and SFTP schedulers | 30 s tick | source polling |
+| `ReviewBackfillHostedService` | once at start | creates missing reviews, repairs tenants and statuses, fills history |
+| `MetadataBackfillHostedService` | once at start | only with `Processing:MetadataBackfill:Enabled` |
+| `IdentityBootstrapHostedService` | once at start | first administrator |
+
+With a database the job table is the queue: a job is claimed with a 10 minute lease that every stage update renews. In memory it is a channel, and unfinished jobs are queued again when the worker starts.
+
+## 7. Files
+
+`IObjectStore`: Local, S3, AzureBlob, GoogleCloudStorage (`Storage:Provider`). Keys look like `2026/11/{guid}.pdf`. `Storage:VerifyOnStartup` writes, reads and deletes a probe file. Bytes are not kept on the document.
+
+## 8. Configuration that must be set outside development
+
+| Setting | If missing |
+|---|---|
+| `Database:Provider`, `Database:ConnectionString` | data lives in memory |
+| `Audit:Integrity:Keys` and `ActiveKeyId` (base64, 32 bytes or more) | start-up fails |
+| `Integrations:SecretEncryptionKey` | start-up or the first use of secrets fails; `deploy/DEPLOYMENT.md` still says a development key is used |
+| `Identity:BootstrapAdmin` | nobody can sign in to an empty database |
+| `Identity:InvitationBaseUrl` | links point to `http://localhost:5173` |
+| `Email:Host`, `Email:FromAddress` | no mail is sent; links are only written to the log |
+| `EmailIntake:ConnectorMode=Live`, or `EmailIntake:Storage:Mode=File` | email, folder and SFTP sources are kept in memory and lost on restart, also with a database (SG-05) |
+| `ApiIntake:DataProtectionKeysPath` | encrypted intake secrets may be unreadable after a redeploy |
+| `Cors:AllowedOrigins` | needed when the client is on another origin; wildcards stop start-up |
+| `Syncfusion:LicenseKey` | reported by readiness |
+
+Limits: sign-in endpoints 20 calls per minute per address (`Security:AuthRequestsPerMinute`); `X-Forwarded-For` is trusted only from private networks and `Security:TrustedProxyNetworks`.
+
+Health: `/health/live`, `/health/ready` (text), `/health/details` (JSON per check). The placeholder review services keep readiness informed: thresholds, required-field schema and reviewer lookup are still defaults.
+
+## 9. Constraints
+
+- `DocumentContext.Status` changes only through `TransitionTo`; an architecture test forbids other writers.
+- Domain must not reference Infrastructure, Application or vendor packages (`tests/BoldIdp.ArchitectureTests`).
+- Several instances on one database are supported for documents, reviews, jobs and exports. Source polling is not: its locks and stores are per instance.
+
+## Acceptance Criteria
+
+- AC-1 An endpoint without `[AllowAnonymous]` answers 401 without a session.
+- AC-2 Outside development no exception text reaches the caller.
+- AC-3 Start-up fails without an audit key unless `AllowEphemeralKey` is true; that setting is honoured only in the Development environment.
+
+Tests: `tests/BoldIdp.IntegrationTests/` (`ApiSmokeTests`, `CorsTests`, `Phase4HealthApiTests`), `tests/BoldIdp.ArchitectureTests/`.
+
+# Implementation Log
+
+| Date | Task | Work item | Type | What changed | Sections updated |
+|---|---|---|---|---|---|
+| 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |

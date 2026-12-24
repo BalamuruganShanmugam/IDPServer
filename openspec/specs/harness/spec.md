@@ -171,9 +171,16 @@ Python 3, the .NET 10 SDK, NuGet access for `00-restore` and `07-vulnerable-pack
 
 The cloud sandbox has `python3` but no `python`, no Docker, and no `dotnet` until the .NET 10 SDK is installed (`dotnet-install.sh --channel 10.0 --install-dir $HOME/.dotnet`, then add it to PATH). Outer-lane gates run on CI or a Docker host.
 
+**Known issue (0001, December 2026).** On Windows the harness check reports every locked file as removed, although none changed. It passes on Linux. Judge this gate on CI; do not renew the lock from a Windows computer.
+
 # Implementation Log
 
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-14 | TASK-0001 | ADO 273473 | feature | Created the server harness spec with the INDEX navigation, SPEC-gate, done and lock-coverage rules | All |
 | 2026-10-22 | BUG-0022 | AB#571874 | bugfix | Set manually added table row cell confidence to 0m in ReviewRowEditor.Build | ReviewDraftCommands |
+| 2026-12-23 | 0001 | 0001 | bugfix | Tests that need a PostgreSQL server (`BOLDIDP_TEST_POSTGRES`) are reported as skipped when it is not set, not as passed (`PostgresFact`, `PostgresTheory`) | Implementation Log |
+| 2026-12-23 | 0001 | 0001 | bugfix | Unstable tests: every test host keeps its intake settings in its own temporary folder; the review lock counter tests, the response time test and the column rename tests on real databases never run beside other tests. No limit or assertion was relaxed | Implementation Log |
+| 2026-12-23 | 0001 | 0001 | bugfix | Secret scan: example passwords in documents and comments are placeholders, and the design-time SQL Server connection uses Windows sign-in. No exception was added | Implementation Log |
+| 2026-12-23 | 0001 | 0001 | chore | Lint: four test files formatted with `dotnet format` | Implementation Log |
+| 2026-12-23 | 0001 | 0001 | docs | Known issue: the harness check fails on Windows for every locked file although none changed (`harness.py` compares paths with `\` to paths with `/`, and hashes files with CRLF line endings). `harness.py` and its lock are not changed; reported to the harness owner. Tests can also run against SQL Server with `BOLDIDP_TEST_SQLSERVER` (`SqlServerFact`) | Environment notes |

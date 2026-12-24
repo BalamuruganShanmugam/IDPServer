@@ -1,5 +1,6 @@
 using BoldIdp.Application.Abstractions;
 using BoldIdp.Application.EmailIntake;
+using BoldIdp.Application.Integrations;
 using BoldIdp.Domain.EmailIntake;
 using BoldIdp.Domain.SftpIntake;
 using Microsoft.Extensions.Logging;
@@ -23,6 +24,7 @@ public sealed class SftpSourceService
     private readonly SftpIntakeOptions _options;
     private readonly TimeProvider _clock;
     private readonly ILogger<SftpSourceService> _logger;
+    private readonly SftpHostPolicy _hosts;
 
     public SftpSourceService(
         ISftpSourceRepository sources,
@@ -34,7 +36,8 @@ public sealed class SftpSourceService
         ITenantProvider tenant,
         IOptions<SftpIntakeOptions> options,
         TimeProvider clock,
-        ILogger<SftpSourceService> logger)
+        ILogger<SftpSourceService> logger,
+        SftpHostPolicy hosts)
     {
         _sources = sources;
         _ledger = ledger;
@@ -46,11 +49,12 @@ public sealed class SftpSourceService
         _options = options.Value;
         _clock = clock;
         _logger = logger;
+        _hosts = hosts;
     }
 
     private Guid TenantId => _tenant.GetTenantId();
 
-    public SftpIntakeSettingsDto GetSettings() => new(_options.Enabled, _options.MaxFileSizeMb, SftpIntakeRules.FileTypes);
+    public SftpIntakeSettingsDto GetSettings() => new(true, _options.MaxFileSizeMb, SftpIntakeRules.FileTypes);
 
     public async Task<IReadOnlyList<SftpSourceDto>> ListAsync(CancellationToken cancellationToken = default)
     {
@@ -74,6 +78,7 @@ public sealed class SftpSourceService
     {
         var resolved = Resolve(request, saved: null);
         await EnsureUniqueNameAsync(resolved.Settings.Name, null, cancellationToken);
+        await EnsureHostAllowedAsync(resolved.Settings, cancellationToken);
         var source = SftpSource.Create(TenantId, resolved.Settings, resolved.Secrets, request.Enabled, _clock.GetUtcNow());
         await _sources.SaveAsync(source, cancellationToken);
         _logger.LogInformation("SFTP source {SourceId} created.", source.Id);
@@ -85,10 +90,19 @@ public sealed class SftpSourceService
         var source = await RequireAsync(id, cancellationToken);
         var resolved = Resolve(request, source);
         await EnsureUniqueNameAsync(resolved.Settings.Name, id, cancellationToken);
+        await EnsureHostAllowedAsync(resolved.Settings, cancellationToken);
         source.Update(resolved.Settings, resolved.Secrets, _clock.GetUtcNow());
         await _sources.SaveAsync(source, cancellationToken);
         _logger.LogInformation("SFTP source {SourceId} updated.", source.Id);
         return SftpSourceDto.From(source, await ImportedTodayAsync(id, cancellationToken));
+    }
+
+    private async Task EnsureHostAllowedAsync(SftpSourceSettings settings, CancellationToken cancellationToken)
+    {
+        if (SftpIntakeRules.HostError(settings.Host) is null && await _hosts.RefusalAsync(settings.Host, settings.Port, cancellationToken) is { } refusal)
+        {
+            throw SftpSourceValidationException.For("host", refusal);
+        }
     }
 
     /// <summary>Stops polling and deletes the stored credentials and file ledger. Files on the server are not changed.</summary>
@@ -278,7 +292,8 @@ public sealed class SftpSourceService
     private sealed record Resolved(SftpSourceSettings Settings, SftpSourceSecrets Secrets, PlainSecrets Plain);
 
     /// <summary>
-    /// Builds settings and credentials from a request. A secret left empty keeps the saved one; a new key never reuses the saved passphrase.
+    /// Builds settings and credentials from a request. A secret left empty keeps the saved one, unless the host, port or user name
+    /// changed: a saved secret is never sent to a place it was not entered for. A new key never reuses the saved passphrase.
     /// Collects every field error before throwing.
     /// </summary>
     private Resolved Resolve(SftpSourceRequest request, SftpSource? saved)
@@ -324,14 +339,16 @@ public sealed class SftpSourceService
         var newPassword = string.IsNullOrEmpty(request.Password) ? null : request.Password;
         var newKey = string.IsNullOrWhiteSpace(request.PrivateKey) ? null : request.PrivateKey;
         var newPassphrase = string.IsNullOrEmpty(request.PrivateKeyPassphrase) ? null : request.PrivateKeyPassphrase;
-        var savedPlain = saved is null ? new PlainSecrets(null, null, null) : Unprotect(_protector, saved.Secrets);
+        var moved = saved is not null && (!string.Equals(saved.Settings.Host.Trim(), settings.Host.Trim(), StringComparison.OrdinalIgnoreCase)
+            || saved.Settings.Port != settings.Port || saved.Settings.Username.Trim() != settings.Username.Trim());
+        var savedPlain = saved is null || moved ? new PlainSecrets(null, null, null) : Unprotect(_protector, saved.Secrets);
 
         var password = usesPassword ? newPassword ?? savedPlain.Password : null;
         var key = usesKey ? newKey ?? savedPlain.PrivateKey : null;
         var passphrase = usesKey ? newPassphrase ?? (newKey is null ? savedPlain.Passphrase : null) : null;
 
-        if (usesPassword && password is null) errors.Add(new SftpSourceValidationError("password", "Enter the password."));
-        if (usesKey && key is null) errors.Add(new SftpSourceValidationError("privateKey", "Choose the private key file."));
+        if (usesPassword && password is null) errors.Add(new SftpSourceValidationError("password", moved ? "The host, port or user name changed. Enter the password again." : "Enter the password."));
+        if (usesKey && key is null) errors.Add(new SftpSourceValidationError("privateKey", moved ? "The host, port or user name changed. Choose the private key file again." : "Choose the private key file."));
         if (newKey is not null && System.Text.Encoding.UTF8.GetByteCount(newKey) > SftpIntakeRules.MaxKeyBytes)
         {
             errors.Add(new SftpSourceValidationError("privateKey", "The key file is larger than 16 KB. Choose a private key file."));

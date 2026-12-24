@@ -12,6 +12,12 @@ public interface IIntegrationDestinationRepository
     Task<IntegrationDestination?> GetByIdAsync(Guid id, Guid tenantId, CancellationToken ct = default);
 
     /// <summary>
+    /// Replaces the configuration only when it is still <paramref name="expected"/>; false otherwise. For a value the server found by
+    /// itself: the version stays, so an edit that is open can still be saved.
+    /// </summary>
+    Task<bool> TryReplaceConfigurationAsync(Guid id, Guid tenantId, string expected, string replacement, CancellationToken ct = default);
+
+    /// <summary>
     /// Get all destinations for a tenant
     /// </summary>
     Task<IEnumerable<IntegrationDestination>> GetAllByTenantAsync(Guid tenantId, CancellationToken ct = default);

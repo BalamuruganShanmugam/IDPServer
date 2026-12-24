@@ -62,7 +62,7 @@ public sealed class ReviewerDirectoryTests
         await AssignedReviewAsync(zoe.Id);
         var finished = await AssignedReviewAsync(zoe.Id);
         finished.AcquireLock(zoe.Id, LockDuration, Now);
-        finished.Reject(zoe.Id, "Other", false, "not ours", Now);
+        finished.Reject(zoe.Id, "Other", "not ours", Now);
         await _reviews.UpdateAsync(finished);
         await _reviews.SaveAsync(NewReview()); // unassigned: counts for nobody
 

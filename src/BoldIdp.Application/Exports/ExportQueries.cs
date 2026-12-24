@@ -3,7 +3,7 @@ using BoldIdp.Domain.Exports;
 
 namespace BoldIdp.Application.Exports;
 
-public sealed record ExportListItem(Guid Id, Guid DocumentId, string? DocumentName, string Status, string DestinationName, int Attempts, string CorrelationId, DateTimeOffset CreatedOn, DateTimeOffset UpdatedOn);
+public sealed record ExportListItem(Guid Id, Guid DocumentId, string? DocumentName, string Status, string DestinationName, int Attempts, string CorrelationId, DateTimeOffset CreatedOn, DateTimeOffset UpdatedOn, string DestinationId = "", bool CanRetry = false);
 
 public sealed record ExportListResponse(IReadOnlyList<ExportListItem> Items, int Page, int PageSize, int Total);
 
@@ -11,7 +11,7 @@ public sealed record ExportDestinationInfo(string Id, string Name);
 
 public sealed record ExportMappingInfo(string Id, string Version);
 
-public sealed record ExportDetails(Guid Id, Guid DocumentId, string? DocumentName, string Status, ExportDestinationInfo Destination, ExportMappingInfo Mapping, int Attempts, int MaximumAttempts, string? FailureReason, string CorrelationId, string PayloadHash, DateTimeOffset CreatedOn, DateTimeOffset UpdatedOn, DateTimeOffset? LastAttemptOn);
+public sealed record ExportDetails(Guid Id, Guid DocumentId, string? DocumentName, string Status, ExportDestinationInfo Destination, ExportMappingInfo Mapping, int Attempts, int MaximumAttempts, string? FailureReason, string CorrelationId, string PayloadHash, DateTimeOffset CreatedOn, DateTimeOffset UpdatedOn, DateTimeOffset? LastAttemptOn, bool CanRetry = false);
 
 public sealed record ExportHistoryEvent(string Event, DateTimeOffset Timestamp, string CorrelationId, string? Detail);
 
@@ -35,9 +35,11 @@ public sealed class ExportQueryService
     private readonly IDeliveryAttemptRepository _attempts;
     private readonly BoldIdp.Domain.IDocumentRepository _documents;
     private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
+    private readonly BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? _destinations;
 
-    public ExportQueryService(IExportJobRepository jobs, IExportEventRepository events, IDeliveryAttemptRepository attempts, BoldIdp.Domain.IDocumentRepository documents, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
+    public ExportQueryService(IExportJobRepository jobs, IExportEventRepository events, IDeliveryAttemptRepository attempts, BoldIdp.Domain.IDocumentRepository documents, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, BoldIdp.Domain.Integrations.IIntegrationDestinationRepository? destinations = null)
     {
+        _destinations = destinations;
         _jobs = jobs;
         _events = events;
         _attempts = attempts;
@@ -79,10 +81,12 @@ public sealed class ExportQueryService
             ? null
             : (await _documents.GetAllAsync(cancellationToken)).Where(d => access.Covers(d.SchemaName)).Select(d => d.Id).ToHashSet();
         var found = await _jobs.QueryAsync(wanted, documentId, inScope, page, pageSize, cancellationToken);
+        var names = await DestinationNamesAsync(cancellationToken);
         var items = new List<ExportListItem>();
         foreach (var job in found.Items)
         {
-            items.Add(new ExportListItem(job.Id, job.DocumentId, await DocumentNameAsync(job.DocumentId, cancellationToken), job.Status.ToString(), DestinationName(job.DestinationId), job.Attempts, job.CorrelationId, job.CreatedOn, job.UpdatedOn));
+            var documentName = await DocumentNameAsync(job.DocumentId, cancellationToken);
+            items.Add(new ExportListItem(job.Id, job.DocumentId, documentName, job.Status.ToString(), DestinationName(job.DestinationId, names), job.Attempts, job.CorrelationId, job.CreatedOn, job.UpdatedOn, job.DestinationId, documentName is not null && CanRetry(job, names)));
         }
 
         return new ExportListResponse(items, page, pageSize, found.Total);
@@ -91,9 +95,11 @@ public sealed class ExportQueryService
     public async Task<ExportDetails> GetAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var job = await GetInScopeAsync(id, cancellationToken);
-        return new ExportDetails(job.Id, job.DocumentId, await DocumentNameAsync(job.DocumentId, cancellationToken), job.Status.ToString(),
-            new ExportDestinationInfo(job.DestinationId, DestinationName(job.DestinationId)), new ExportMappingInfo(job.ExportMappingId, job.ExportMappingVersion),
-            job.Attempts, ExportJob.MaximumAttempts, job.FailureReason, job.CorrelationId, job.PayloadHash, job.CreatedOn, job.UpdatedOn, job.LastAttemptOn);
+        var names = await DestinationNamesAsync(cancellationToken);
+        var documentName = await DocumentNameAsync(job.DocumentId, cancellationToken);
+        return new ExportDetails(job.Id, job.DocumentId, documentName, job.Status.ToString(),
+            new ExportDestinationInfo(job.DestinationId, DestinationName(job.DestinationId, names)), new ExportMappingInfo(job.ExportMappingId, job.ExportMappingVersion),
+            job.Attempts, ExportJob.MaximumAttempts, job.FailureReason, job.CorrelationId, job.PayloadHash, job.CreatedOn, job.UpdatedOn, job.LastAttemptOn, documentName is not null && CanRetry(job, names));
     }
 
     public async Task<ExportHistoryResponse> GetHistoryAsync(Guid id, CancellationToken cancellationToken = default)
@@ -122,10 +128,27 @@ public sealed class ExportQueryService
             throw new DocumentNotFoundForExportException(documentId);
         }
 
-        var latest = (await _jobs.GetByDocumentAsync(documentId, cancellationToken)).OrderByDescending(j => j.CreatedOn).FirstOrDefault();
-        return new DocumentExportStatusResponse(documentId, document.Status.ToString(), latest?.Status.ToString() ?? NotExported, latest?.Id);
+        var shown = NeedsAttentionFirst(await _jobs.GetByDocumentAsync(documentId, cancellationToken));
+        return new DocumentExportStatusResponse(documentId, document.Status.ToString(), shown?.Status.ToString() ?? NotExported, shown?.Id);
     }
 
+    private static readonly ExportStatus[] AttentionOrder =
+        [ExportStatus.FailedPermanent, ExportStatus.Failed, ExportStatus.Exporting, ExportStatus.Queued, ExportStatus.Pending, ExportStatus.Exported];
+
+    /// <summary>
+    /// The export that stands for the whole document: the latest one of each destination counts, and a failure or unfinished export
+    /// is never hidden by another destination's success. An error that belongs to no destination counts until a later export replaces it.
+    /// </summary>
+    private static ExportJob? NeedsAttentionFirst(IReadOnlyCollection<ExportJob> jobs)
+    {
+        var newest = jobs.OrderByDescending(j => j.CreatedOn).ToList();
+        return newest.DistinctBy(j => j.DestinationId)
+            .Where(j => j.DestinationId.Length > 0 || j == newest[0])
+            .OrderBy(j => Array.IndexOf(AttentionOrder, j.Status))
+            .FirstOrDefault();
+    }
+
+    /// <summary>Null when the document was deleted; its export cannot be retried then.</summary>
     private async Task<string?> DocumentNameAsync(Guid documentId, CancellationToken cancellationToken)
     {
         var document = await _documents.GetByIdAsync(documentId, cancellationToken);
@@ -133,8 +156,20 @@ public sealed class ExportQueryService
         return !string.IsNullOrWhiteSpace(document.DisplayFileName) ? document.DisplayFileName : document.OriginalFileName;
     }
 
-    private static string DestinationName(string destinationId)
+    /// <summary>The saved destinations by id; null when there are none to look up.</summary>
+    private async Task<IReadOnlyDictionary<Guid, string>?> DestinationNamesAsync(CancellationToken cancellationToken) =>
+        _destinations is null ? null : (await _destinations.GetAllByTenantAsync(ExportExecutor.DefaultTenantId, cancellationToken)).ToDictionary(d => d.Id, d => d.Name);
+
+    private static bool CanRetry(ExportJob job, IReadOnlyDictionary<Guid, string>? names) =>
+        job.Status == ExportStatus.FailedPermanent && !(names is not null && Guid.TryParse(job.DestinationId, out var id) && !names.ContainsKey(id));
+
+    private static string DestinationName(string destinationId, IReadOnlyDictionary<Guid, string>? names)
     {
+        if (names is not null && Guid.TryParse(destinationId, out var id))
+        {
+            return names.GetValueOrDefault(id, "Deleted destination");
+        }
+
         var colon = destinationId.LastIndexOf(':');
         return colon >= 0 && colon < destinationId.Length - 1 ? destinationId[(colon + 1)..] : destinationId;
     }

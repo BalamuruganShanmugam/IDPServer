@@ -16,3 +16,12 @@ scripts/
 src/BoldIdp.Api/storage/
 # Development-only settings must not ship in the image.
 **/appsettings.Development.json
+**/appsettings.Local*.json
+# Environment files, deployment docs, CI file, markdown and local databases.
+.env*
+deploy/
+Jenkinsfile
+*.md
+*.db
+skills-lock.json
+.secrets-allowlist

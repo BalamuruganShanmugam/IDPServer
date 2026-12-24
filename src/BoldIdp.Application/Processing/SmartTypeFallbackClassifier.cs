@@ -45,7 +45,8 @@ public sealed class SmartTypeFallbackClassifier
         var builtInName = BuiltInTypes.FirstOrDefault(b => Key(b) == Key(detected));
         if (builtInName is null) return null;
 
-        var package = packages.FirstOrDefault(p => Key(p.DocumentType) == Key(builtInName));
+        var matching = packages.Where(p => Key(p.DocumentType) == Key(builtInName)).ToList();
+        var package = matching.Count > 1 ? _source.FindByDocumentType(matching[0].DocumentType) ?? matching[0] : matching.FirstOrDefault();
         if (package is null) return null;
 
         var type = VocabularyNormalizer.Normalize(package.DocumentType);
@@ -60,7 +61,14 @@ public sealed class SmartTypeFallbackClassifier
             ClassificationConfidence = confidence,
             MatchedSchema = schema,
             ClassificationTimestamp = _clock.GetUtcNow(),
-            ClassificationSource = ClassificationSource.Engine
+            ClassificationSource = ClassificationSource.Engine,
+            // The detector gives only a type: with several schemas of it, or a threshold above the fixed confidence, a person must look (ST-SCHSEL).
+            SchemaReview = matching.Count > 1
+                ? matching.Select(p => p.SchemaSource == BoldIdp.Domain.SchemaPackages.SchemaSource.System).Distinct().Count() > 1 ? SchemaReviewReason.CloseToBuiltIn : SchemaReviewReason.PersonPicks
+                : (decimal)package.Classifier.Threshold > confidence ? SchemaReviewReason.BelowThreshold : null,
+            SchemaCandidates = matching.Count > 1
+                ? matching.Select(p => new SchemaCandidate(p.SchemaName, type, p.SchemaSource == BoldIdp.Domain.SchemaPackages.SchemaSource.System, confidence)).ToArray()
+                : []
         };
     }
 

@@ -40,6 +40,41 @@ public sealed class SchemaRematchTests
         Assert.Equal(DocumentStatus.ReviewRequired, (await rig.Legacy.GetByIdAsync(docId))!.Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reusing_a_saved_extraction_reads_the_file_from_storage_and_releases_it_afterwards(bool rematch)
+    {
+        var rig = await Rig.CreateAsync();
+        var (docId, jobId) = await rig.AddDocumentUnderReprocessAsync();
+        if (!rematch) (await rig.Jobs.GetAsync(jobId))!.CurrentStage = ManualReprocess.ReclassifyStage;
+
+        await (rematch ? rig.Processor.RematchJobAsync(jobId) : rig.Processor.ProcessJobAsync(jobId));
+
+        Assert.Equal(1, rig.Replay.Calls);
+        Assert.True(rig.Replay.BytesSeen > 0);
+        Assert.Equal(0, rig.Extractor.Calls);
+        Assert.Empty((await rig.Legacy.GetByIdAsync(docId))!.ContentBytes);
+    }
+
+    [Fact]
+    public async Task A_picked_schema_is_kept_when_the_saved_extraction_cannot_be_reused()
+    {
+        // ST-SCHSEL 10: the full run must not classify again and undo the person's choice.
+        var rig = await Rig.CreateAsync();
+        rig.Replay.ReturnNothing = true;
+        var (docId, jobId) = await rig.AddDocumentUnderReprocessAsync();
+        var doc = (await rig.Legacy.GetByIdAsync(docId))!;
+        doc.ClassificationResult = new ClassificationResult(docId, doc.DocumentType!, 0.8m, "m", "1", "Classified", [doc.DocumentType!]) { MatchedSchema = doc.SchemaName!, SchemaReview = SchemaReviewReason.PickedByPerson };
+
+        await rig.Processor.RematchJobAsync(jobId);
+
+        Assert.Equal(1, rig.Extractor.Calls);
+        Assert.Equal(0, rig.Engine.Calls);
+        Assert.Equal(SchemaReviewReason.PickedByPerson, (await rig.Legacy.GetByIdAsync(docId))!.ClassificationResult!.SchemaReview);
+        Assert.Equal(DocumentStatus.ReviewRequired, (await rig.Legacy.GetByIdAsync(docId))!.Status);
+    }
+
     [Fact]
     public async Task Worker_count_is_kept_within_bounds()
     {
@@ -288,6 +323,7 @@ public sealed class SchemaRematchTests
                 TenantId = Guid.Parse("00000000-0000-0000-0000-000000000001"),
                 FileName = "invoice.txt",
                 DisplayFileName = "invoice.txt",
+                StoragePath = path,
                 DocumentType = "Invoice",
                 ClassificationConfidence = 0.9m,
                 SchemaName = "Invoice",
@@ -309,12 +345,14 @@ public sealed class SchemaRematchTests
         private int _running;
         public int Calls;
         public int MaxConcurrent;
+        public int BytesSeen;
         public bool ReturnNothing;
         public TimeSpan Delay = TimeSpan.Zero;
 
         public ExtractionResult? Replay(DocumentContext document, DocumentExtraction saved)
         {
             Interlocked.Increment(ref Calls);
+            BytesSeen = document.ContentBytes.Length;
             var now = Interlocked.Increment(ref _running);
             int seen;
             while ((seen = MaxConcurrent) < now && Interlocked.CompareExchange(ref MaxConcurrent, now, seen) != seen) { }

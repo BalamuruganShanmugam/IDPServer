@@ -4,7 +4,8 @@ using System.Text.Json;
 using BoldIdp.Application.Abstractions;
 using BoldIdp.Domain.Integrations;
 
-public sealed record DestinationOperationResult(bool Success, string Message);
+/// <param name="HostKey">SFTP: the key the server showed.</param>
+public sealed record DestinationOperationResult(bool Success, string Message, string? HostKey = null, SftpHostKeyStatus? HostKeyProblem = null);
 
 /// <summary>Runs connection tests, sample sends and column discovery for REST, Database and SFTP destinations.</summary>
 public sealed class DestinationOperationsService
@@ -161,10 +162,16 @@ public sealed class DestinationOperationsService
     /// <summary>The schema's tables, found the way the destination wizard finds them (tables at any depth, through groups).</summary>
     public async Task<IReadOnlyList<SchemaTableSource>> SchemaTablesAsync(string? schemaName, CancellationToken ct)
     {
-        var tables = new List<SchemaTableSource>();
-        if (_schemas is null || string.IsNullOrWhiteSpace(schemaName)) return tables;
+        if (_schemas is null || string.IsNullOrWhiteSpace(schemaName)) return [];
         var package = (await _schemas.ResolveAsync(schemaName, ct)).Package;
-        if (package is null) return tables;
+        return package is null ? [] : TablesOf(package.Schema);
+    }
+
+    /// <summary>Every table of a schema with its columns, by path.</summary>
+    public static IReadOnlyList<SchemaTableSource> TablesOf(BoldIdp.Domain.SchemaPackages.SchemaDefinition schema)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        var tables = new List<SchemaTableSource>();
         void Walk(IEnumerable<BoldIdp.Domain.SchemaPackages.FieldDefinition> fields, string prefix)
         {
             foreach (var f in fields)
@@ -183,7 +190,7 @@ public sealed class DestinationOperationsService
             }
         }
 
-        Walk(package.Schema.Fields, string.Empty);
+        Walk(schema.Fields, string.Empty);
         return tables;
     }
 
@@ -209,20 +216,20 @@ public sealed class DestinationOperationsService
         string.IsNullOrWhiteSpace(Get(c, "schema")) ? (Get(c, "dbType", "SQL Server") == "PostgreSQL" ? "public" : "dbo") : Get(c, "schema"), Get(c, "table"),
         Get(c, "authMode") == "windows" && Get(c, "dbType", "SQL Server") != "PostgreSQL", Get(c, "trustServerCertificate") == "true");
 
-    public static SftpTarget SftpTargetFrom(Dictionary<string, string> c) => new(
+    public static SftpTarget SftpTargetFrom(Dictionary<string, string> c, bool recordFirstHostKey = false) => new(
         Get(c, "host"), int.TryParse(Get(c, "port", "22"), out var p) ? p : 22, Get(c, "authType", "SSH Key"),
         Get(c, "username"), Get(c, "secret"), Get(c, "destDir"),
         string.IsNullOrEmpty(Get(c, "passphrase")) ? null : Get(c, "passphrase"),
-        string.Equals(Get(c, "createFolderIfMissing"), "true", StringComparison.OrdinalIgnoreCase));
+        string.Equals(Get(c, "createFolderIfMissing"), "true", StringComparison.OrdinalIgnoreCase), Get(c, SftpHostKeys.ConfigKey), recordFirstHostKey);
 
     /// <summary>Save-time check of an SFTP destination folder; creates it only when the destination's "createFolderIfMissing" setting is on.</summary>
-    public async Task<DestinationOperationResult> EnsureSftpFolderAsync(Guid tenantId, string configJson, CancellationToken ct)
+    public async Task<DestinationOperationResult> EnsureSftpFolderAsync(Guid tenantId, string configJson, CancellationToken ct, bool recordFirstHostKey = false)
     {
-        var s = await _sftp.EnsureFolderAsync(tenantId, SftpTargetFrom(ParseConfig(configJson)), ct);
-        return new DestinationOperationResult(s.Success, s.Message);
+        var s = await _sftp.EnsureFolderAsync(tenantId, SftpTargetFrom(ParseConfig(configJson), recordFirstHostKey), ct);
+        return new DestinationOperationResult(s.Success, s.Message, s.HostKey, s.HostKeyProblem);
     }
 
-    public async Task<DestinationOperationResult> TestAsync(Guid tenantId, IntegrationDestinationType type, string configJson, CancellationToken ct)
+    public async Task<DestinationOperationResult> TestAsync(Guid tenantId, IntegrationDestinationType type, string configJson, CancellationToken ct, bool recordFirstHostKey = false)
     {
         var c = ParseConfig(configJson);
         switch (type)
@@ -231,8 +238,8 @@ public sealed class DestinationOperationsService
                 var d = await _db.TestAsync(tenantId, DbTarget(c), ct);
                 return new DestinationOperationResult(d.Success, d.Message);
             case IntegrationDestinationType.SFTP:
-                var s = await _sftp.TestAsync(tenantId, SftpTargetFrom(c), ct);
-                return new DestinationOperationResult(s.Success, s.Message);
+                var s = await _sftp.TestAsync(tenantId, SftpTargetFrom(c, recordFirstHostKey), ct);
+                return new DestinationOperationResult(s.Success, s.Message, s.HostKey, s.HostKeyProblem);
             case IntegrationDestinationType.RESTWebhook:
                 if (string.IsNullOrWhiteSpace(Get(c, "url"))) return new DestinationOperationResult(false, "Enter an endpoint URL.");
                 Dictionary<string, string> testHeaders;
@@ -289,14 +296,14 @@ public sealed class DestinationOperationsService
             case IntegrationDestinationType.SFTP:
                 var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
                     Get(c, "namingPattern", "{docType}_{id}_{date:yyyyMMdd_HHmmss}.{ext}"), "Invoice", "SAMPLE", false, mapped, null), ct);
-                return new DestinationOperationResult(s.Success, s.Message);
+                return new DestinationOperationResult(s.Success, s.Message, s.HostKey, s.HostKeyProblem);
             default:
                 return new DestinationOperationResult(false, $"Sending a sample to {type} is not supported here.");
         }
     }
 
     /// <summary>Delivers one stored payload snapshot to a saved destination. The export job id is the idempotency key for REST.</summary>
-    public async Task<DestinationOperationResult> DeliverAsync(Guid tenantId, IntegrationDestinationType type, string configJson, string payloadJson, Guid exportJobId, Guid documentId, CancellationToken ct, string? schemaName = null)
+    public async Task<DestinationOperationResult> DeliverAsync(Guid tenantId, IntegrationDestinationType type, string configJson, string payloadJson, Guid exportJobId, Guid documentId, CancellationToken ct, string? schemaName = null, string? savedMapping = null)
     {
         // FR-7D.5: the payload is shaped like the schema; REST and SFTP send it with its nesting, the database splits it into tables.
         JsonElement root;
@@ -314,7 +321,8 @@ public sealed class DestinationOperationsService
 
         IReadOnlyDictionary<string, object?> payload = BoldIdp.Application.Exports.StructuredPayload.ToTree(root);
 
-        var c = ParseConfig(configJson);
+        // The export's own mapping, when it has one: names do not change under an export that waits or is retried.
+        var c = ExportMappingSnapshot.Overlay(type, ParseConfig(configJson), savedMapping, schemaName);
         if (type == IntegrationDestinationType.SqlDatabase) c = ResolveSchemaMapping(c, schemaName);
         // REST and SFTP: the destination's field mapping for the document's schema renames and drops fields; values go as reviewed.
         else payload = PayloadFieldMapper.Apply(payload, PayloadFieldMapper.Resolve(c, schemaName));
@@ -341,9 +349,10 @@ public sealed class DestinationOperationsService
             case IntegrationDestinationType.SFTP:
                 var includePdf = string.Equals(Get(c, "includeOriginalPdf", "false"), "true", StringComparison.OrdinalIgnoreCase);
                 var originalPdf = includePdf ? await OriginalPdfAsync(documentId, ct) : null;
-                var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c), Get(c, "format", "JSON"),
+                // A saved destination without a key trusts the key of its first connection; the caller records it.
+                var s = await _sftp.SendAsync(tenantId, new SftpDeliveryRequest(SftpTargetFrom(c, recordFirstHostKey: true), Get(c, "format", "JSON"),
                     Get(c, "namingPattern", "{docType}_{id}_{date:yyyyMMdd_HHmmss}.{ext}"), "Document", documentId.ToString("N"), includePdf, payload, originalPdf), ct);
-                return new DestinationOperationResult(s.Success, s.Message);
+                return new DestinationOperationResult(s.Success, s.Message, s.HostKey, s.HostKeyProblem);
             default:
                 return new DestinationOperationResult(false, $"Delivery to {type} is not supported here.");
         }
@@ -606,6 +615,13 @@ public sealed class DestinationOperationsService
 
         return new DatabaseInspection(main, children);
     }
+
+    /// <summary>How long a rename waits for running exports, and an export for a rename.</summary>
+    public TimeSpan TablesWait { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Holds the destination's tables: together with other exports, or alone to rename (see <see cref="IDatabaseDestinationDispatcher.HoldTablesAsync"/>).</summary>
+    public Task<DestinationTablesHold> HoldTablesAsync(Guid tenantId, string configJson, bool alone, CancellationToken ct) =>
+        _db.HoldTablesAsync(tenantId, DbTarget(ParseConfig(configJson)), alone, TablesWait, ct);
 
     /// <summary>Applies structure changes the user confirmed (manage an existing table, rename a managed table or column).</summary>
     public async Task<DestinationOperationResult> ApplyDatabaseChangesAsync(Guid tenantId, string configJson, IReadOnlyList<DatabaseSchemaChange> changes, CancellationToken ct)

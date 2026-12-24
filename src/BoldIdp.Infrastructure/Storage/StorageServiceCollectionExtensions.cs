@@ -53,54 +53,21 @@ public static class StorageServiceCollectionExtensions
     }
 }
 
-/// <summary>Prepares the store at start-up and, when <c>Storage:VerifyOnStartup</c> is true, proves it can write, read and delete.</summary>
+/// <summary>Prepares the store at start-up (the Local store creates its folder) and logs the provider.</summary>
 internal sealed class ObjectStorageStartupService : IHostedService
 {
     private readonly IObjectStore _store;
-    private readonly StorageOptions _options;
     private readonly ILogger<ObjectStorageStartupService> _logger;
 
-    public ObjectStorageStartupService(IObjectStore store, IOptions<StorageOptions> options, ILogger<ObjectStorageStartupService> logger)
+    public ObjectStorageStartupService(IObjectStore store, ILogger<ObjectStorageStartupService> logger)
     {
         _store = store;
-        _options = options.Value;
         _logger = logger;
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         await _store.EnsureReadyAsync(cancellationToken);
-        if (_options.VerifyOnStartup)
-        {
-            var key = $"_healthcheck/{Guid.NewGuid():N}.txt";
-            var payload = Encoding.UTF8.GetBytes("bold-idp storage probe");
-            try
-            {
-                await using (var upload = new MemoryStream(payload, writable: false))
-                {
-                    await _store.PutAsync(key, upload, "text/plain", cancellationToken);
-                }
-
-                await using (var read = await _store.OpenReadAsync(key, cancellationToken)
-                    ?? throw new InvalidOperationException("The probe file was written but could not be read back."))
-                {
-                    using var copy = new MemoryStream();
-                    await read.CopyToAsync(copy, cancellationToken);
-                    if (!copy.ToArray().AsSpan().SequenceEqual(payload))
-                    {
-                        throw new InvalidOperationException("The probe file was read back with different content.");
-                    }
-                }
-
-                await _store.DeleteAsync(key, cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                throw new InvalidOperationException(
-                    $"Storage provider '{_store.ProviderName}' failed the start-up check (write, read, delete). Check the Storage settings.", exception);
-            }
-        }
-
         _logger.LogInformation("Document storage provider: {StorageProvider}", _store.ProviderName);
     }
 

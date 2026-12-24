@@ -8,8 +8,8 @@ public static class AiInfrastructureRegistration
     /// <summary>The AI client and the in-memory stores (replaced by <see cref="UseAiDatabase"/> when a database is configured).</summary>
     public static IServiceCollection AddAiInfrastructure(this IServiceCollection services)
     {
-        services.AddHttpClient(OpenAiCompatibleClient.HttpClientName);
-        services.AddSingleton<IAiClient, OpenAiCompatibleClient>();
+        services.AddSingleton<IAiClient, SyncfusionAiClient>();
+        services.AddSingleton<IAiSensitiveDetector, SyncfusionSensitiveDetector>();
         services.AddSingleton<IDocumentTextLayerReader, PdfTextLayerLineReader>();
         services.AddSingleton<IAiSettingsRepository, InMemoryAiSettingsRepository>();
         services.AddSingleton<IAiUsageRepository, InMemoryAiUsageRepository>();

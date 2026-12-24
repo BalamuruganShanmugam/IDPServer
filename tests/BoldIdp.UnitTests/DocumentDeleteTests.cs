@@ -44,13 +44,16 @@ public sealed class DocumentDeleteTests
         public readonly InMemoryReviewRepository Reviews = new();
         public readonly Storage Files = new();
         public readonly InMemoryAdminAuditEventRepository AuditEvents = new();
+        public readonly BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportJobRepository Exports = new();
+        public readonly BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportEventRepository ExportEvents = new();
         public readonly DocumentDeleteService Service;
 
         public Rig()
         {
             Extractions = new BoldIdp.Infrastructure.InMemoryDocumentExtractionRepository(Documents);
             var audit = new AdminAuditLog(AuditEvents, new DefaultTenantProvider(), TimeProvider.System, NullLogger<AdminAuditLog>.Instance);
-            Service = new DocumentDeleteService(Documents, Extractions, Reviews, Files, audit);
+            Service = new DocumentDeleteService(Documents, Extractions, Reviews, Files, audit, exports: Exports, exportEvents: ExportEvents,
+                exportLock: new BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportExecutionLock());
         }
 
         public async Task<DocumentContext> AddAsync(DocumentStatus status, Guid? tenant = null)
@@ -58,8 +61,13 @@ public sealed class DocumentDeleteTests
             var id = Guid.NewGuid();
             var document = new DocumentContext
             {
-                Id = id, TenantId = tenant ?? Tenant, Status = status, SchemaName = "Invoice", DocumentType = "Invoice",
-                DisplayFileName = "invoice.pdf", StoragePath = $"documents/{id:N}.pdf"
+                Id = id,
+                TenantId = tenant ?? Tenant,
+                Status = status,
+                SchemaName = "Invoice",
+                DocumentType = "Invoice",
+                DisplayFileName = "invoice.pdf",
+                StoragePath = $"documents/{id:N}.pdf"
             };
             await Documents.UpsertAsync(document);
             Files.Files.Add(document.StoragePath);
@@ -102,6 +110,38 @@ public sealed class DocumentDeleteTests
         Assert.Null(await rig.Extractions.GetByDocumentIdAsync(document.Id));
         Assert.Null(await rig.Reviews.GetAsync(Tenant, review.Id));
         Assert.Empty(rig.Files.Files);
+    }
+
+    [Fact]
+    public async Task Deleting_a_document_stops_its_waiting_exports_and_keeps_the_others()
+    {
+        // 0001: the export kept waiting and was sent after the document was deleted.
+        var rig = new Rig();
+        var (document, other) = (await rig.AddAsync(DocumentStatus.Completed), await rig.AddAsync(DocumentStatus.Completed));
+        var now = DateTimeOffset.UtcNow;
+        async Task<BoldIdp.Domain.Exports.ExportJob> JobAsync(Guid documentId, bool queued)
+        {
+            var job = BoldIdp.Domain.Exports.ExportJob.CreatePending(documentId, "Invoice", "m", "1", Guid.NewGuid().ToString(), "corr", "{}", "HASH", "u", now);
+            if (queued) job.Queue(now);
+            await rig.Exports.SaveAsync(job);
+            return job;
+        }
+
+        var (pending, queued, kept, delivered) = (await JobAsync(document.Id, false), await JobAsync(document.Id, true), await JobAsync(other.Id, true), await JobAsync(document.Id, true));
+        delivered.StartExecution(now);
+        delivered.MarkExported(now);
+
+        var result = await rig.Service.DeleteAsync(Tenant, [document.Id], Actor, default);
+
+        Assert.Equal([document.Id], result.Deleted);
+        foreach (var job in new[] { pending, queued })
+        {
+            Assert.Equal((BoldIdp.Domain.Exports.ExportStatus.FailedPermanent, "Document was deleted", 0), (job.Status, job.FailureReason, job.Attempts));
+            Assert.Contains(await rig.ExportEvents.GetByExportJobAsync(job.Id), e => e.Detail == "Document was deleted");
+        }
+
+        Assert.Equal(BoldIdp.Domain.Exports.ExportStatus.Queued, kept.Status);
+        Assert.Equal(BoldIdp.Domain.Exports.ExportStatus.Exported, delivered.Status);
     }
 
     [Fact]

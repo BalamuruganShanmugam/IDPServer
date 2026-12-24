@@ -16,7 +16,7 @@ public sealed class AiPersistenceRoundTripTests
         {
             TenantId = Guid.NewGuid(),
             Enabled = true,
-            Provider = AiProvider.Custom,
+            Provider = AiProvider.Ollama,
             BaseUrl = "http://10.0.0.5:8000/v1",
             DeploymentName = string.Empty,
             Model = "llama3",
@@ -33,7 +33,7 @@ public sealed class AiPersistenceRoundTripTests
         var back = (TenantAiSettings)_serializer.Deserialize(_serializer.Serialize(settings), typeof(TenantAiSettings));
 
         Assert.Equal(_serializer.Serialize(settings), _serializer.Serialize(back));
-        Assert.Equal(AiProvider.Custom, back.Provider);
+        Assert.Equal(AiProvider.Ollama, back.Provider);
         Assert.Equal(settings.LastTestedAtUtc, back.LastTestedAtUtc);
         Assert.True(back.HasApiKey);
     }

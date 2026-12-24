@@ -1,5 +1,6 @@
 using BoldIdp.Application.Monitoring;
 using BoldIdp.Domain;
+using BoldIdp.Domain.Exports;
 using BoldIdp.Domain.Reviews;
 using ReviewStatus = BoldIdp.Domain.Reviews.ReviewStatus;
 using BoldIdp.Infrastructure.Persistence;
@@ -111,19 +112,11 @@ public sealed class DatabaseMonitoringReadStore : IMonitoringReadStore
     public async Task<int> CountPendingExportsAsync(Guid tenantId, IReadOnlyCollection<string>? schemaNames = null, CancellationToken cancellationToken = default)
     {
         await using var db = await OpenAsync(cancellationToken);
-        var pending = MonitoringFacts.PendingExportStatuses;
-        var pendingJobs = await (
-                from exportJob in db.ExportJobs.AsNoTracking()
-                join document in InSchemas(db.Documents.AsNoTracking(), schemaNames) on exportJob.DocumentId equals document.Id
-                where document.TenantId == tenantId && pending.Contains(exportJob.Status)
-                select exportJob.Id)
+        // Export = documents whose export succeeded, whether approved by a reviewer or automatically (BUG-0026).
+        return await InSchemas(db.Documents.AsNoTracking(), schemaNames)
+            .Where(d => d.TenantId == tenantId
+                && db.ExportJobs.Any(j => j.DocumentId == d.Id && j.Status == ExportStatus.Exported))
             .CountAsync(cancellationToken);
-        // Approved and auto-approved documents have left Review and are in Export even before an export job exists.
-        var approvedWithoutJob = await InSchemas(db.Documents.AsNoTracking(), schemaNames)
-            .Where(d => d.TenantId == tenantId && (d.Status == DocumentStatus.Completed || d.Status == DocumentStatus.Ready)
-                && !db.ExportJobs.Any(j => j.DocumentId == d.Id))
-            .CountAsync(cancellationToken);
-        return pendingJobs + approvedWithoutJob;
     }
 
     // Same rule as MonitoringFacts.InSchemas, in SQL: null is all; documents not yet classified are always kept.

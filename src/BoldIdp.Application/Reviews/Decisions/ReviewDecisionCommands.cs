@@ -123,6 +123,12 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
             ReviewConcurrencyGuard.EnsureRowVersion(review, request.RowVersion);
             review.EnsureCanWrite(request.UserId, now, requireInReview: true, "approve", request.CanManage);
 
+            // ST-SCHSEL 9: close schemas of the same kind wait for a person's pick. Fresh read: the pick is stored on the document.
+            if (_documents is not null && SchemaChoice.MustPick(await _documents.GetByIdAsync(review.DocumentId, cancellationToken)))
+            {
+                throw new ReviewDomainException(ReviewFailureKind.Validation, SchemaChoice.PickFirst);
+            }
+
             // S-004R §1.10: final schema verification at approval re-resolves required fields from the schema service.
             var schema = await _schemas.GetSchemaAsync(review.DocumentType, cancellationToken);
             var required = RequiredFieldResolver.RequiredFields(schema).Select(f => f.Name).ToList();
@@ -135,6 +141,11 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
             var overrideReason = string.IsNullOrWhiteSpace(request.OverrideReason) ? null : request.OverrideReason.Trim();
             Func<IReadOnlyList<BoldIdp.Domain.DocumentExtractionField>, IReadOnlyList<ApprovalRuleIssue>>? ruleCheck = package is null ? null : approved =>
             {
+                // Not a rule: an override never lets text into a number field.
+                var losing = BoldIdp.Application.Reviews.Workspace.BestValue.LosingIds(review.OriginalFields, package.Schema);
+                var numbers = BoldIdp.Application.Reviews.Workspace.ReviewNumberCheck.Problems(package.Schema, approved.Where(f => !losing.Contains(f.Id)).Select(f => (f.FieldName, (string?)f.FieldValue)).ToList());
+                if (numbers.Count > 0) throw BoldIdp.Application.Reviews.Workspace.ReviewNumberCheck.Refusal(numbers);
+
                 var issues = BoldIdp.Application.Reviews.Workspace.ReviewRuleCheck.Issues(package, approved, review.OriginalFields);
                 if (overrideReason is not null && !request.CanOverride && issues.Any(i => i.Severity == "error"))
                 {

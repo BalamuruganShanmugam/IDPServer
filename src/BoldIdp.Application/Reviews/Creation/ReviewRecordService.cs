@@ -154,7 +154,8 @@ public sealed class ReviewRecordService : IReviewRecordService
             fields,
             failed.Select(v => new ValidationErrorDto(v.FieldName, v.Message, v.Code)).ToArray(),
             forceReview,
-            DateTime.UtcNow);
+            DateTime.UtcNow,
+            classification?.SchemaReview is not null and not SchemaReviewReason.PickedByPerson);
     }
 
     private static decimal Normalize(decimal value) => ConfidenceCalculator.Normalize(value);

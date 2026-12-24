@@ -3,6 +3,7 @@ namespace BoldIdp.Infrastructure.Integrations;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using BoldIdp.Application;
 using BoldIdp.Application.Abstractions;
 using BoldIdp.Domain.Integrations;
 
@@ -27,7 +28,7 @@ public sealed class SecretResolver : ISecretResolver
         if (secretReference.StartsWith("env:", StringComparison.OrdinalIgnoreCase))
         {
             var varName = secretReference[4..].Trim();
-            var variable = await _repository.GetByNameAsync(varName, tenantId, cancellationToken);
+            var variable = await _repository.GetByNameAsync(varName, DefaultTenant.VariablesOwner(tenantId), cancellationToken);
             if (variable == null)
             {
                 throw new InvalidOperationException($"Referenced environment variable '{varName}' was not found.");

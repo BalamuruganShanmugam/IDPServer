@@ -99,6 +99,17 @@ public sealed class InMemoryIntegrationDestinationRepository : IIntegrationDesti
         return Task.FromResult(destination);
     }
 
+    public Task<bool> TryReplaceConfigurationAsync(Guid id, Guid tenantId, string expected, string replacement, CancellationToken ct = default)
+    {
+        if (!_destinations.TryGetValue(id, out var stored) || stored.TenantId != tenantId) return Task.FromResult(false);
+        lock (stored)
+        {
+            if (stored.ConfigurationJson != expected) return Task.FromResult(false);
+            stored.ConfigurationJson = replacement;
+            return Task.FromResult(true);
+        }
+    }
+
     public Task DeleteAsync(Guid id, Guid tenantId, CancellationToken ct = default)
     {
         if (!_destinations.TryGetValue(id, out var dest) || dest.TenantId != tenantId)

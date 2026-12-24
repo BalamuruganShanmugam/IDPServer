@@ -66,8 +66,8 @@ public sealed class AiTableExtractionTests
         {
             TenantId = DefaultTenant.Id,
             Enabled = true,
-            Provider = AiProvider.OpenRouter,
-            BaseUrl = "https://openrouter.ai/api/v1",
+            Provider = AiProvider.OpenAI,
+            BaseUrl = "https://OpenAI.ai/api/v1",
             Model = "vendor/model",
             EncryptedApiKey = _protector.Protect("sk"),
         }).GetAwaiter().GetResult();

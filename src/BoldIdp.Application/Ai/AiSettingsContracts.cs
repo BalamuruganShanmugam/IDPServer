@@ -7,7 +7,7 @@ namespace BoldIdp.Application.Ai;
 /// <see cref="ApiKey"/>: null or empty keeps the saved key; <c>env:NAME</c> points at a tenant Environment Variable; any other
 /// text is the key itself and is stored encrypted. <see cref="ClearApiKey"/> removes the saved key.
 /// <see cref="Enabled"/> is ignored by the test endpoint, and so are the masking settings: they do not change the connection.
-/// Masking: <see cref="Masking"/> is On or Off (On masks the values of fields marked Sensitive); null keeps the saved setting.
+/// Masking: <see cref="Masking"/> is On or Off (On masks personal data found in the text); null keeps the saved setting.
 /// </summary>
 public sealed record SaveAiSettingsRequest(
     bool Enabled,
@@ -76,6 +76,7 @@ public static class AiSettingsMessages
     public const string EnterModel = "Enter the model name.";
     public const string InvalidModel = "The model name must not contain spaces and must be at most 100 characters.";
     public const string EnterApiKey = "Enter an API key.";
+    public const string EnterKeyAgain = "The provider or server URL changed. Enter the API key again.";
     public const string InvalidKeyReference = "Use env:NAME, where NAME is upper-case letters, digits and underscores.";
     public const string TestBeforeTurningOn = "Test the connection before turning AI on.";
     public const string KeyNotReadable = "The saved API key could not be read. Enter it again.";

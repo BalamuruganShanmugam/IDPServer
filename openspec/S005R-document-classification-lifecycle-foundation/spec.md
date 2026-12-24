@@ -1,5 +1,7 @@
 # S005R Enterprise Document Classification, Schema Package & Lifecycle Foundation
 
+> Original plan, since implemented. "Current state" and "not started" below describe the time of writing. Current behaviour: SV-PIPELINE, SV-SCHEMA and SV-DOCUMENTS in `openspec/specs/INDEX.md`.
+
 | Field | Value |
 |---|---|
 | Specification ID | S005R (repository forms: `S005R` in folders/WP names, `S-005R` in prose) |
@@ -477,6 +479,7 @@ Gate: unit + integration + architecture suites green; any failure → ask user (
 - `POST /reviews/{id}/validate` (`Review.Work`, operation `ValidateReview`) returns the validation view for the saved draft plus unsaved `modifiedFields`. It saves nothing and does not change the row version.
 - Confidence: the field's own `confidenceThreshold` is the only confidence setting. A rule's `minimumConfidence` is still stored (old packages load unchanged) but no longer raises an issue. The defaults for a field with no threshold are unchanged.
 - Date rules accept `mode` `past` (today or earlier) or `future` (today or later).
+- The built-in invoice schema checks subtotal - discount + tax = total. The discount may be missing, positive or printed as a negative amount. A total from which a printed discount was not deducted is refused. An invoice whose subtotal is already printed after the discount is refused too; a person with `Review.Override` can approve it with a reason. A stored invoice schema keeps the rule it was saved with; "Reset to default" brings the new one.
 - Expression rules compare amounts by their number: currency symbols (`$`, `€`), a three-letter code (`USD 12,600.00`) and spaces are ignored, and `12.600,00` is read as a decimal comma. `1,008` stays one thousand and eight.
 - "Block export when validation fails" applies only to unresolved failures. When it is on and an error rule still fails on the approved values, the export job is created as `FailedPermanent` with reason `ValidationFailed`. An approval made through an override counts as acknowledging and accepting the failures, so the document exports normally, and the workspace reports `exportBlocked = false` for it. The override is raised before `ReviewCompleted`, so it is audited before the export step runs.
 - Not evaluated: a schema expression rule that cannot be decided because a field it reads has no value (for example `TotalAmount > 100` with no TotalAmount) is returned in the validation view's `issues[]` with `evaluation = "notEvaluated"`. Its primary field is the first missing field. It is not a failure: it is not counted in `issueCount`, does not set `exportBlocked`, and never blocks approve. A rule that is decided without the value (for example `total != null`) still fails as before.
@@ -498,3 +501,4 @@ Gate: unit + integration + architecture suites green; any failure → ask user (
 | IDP-RULES | 2026-12-03 | FR-7D.7 export: "Block export when validation fails" blocks only unresolved failures (`ValidationFailed`); overridden approvals export; workspace `exportBlocked` agrees | Export integration tests (blocked without override, allowed with override) PASS; full suites in the PR |
 | IDP-RULES | 2026-12-03 | FR-7D.7 fix: expression rules read amounts with currency marks, so `subtotalAmount + taxAmount != totalAmount` fires on extracted values such as `$12,600.00` | `Invoice_rules_give_one_error_and_one_warning` (4 value formats) PASS; full suites in the PR |
 | IDP-RULEVAL | 2026-12-04 | FR-7D.7: `evaluation = notEvaluated` issues and `relatedFields` on workspace and validate issues (additive); `SchemaRuleEvaluator.NotEvaluated`, `ValidationRuleEngine.NotEvaluated`; not-evaluated issues excluded from `issueCount`, `exportBlocked` and approval | Solution build PASS. `SchemaRulesTests` 15/15 (3 new), review and rule unit filter 650 with the new tests PASS, `RuleBasedApprovalApiTests` 5/5. Full unit and integration suites NOT RUN |
+| 0001 | 2026-12-23 | FR-7D.7 fix: the total rule of the built-in invoice schema counts the discount, so a correct invoice with a discount can be approved | `InvoiceTotalRuleTests` |

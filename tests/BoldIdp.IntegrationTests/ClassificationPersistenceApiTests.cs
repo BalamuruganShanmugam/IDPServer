@@ -19,7 +19,7 @@ public sealed class ClassificationPersistenceApiTests : IClassFixture<WebApplica
     {
         var client = _factory.CreateClient();
         using var content = new MultipartFormDataContent();
-        var file = new StreamContent(new MemoryStream("Invoice Number: INV-9\nTotal Amount: 42\nTax Amount: 2"u8.ToArray()));
+        var file = new StreamContent(new MemoryStream(SamplePdf.WithText("Invoice Number: INV-9\nTotal Amount: 42\nTax Amount: 2")));
         file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
         content.Add(file, "Document", "passport.pdf");
         var upload = await client.PostAsync("/api/v1/documents/upload", content);
@@ -52,7 +52,7 @@ public sealed class ClassificationPersistenceApiTests : IClassFixture<WebApplica
     {
         var client = _factory.CreateClient();
         using var content = new MultipartFormDataContent();
-        var file = new StreamContent(new MemoryStream("Invoice Number: INV-9\nTotal Amount: 42\nTax Amount: 2"u8.ToArray()));
+        var file = new StreamContent(new MemoryStream(SamplePdf.WithText("Invoice Number: INV-9\nTotal Amount: 42\nTax Amount: 2")));
         file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
         content.Add(file, "Document", "receipt.pdf");
         var upload = await client.PostAsync("/api/v1/documents/upload", content);
@@ -77,7 +77,8 @@ public sealed class ClassificationPersistenceApiTests : IClassFixture<WebApplica
     private async Task<DocumentContext?> WaitForClassificationAsync(Guid id)
     {
         var repo = _factory.Services.GetRequiredService<InMemoryDocumentRepository>();
-        for (var i = 0; i < 100; i++)
+        // Up to 60 seconds: reading the first PDF of a run loads the PDF library, which is slow on a busy machine.
+        for (var i = 0; i < 600; i++)
         {
             var d = await repo.GetByIdAsync(id);
             if (d?.DocumentType is not null && d.SchemaName is not null) return d;

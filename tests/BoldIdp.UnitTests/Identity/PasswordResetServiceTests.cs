@@ -21,7 +21,7 @@ public sealed class PasswordResetServiceTests
     private readonly InMemoryAdminAuditEventRepository _events = new();
     private readonly InMemoryInvitationOutbox _outbox = new();
     private readonly SecureTokenService _tokens = new();
-    private readonly Pbkdf2PasswordHasher _hasher = new(Options.Create(new IdentitySettings { PasswordIterations = 1_000 }));
+    private readonly Pbkdf2PasswordHasher _hasher = new(1_000);
     private readonly PasswordResetService _resets;
     private readonly UserAdministrationService _admin;
     private readonly AdminActor _adminActor = new(Guid.NewGuid(), "Asha Verma");

@@ -119,40 +119,6 @@ public sealed class AiSettingsService
         return response;
     }
 
-    /// <summary>
-    /// The models the provider offers, for the model dropdown, using the values in the request (saved or not) and the saved key when no
-    /// new key is given. The model itself is not checked, and nothing is saved or audited: the list is read-only.
-    /// </summary>
-    public async Task<AiModelListResult> ListModelsAsync(SaveAiSettingsRequest request, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var existing = await LoadAsync(cancellationToken);
-        var candidate = await BuildAsync(request, existing, requireComplete: true, cancellationToken);
-        var errors = candidate.Errors.Where(e => e.Field != "model").ToList();
-        if (errors.Count > 0)
-        {
-            throw new AiSettingsValidationException(errors);
-        }
-
-        if (candidate.Settings.Provider == AiProvider.AzureOpenAI)
-        {
-            return AiModelListResult.Fail("Azure uses your deployment name. Type it in Deployment; the model name is optional.");
-        }
-
-        var (connection, error) = await ResolveConnectionAsync(candidate.Settings, cancellationToken);
-        if (connection is null)
-        {
-            return AiModelListResult.Fail(error!);
-        }
-
-        if (candidate.NewPlainKey is { } plain)
-        {
-            connection = connection with { ApiKey = plain };
-        }
-
-        return await _client.ListModelsAsync(connection, cancellationToken);
-    }
-
     /// <summary>The connection to use for the tenant's saved settings, or null with the reason when the key cannot be read.</summary>
     public async Task<(AiConnection? Connection, string? Error)> ResolveConnectionAsync(TenantAiSettings settings, CancellationToken cancellationToken = default)
     {
@@ -191,7 +157,7 @@ public sealed class AiSettingsService
         };
     }
 
-    private static string MaskingText(TenantAiSettings s) => s.MaskingMode == AiMaskingMode.Off ? "Off" : "On (Sensitive fields)";
+    private static string MaskingText(TenantAiSettings s) => s.MaskingMode == AiMaskingMode.Off ? "Off" : "On";
 
     private async Task<TenantAiSettings> LoadAsync(CancellationToken cancellationToken) =>
         await _settings.GetAsync(TenantId, cancellationToken) ?? TenantAiSettings.CreateDefault(TenantId);
@@ -279,7 +245,7 @@ public sealed class AiSettingsService
             {
                 if (requireComplete) errors.Add(new("baseUrl", AiSettingsMessages.EnterServerUrl));
             }
-            else if (!IsValidBaseUrl(settings.BaseUrl, allowHttp: provider == AiProvider.Custom))
+            else if (!IsValidBaseUrl(settings.BaseUrl, allowHttp: provider is AiProvider.Ollama or AiProvider.FoundryLocal))
             {
                 errors.Add(new("baseUrl", AiSettingsMessages.InvalidServerUrl));
             }
@@ -296,6 +262,14 @@ public sealed class AiSettingsService
 
         string? newPlainKey = null;
         var key = request.ClearApiKey ? null : request.ApiKey?.Trim();
+        if (string.IsNullOrEmpty(key) && settings.HasApiKey && !SameServer(settings, existing))
+        {
+            // The saved key was entered for another server; it is never sent to this one.
+            settings.EncryptedApiKey = string.Empty;
+            settings.ApiKeyReference = string.Empty;
+            errors.Add(new("apiKey", AiSettingsMessages.EnterKeyAgain));
+        }
+
         if (!string.IsNullOrEmpty(key))
         {
             if (key.StartsWith("env:", StringComparison.OrdinalIgnoreCase))
@@ -325,7 +299,7 @@ public sealed class AiSettingsService
             errors.Add(new("apiKey", AiSettingsMessages.VariableNotFound(variable)));
         }
 
-        if (preset.RequiresApiKey && !settings.HasApiKey && requireComplete)
+        if (preset.RequiresApiKey && !settings.HasApiKey && requireComplete && errors.All(e => e.Field != "apiKey"))
         {
             errors.Add(new("apiKey", AiSettingsMessages.EnterApiKey));
         }
@@ -341,6 +315,13 @@ public sealed class AiSettingsService
         }
 
         return new Candidate(settings, newPlainKey, keyIdentity, errors);
+    }
+
+    private static bool SameServer(TenantAiSettings a, TenantAiSettings b)
+    {
+        return a.Provider == b.Provider && Normal(a.BaseUrl) == Normal(b.BaseUrl);
+
+        static string Normal(string url) => (Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.AbsoluteUri : url).TrimEnd('/');
     }
 
     private static bool IsValidBaseUrl(string url, bool allowHttp) =>

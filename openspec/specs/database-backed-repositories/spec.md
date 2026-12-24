@@ -33,6 +33,7 @@ table at startup is removed as a read source.
 | 273473 S-9 (NFR-05) | Identity: users, sign-in sessions, admin audit events | Migration `AddIdentityTables` (both engines). `bold_users` has one column per plain value (name, email, `normalized_email`, status, password hash, invitation and reset token hashes with expiry, deleted flag, timestamps); only the role assignments (a nested list) are JSON (`roles_json`). The normalized email is unique per tenant among non-deleted users (filtered index); token hashes are indexed. `bold_auth_sessions` stores only the token hash (unique), indexed by user. `bold_admin_audit_events` has every event field as a column, a database identity `sequence` for ordering events in the same instant, and an index on tenant + time. With `Database:Provider` InMemory the in-memory stores are kept. The bootstrap administrator is created only when its email is not found, so a restart against the database does not create it again. |
 
 ## Migrations
+- **Current migrations per engine:** `InitialCreate`, `AddEnvironmentVariablesAndSftp`, `AddIdentityTables`, `AddReviewLockSessions`. The single-migration rule below is no longer followed; add a new migration for a schema change and ask before regenerating.
 - **Before the first release there is a single migration per engine, `InitialCreate`** (`Persistence/Migrations/PostgreSql` and `SqlServer`). While the product is unreleased, a schema change is made by regenerating it: delete both folders' migration files and run `scripts/db/ef-migrations.sh add InitialCreate`. Developers then drop their local database.
 - **The first release freezes it.** From that release on, `InitialCreate` is never edited or regenerated: every schema change is a new migration (`ef-migrations add <Name>`) that upgrades a database from the previous release, and the release check upgrades a copy of the previous release's database, not only a fresh install.
 - The backfill SQL that earlier migrations carried (filling new columns from stored JSON) is not needed for a fresh database and is gone; write it again in the migration that adds a column to an existing table.
@@ -52,8 +53,10 @@ table at startup is removed as a read source.
 5. **Test the upgrade, not only a fresh install:** start the new build against a database written by the previous release.
 
 ## Remaining in memory (by design, not persisted)
+- Email, folder and SFTP sources, mailbox sign-ins and import ledgers: files when `EmailIntake` runs in Live mode or `EmailIntake:Storage:Mode` is File, otherwise memory. The database is not used for them (SG-05).
+- Source activity, email polling state and the OAuth sign-in state.
 - Users, sessions and admin audit events are stored in the database since 273473 S-9; they stay in memory only when `Database:Provider` is InMemory.
-- Connector credentials (`InMemoryConnectorCredentialProvider`): nothing stores credentials yet, so where they come from (environment, vault) is a security decision still to be made.
+- Connector credentials (`InMemoryConnectorCredentialProvider`): used only by a package's own API mapping. Destinations take secrets from encrypted environment variables (`bold_environment_variables`).
 - Per-review lock gates (`ReviewLockService.Gates`) and the review creation gate: they only reduce contention inside one process; correctness across instances comes from the review row version and the unique active-review index.
 - Caches and clients that hold no business data (viewer PDF cache, Gmail/Graph clients, worker health counters).
 
@@ -62,3 +65,4 @@ table at startup is removed as a read source.
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-14 | TASK-0002 | ADO 273473 | feature | Migrated to leaf-v3 header and added implementation log | Header, Implementation Log |
+| 2026-12-23 | SPEC-REVIEW | not assigned | docs | Current migrations, stores that are still files or memory, and connector credentials corrected. Checked against the code at 6f0fd84. Tests NOT RUN | Migrations, Remaining in memory |

@@ -145,6 +145,7 @@ public static class ScannedPdfPages
     {
         var reads = new Dictionary<int, string>();
         using var input = new MemoryStream(pdf, writable: false);
+        using var call = SyncfusionStreamCleanup.Track();
         using var converter = new PdfToImageConverter();
         converter.Load(input);
         foreach (var number in pageNumbers)

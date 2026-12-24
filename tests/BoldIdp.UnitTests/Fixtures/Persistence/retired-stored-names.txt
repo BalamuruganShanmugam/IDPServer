@@ -1,0 +1,5 @@
+# Stored names (type:name) that are no longer read, on purpose. Each needs a decision. Rows that hold them still load; the value is ignored.
+# Re-extraction after a rejection was removed in December 2026 (work item 0001): rejecting is final and never starts a new extraction.
+Review:<RequiresReExtraction>k__BackingField
+Review:requiresReExtraction
+ReviewRejected:RequiresReExtraction

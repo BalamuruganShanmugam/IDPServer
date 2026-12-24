@@ -9,7 +9,7 @@ Status: IMPLEMENTED
 
 ## 1. What to build
 
-A tenant admin creates a **REST API source**. Bold IDP gives it an HTTPS endpoint and an API key (and an HMAC secret when signing is on). An external system then `POST`s one PDF, JPG or PNG file per request to the endpoint. Bold IDP checks the caller, stores the file through the **existing upload pipeline** (`UploadDocumentCommand`), and returns `202 Accepted` with a document id. The caller can poll a status endpoint for the result.
+A tenant admin creates a **REST API source**. Bold IDP gives it an HTTPS endpoint and an API key (and an HMAC secret when signing is on). An external system then `POST`s one to 20 PDF, JPG or PNG files per request to the endpoint (`ApiIntakeRules.MaxBatchFiles`; one file keeps the single-document answer, several return a list). Bold IDP checks the caller, stores the file through the **existing upload pipeline** (`UploadDocumentCommand`), and returns `202 Accepted` with a document id. The caller can poll a status endpoint for the result.
 
 ### 1.1 In scope (this spec)
 
@@ -105,7 +105,7 @@ InboundUploadService.UploadAsync   checks in this exact order, stops at the firs
    8  rate limits ........................................................... 429 RateLimited (+ Retry-After)
    9  monthly page limit not reached (unless overage allowed) .............. 403 QuotaExceeded
   10  Idempotency-Key ≤ 100 chars, externalReference ≤ 200 chars ............ 400 InvalidField
-  11  exactly one file in field "file" ...................................... 400 FileMissing
+  11  1 to 20 files in field "file" ......................................... 400 FileMissing
   12  file size ≤ source max ................................................ 413 FileTooLarge
   13  content is PDF, JPG or PNG ............................................ 415 UnsupportedFileType
   14  idempotency: same key seen in 7 days → same file: replay 202; other file: 409 IdempotencyConflict
@@ -169,7 +169,7 @@ A replayed idempotent request returns the **same body** as the first time, statu
 
 | HTTP | code | detail (exact text) |
 | --- | --- | --- |
-| 400 | `FileMissing` | Send exactly one file in the form field "file". |
+| 400 | `FileMissing` | Send between 1 and 20 files in the form field "file". |
 | 400 | `InvalidField` | externalReference can have at most 200 characters. — or — Idempotency-Key can have at most 100 characters. |
 | 401 | `ApiKeyMissing` | The request could not be authenticated. |
 | 401 | `ApiKeyInvalid` | The request could not be authenticated. |
@@ -196,3 +196,4 @@ A replayed idempotent request returns the **same body** as the first time, statu
 | S009E | 2026-11-27 | S-009E SRV-01..SRV-12 applied (migrations not generated) | build NOT RUN (no .NET SDK), unit NOT RUN, integration NOT RUN, lint NOT RUN |
 | TASK-0002 | 2026-12-14 | Migrated to leaf-v3 header (ADO 273473) | Header, Implementation Log |
 | IDP-0006 | 2026-12-16 | REST dispatcher sends POST only | unit PASS (known unrelated failures noted in PR) |
+| SPEC-REVIEW | 2026-12-23 | Docs only: batch of up to 20 files per request, as in the code at 6f0fd84 | Tests NOT RUN |

@@ -3,7 +3,8 @@
 # All settings come from environment variables (Database__Provider, Storage__Provider, ...). See deploy/DEPLOYMENT.md.
 
 # ---------- build ----------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG TARGETARCH
 WORKDIR /src
 
 # Restore first (cached until a project file changes).
@@ -15,10 +16,17 @@ COPY src/BoldIdp.Contracts/BoldIdp.Contracts.csproj src/BoldIdp.Contracts/
 COPY src/BoldIdp.Domain/BoldIdp.Domain.csproj src/BoldIdp.Domain/
 COPY src/BoldIdp.Infrastructure/BoldIdp.Infrastructure.csproj src/BoldIdp.Infrastructure/
 COPY src/BoldIdp.SharedKernel/BoldIdp.SharedKernel.csproj src/BoldIdp.SharedKernel/
-RUN dotnet restore src/BoldIdp.Api/BoldIdp.Api.csproj
+RUN dotnet restore src/BoldIdp.Api/BoldIdp.Api.csproj -a $TARGETARCH
 
 COPY src/ src/
-RUN dotnet publish src/BoldIdp.Api/BoldIdp.Api.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false
+RUN dotnet publish src/BoldIdp.Api/BoldIdp.Api.csproj \
+    -c Release \
+    -a $TARGETARCH \
+    --self-contained false \
+    -o /app/publish \
+    --no-restore \
+    /p:UseAppHost=false
+RUN find /app/publish/runtimes -type f -name '*.pdb' -delete
 
 # ---------- runtime ----------
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
@@ -27,8 +35,11 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 # Check this list against the Syncfusion OCR Linux/Docker guide for the Syncfusion version in use.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        libfontconfig1 libfreetype6 libgdiplus \
-        libleptonica-dev libtesseract-dev \
+        libfontconfig1 \
+        libfreetype6 \
+        libgdiplus \
+        liblept5 \
+        libtesseract5 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -46,10 +57,9 @@ RUN lib="$(ls /lib/*-linux-gnu/libdl.so.2 /usr/lib/*-linux-gnu/libdl.so.2 2>/dev
 RUN mkdir -p /var/lib/boldidp/files && chown -R "$APP_UID" /var/lib/boldidp
 VOLUME ["/var/lib/boldidp/files"]
 
-ENV ASPNETCORE_HTTP_PORTS=8080 \
-    ASPNETCORE_ENVIRONMENT=Production \
-    DOTNET_RUNNING_IN_CONTAINER=true \
-    Storage__RootPath=/var/lib/boldidp/files
+# The base image already sets ASPNETCORE_HTTP_PORTS=8080 and DOTNET_RUNNING_IN_CONTAINER=true; the files folder default
+# (Storage:RootPath) is /var/lib/boldidp/files in appsettings.json.
+ENV ASPNETCORE_ENVIRONMENT=Production
 
 USER $APP_UID
 EXPOSE 8080

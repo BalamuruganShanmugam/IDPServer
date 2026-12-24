@@ -1,8 +1,10 @@
+using BoldIdp.Application.Monitoring;
 using BoldIdp.Application.MappingProfiles;
 using BoldIdp.Contracts.Common;
 using BoldIdp.Contracts.Documents;
 using BoldIdp.Domain;
 using BoldIdp.Domain.Documents;
+using BoldIdp.Domain.Exports;
 using BoldIdp.Domain.Processing;
 using FluentValidation;
 using MediatR;
@@ -12,6 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using BoldIdp.SharedKernel;
 using ApplicationBackgroundJobQueue = Bold.IDP.Application.Abstractions.Queue.IBackgroundJobQueue;
 using ApplicationDocumentRepository = BoldIdp.Application.Abstractions.Repositories.IDocumentRepository;
+using ApplicationExportJobRepository = BoldIdp.Application.Abstractions.Repositories.IExportJobRepository;
 using ApplicationDocumentStorageService = Bold.IDP.Application.Abstractions.Storage.IDocumentStorageService;
 using ApplicationProcessingJobRepository = BoldIdp.Application.Abstractions.Repositories.IProcessingJobRepository;
 
@@ -76,7 +79,9 @@ public sealed record SaveDocumentReviewDraftCommand(Guid DocumentId, string? Com
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
 
-public sealed record ApproveDocumentReviewCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+/// <param name="Approval">The approval of the document's open review. Its ReviewId is filled in by the handler. Without it nothing is approved.</param>
+public sealed record ApproveDocumentReviewCommand(Guid DocumentId, string? Comments = null, string? ReviewerId = null, Guid? TenantId = null,
+    BoldIdp.Application.Reviews.Decisions.ApproveReviewCommand? Approval = null) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Reviews.Authorization.ReviewPermissions.Work;
 }
@@ -164,7 +169,7 @@ public sealed class OverrideDocumentClassificationCommandValidator : AbstractVal
     {
         RuleFor(x => x.DocumentId).NotEmpty();
         RuleFor(x => x.DocumentType).NotEmpty().MaximumLength(128);
-        RuleFor(x => x.Reason).NotEmpty().MaximumLength(512);
+        RuleFor(x => x.Reason).NotEmpty().WithMessage("Give a reason for changing the type.").MaximumLength(512);
     }
 }
 
@@ -350,6 +355,8 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
 
         var storagePath = await _documentStorageService.SaveAsync(uploadFile, cancellationToken);
 
+        // The file is stored: from here on the upload is finished even if the browser disconnects. Stopping between these writes would leave a
+        // document in Processing with no job to process it.
         var document = new BoldIdp.Domain.Documents.Document
         {
             Id = storageDocumentId,
@@ -364,7 +371,7 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        await _documentRepository.SaveAsync(document, cancellationToken);
+        await _documentRepository.SaveAsync(document, CancellationToken.None);
 
         var job = new DocumentProcessingJob
         {
@@ -377,7 +384,7 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
 
-        await _processingJobRepository.SaveAsync(job, cancellationToken);
+        // The job row is saved below, after the document row: the database queue claims any Queued job row by polling, so a worker must never find a job whose document is not there yet.
 
         // TEMPORARY: incoming tenant ignored. Remove when SDK-015 Multi-Tenant Framework is implemented.
         var legacyDocument = new DocumentContext(
@@ -408,10 +415,11 @@ public sealed class UploadDocumentCommandHandler : IRequestHandler<UploadDocumen
         legacyDocument.AddAudit(HistoryEventTypes.DocumentUploaded, request.Request.UserId?.ToString());
         legacyDocument.AddAudit(HistoryEventTypes.DocumentRegistered, request.Request.UserId?.ToString());
         legacyDocument.TransitionTo(DocumentStatus.Processing);
-        await _legacyDocumentRepository.UpsertAsync(legacyDocument, cancellationToken);
+        await _legacyDocumentRepository.UpsertAsync(legacyDocument, CancellationToken.None);
+        await _processingJobRepository.SaveAsync(job, CancellationToken.None);
 
         // Queue last: the processor must find the registered document (with its creator and timestamps), never build its own.
-        await _backgroundJobQueue.QueueAsync(job.JobId, cancellationToken);
+        await _backgroundJobQueue.QueueAsync(job.JobId, CancellationToken.None);
 
         _logger.LogInformation(
             "Upload completed DocumentId={DocumentId} JobId={JobId} FileName={FileName} FileSize={FileSize}",
@@ -480,16 +488,27 @@ public sealed class GetDocumentClassificationQueryHandler : IRequestHandler<GetD
     }
 }
 
+/// <summary>
+/// A person sets the type of a document in review. The open review is closed as replaced and the saved text is matched to the schema of
+/// the new type, which opens a fresh review; the document is never approved automatically (ST-SCHSEL 10, 12).
+/// </summary>
 public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandler<OverrideDocumentClassificationCommand, DocumentClassificationDto?>
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Processing.ISchemaResolver _schemaResolver;
 
     private readonly BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? _activePackages;
+    private readonly BoldIdp.Application.Reviews.Locking.ReviewLockService? _locks;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository? _reviews;
+    private readonly BoldIdp.Application.Reviews.Audit.ReviewEventDrain? _drain;
 
     public OverrideDocumentClassificationCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Processing.ISchemaResolver schemaResolver,
-        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null)
+        BoldIdp.Application.SchemaPackages.ActiveSchemaPackageSource? activePackages = null, BoldIdp.Application.Reviews.Locking.ReviewLockService? locks = null,
+        BoldIdp.Application.Abstractions.Repositories.IReviewRepository? reviews = null, BoldIdp.Application.Reviews.Audit.ReviewEventDrain? drain = null)
     {
+        _locks = locks;
+        _reviews = reviews;
+        _drain = drain;
         _activePackages = activePackages;
         _documentRepository = documentRepository;
         _schemaResolver = schemaResolver;
@@ -509,6 +528,53 @@ public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandl
         }
 
         document.EnsureNotArchived();
+        // An approved document may be delivered already, and nothing would continue one that is not in review.
+        if (document.Status is DocumentStatus.Completed or DocumentStatus.Rejected or DocumentStatus.Failed or DocumentStatus.Processing)
+        {
+            throw new DocumentLifecycleException("The type can only be changed while the document is in review.", document.Status, DocumentStatus.Processing);
+        }
+
+        // FR-7D.10: resolve against the current enabled packages, custom ones included.
+        if (_activePackages is not null) await _activePackages.RefreshAsync(cancellationToken);
+        var schema = _schemaResolver.Resolve(request.DocumentType);
+        // The resolver answers with the schema for unknown documents when the type has none.
+        const string unknown = BoldIdp.Application.Processing.VocabularyNormalizer.Unknown;
+        if (!string.Equals(request.DocumentType.Trim(), unknown, StringComparison.OrdinalIgnoreCase) && schema.SchemaName == _schemaResolver.Resolve(unknown).SchemaName)
+        {
+            throw new FluentValidation.ValidationException($"There is no active schema for the type \"{request.DocumentType.Trim()}\". Pick another type, or activate a schema for it first.");
+        }
+
+        if (_locks is null || _reviews is null || _drain is null || document.Status != DocumentStatus.ReviewRequired)
+        {
+            return await ApplyAsync(document, request, schema, cancellationToken);
+        }
+
+        var tenantId = TenantGuard.EnsureTenant(document.TenantId);
+        var active = (await _reviews.GetByDocumentIdAsync(tenantId, document.Id, cancellationToken))
+            .Where(r => r.ReviewStatus is BoldIdp.Domain.Reviews.ReviewStatus.NeedsReview or BoldIdp.Domain.Reviews.ReviewStatus.InReview)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefault()
+            ?? throw new DocumentLifecycleException("The document has no open review. Reprocess it first, then change the type.", document.Status, DocumentStatus.Processing);
+
+        return await _locks.RunExclusiveAsync(active.TenantId, active.Id, async (review, now) =>
+        {
+            if (review.ReviewStatus is not (BoldIdp.Domain.Reviews.ReviewStatus.NeedsReview or BoldIdp.Domain.Reviews.ReviewStatus.InReview))
+            {
+                throw new DocumentLifecycleException("The review was finished in the meantime. Refresh the page.", document.Status, DocumentStatus.Processing);
+            }
+
+            // Same order as a schema pick: the review first, then the document, then the event that queues the re-match.
+            review.CloseForSchemaPick($"A person changed the type to {request.DocumentType}. The saved text is matched to {schema.SchemaName} again.", now);
+            await _reviews.UpdateAsync(review, cancellationToken);
+            var dto = await ApplyAsync(document, request, schema, cancellationToken);
+            await _drain.DrainAsync(review, BoldIdp.SharedKernel.CorrelationContext.Current is { Length: > 0 } c ? c : Guid.NewGuid().ToString("N"), cancellationToken);
+            return dto;
+        }, cancellationToken);
+    }
+
+    private async Task<DocumentClassificationDto?> ApplyAsync(DocumentContext document, OverrideDocumentClassificationCommand request,
+        BoldIdp.Domain.SchemaPackages.SchemaMetadata schema, CancellationToken cancellationToken)
+    {
         var overriddenAtUtc = DateTimeOffset.UtcNow;
         var oldDocumentType = document.DocumentType ?? string.Empty;
         var oldSchemaName = document.SchemaName ?? string.Empty;
@@ -516,10 +582,7 @@ public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandl
         document.ClassificationConfidence = 1.0m;
         document.ClassificationSource = nameof(ClassificationSource.ManualOverride);
         document.ClassificationTimestamp = overriddenAtUtc;
-        // FR-7D.10: resolve against the current enabled packages, custom ones included.
-        if (_activePackages is not null) await _activePackages.RefreshAsync(cancellationToken);
-        var schema = _schemaResolver.Resolve(request.DocumentType);
-        document.SchemaName = schema.SchemaName;
+        document.SchemaName = document.MatchedSchema = schema.SchemaName;
         document.SchemaVersion = schema.SchemaVersion.ToString();
         document.SchemaSource = schema.SchemaSource.ToString();
 
@@ -538,7 +601,9 @@ public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandl
             ClassifiedAtUtc = overriddenAtUtc,
             AllowOverride = true,
             ClassificationConfidence = 1.0m,
-            ClassificationSource = ClassificationSource.ManualOverride
+            ClassificationSource = ClassificationSource.ManualOverride,
+            MatchedSchema = schema.SchemaName,
+            SchemaReview = SchemaReviewReason.PickedByPerson
         };
         if (document.Status != DocumentStatus.Processing && document.CanTransitionTo(DocumentStatus.Processing))
         {
@@ -566,9 +631,11 @@ public sealed class GetDocumentDetailQueryHandler : IRequestHandler<GetDocumentD
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
+    private readonly BoldIdp.Application.Exports.DocumentExportStatuses? _exports;
 
-    public GetDocumentDetailQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository)
+    public GetDocumentDetailQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Exports.DocumentExportStatuses? exports = null)
     {
+        _exports = exports;
         _documentRepository = documentRepository;
         _reviewRepository = reviewRepository;
     }
@@ -582,7 +649,7 @@ public sealed class GetDocumentDetailQueryHandler : IRequestHandler<GetDocumentD
         }
 
         var review = await RepositoryInvestigation.FindReviewAsync(_reviewRepository, document, cancellationToken);
-        var dto = DocumentMappingProfile.ToRepositoryDto(document) with { HasReview = review is not null, ReviewId = review?.Id, ReviewStatus = review?.ReviewStatus.ToString() };
+        var dto = DocumentMappingProfile.ToRepositoryDto(document) with { HasReview = review is not null, ReviewId = review?.Id, ReviewStatus = review?.ReviewStatus.ToString(), Export = _exports is null ? null : await _exports.ForAsync(document.Id, cancellationToken) };
         return ApiResponse<DocumentRepositoryDto>.Success(dto);
     }
 }
@@ -602,16 +669,21 @@ public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
+    private readonly ApplicationExportJobRepository? _exportJobs;
 
-    public GetDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
+    public GetDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, ApplicationExportJobRepository? exportJobs = null)
     {
         _documentRepository = documentRepository;
         _scope = scope;
+        _exportJobs = exportJobs;
     }
 
     public async Task<ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>> Handle(GetDocumentsQuery request, CancellationToken cancellationToken)
     {
         var access = await DocumentScope.ForCallerAsync(_scope, cancellationToken);
+        var exportStatuses = !string.Equals(request.Stage?.Trim(), nameof(PipelineStage.Export), StringComparison.OrdinalIgnoreCase) || _exportJobs is null
+            ? new Dictionary<Guid, List<ExportStatus>>()
+            : (await _exportJobs.GetAllAsync(cancellationToken)).GroupBy(job => job.DocumentId).ToDictionary(group => group.Key, group => group.Select(job => job.Status).ToList());
         var documents = (await _documentRepository.GetAllAsync(cancellationToken))
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
             .Where(document => DocumentScope.Covers(access, document))
@@ -622,7 +694,7 @@ public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery
             .Where(document => !request.Confidence.HasValue || DocumentMappingProfile.ToInboxItemDto(document).ExtractionConfidence >= request.Confidence.Value)
             .Where(document => string.IsNullOrWhiteSpace(request.Source) || DocumentInboxSearch.Contains(DocumentMappingProfile.ToInboxItemDto(document).SourceSystem, request.Source))
             .Where(document => string.IsNullOrWhiteSpace(request.Search) || DocumentInboxSearch.MatchesSearch(document, request.Search))
-            .Where(document => string.IsNullOrWhiteSpace(request.Stage) || DocumentInboxSearch.MatchesStage(document, request.Stage))
+            .Where(document => string.IsNullOrWhiteSpace(request.Stage) || DocumentInboxSearch.MatchesStage(document, request.Stage, exportStatuses.GetValueOrDefault(document.Id) ?? []))
             .Where(document => request.From is null || document.UploadedAtUtc >= request.From)
             .Where(document => request.To is null || document.UploadedAtUtc <= request.To)
             .OrderByDescending(x => x.UploadedAtUtc)
@@ -642,10 +714,12 @@ public sealed class GetDocumentRepositoryQueryHandler : IRequestHandler<GetDocum
 {
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
+    private readonly BoldIdp.Application.Exports.DocumentExportStatuses? _exports;
     private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
-    public GetDocumentRepositoryQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
+    public GetDocumentRepositoryQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, BoldIdp.Application.Exports.DocumentExportStatuses? exports = null)
     {
+        _exports = exports;
         _documentRepository = documentRepository;
         _reviewRepository = reviewRepository;
         _scope = scope;
@@ -660,9 +734,10 @@ public sealed class GetDocumentRepositoryQueryHandler : IRequestHandler<GetDocum
             .ToArray();
 
         var reviews = await RepositoryInvestigation.ReviewIdsByDocumentAsync(_reviewRepository, allDocuments, cancellationToken);
+        var exports = _exports is null ? null : await _exports.AllAsync(cancellationToken);
         var documents = allDocuments
             .OrderByDescending(document => document.CreatedAt)
-            .Select(document => RepositoryInvestigation.WithReview(DocumentMappingProfile.ToRepositoryDto(document), reviews))
+            .Select(document => RepositoryInvestigation.WithReview(DocumentMappingProfile.ToRepositoryDto(document) with { Export = exports?.GetValueOrDefault(document.Id, BoldIdp.Application.Exports.DocumentExportStatuses.None) }, reviews))
             .ToArray();
 
         var response = new DocumentRepositoryViewDto
@@ -801,7 +876,33 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
     // laid out like review (schema path and table row), so a table has the same rows in both.
     // A finished document with no active review (approved automatically, so no review was created, or reprocessed and approved after its
     // earlier reviews were replaced) is shown with its own schema by the same rules, instead of nothing or a replaced review's schema.
-    private sealed record ViewScope(IReadOnlySet<Guid>? Visible, BoldIdp.Domain.SchemaPackages.SchemaDefinition? Schema);
+    // Review: the current review, whose approved values and order of fields win over the extraction's.
+    private sealed record ViewScope(IReadOnlySet<Guid>? Visible, BoldIdp.Domain.SchemaPackages.SchemaDefinition? Schema, BoldIdp.Domain.Reviews.Review? Review = null);
+
+    // Once a person approved the document, only what they approved is shown. Before that the extracted values are, in the order of the
+    // review: an extraction stored before the order was recorded has none of its own, and the review was saved in the right order.
+    private static DocumentExtraction? AsReviewed(DocumentContext document, DocumentExtraction? extraction, BoldIdp.Domain.Reviews.Review? review)
+    {
+        if (review is null) return extraction;
+        if (review is { ReviewStatus: BoldIdp.Domain.Reviews.ReviewStatus.Approved, ApprovedData: { } approved })
+        {
+            // A review keeps confidence as 0 to 1, an extraction as 0 to 100.
+            var fields = approved.Fields.ToList();
+            foreach (var field in fields) field.Confidence = BoldIdp.Application.Reviews.Contracts.ConfidenceScale.ToPercent(field.Confidence);
+            return With(extraction ?? ExtractionPersistenceMapper.ToDocumentExtraction(document), fields);
+        }
+
+        if (extraction is null) return null;
+        var order = review.OriginalFields.Select((f, i) => (f.Id, i)).ToDictionary(x => x.Id, x => x.i);
+        return With(extraction, extraction.Fields.OrderBy(f => order.GetValueOrDefault(f.Id, int.MaxValue)).ToList());
+    }
+
+    private static DocumentExtraction With(DocumentExtraction source, List<DocumentExtractionField> fields) =>
+        new(source.DocumentId, source.DocumentType, source.ExtractionEngine, source.ExtractionVersion, source.OverallConfidence, source.ExtractedAtUtc, fields, source.NativeMetadata, source.RawPayload)
+        {
+            Id = source.Id,
+            ResultMetadata = source.ResultMetadata,
+        };
 
     private static bool IsFinished(DocumentStatus status) =>
         status is DocumentStatus.Completed or DocumentStatus.Ready or DocumentStatus.Archived;
@@ -827,7 +928,7 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
         if (review is null) return new ViewScope(new HashSet<Guid>(), null);
         var package = await BoldIdp.Application.Reviews.Workspace.ReviewPackages.ResolveAsync(_versions, _packages, review, ct);
         var scope = BoldIdp.Application.Reviews.Workspace.ReviewScope.Resolve(package, review.GetEffectiveFields(), review.OriginalFields);
-        return new ViewScope(scope?.Visible, package?.Schema);
+        return new ViewScope(scope?.Visible, package?.Schema, active);
     }
 
     private static DocumentExtractionDto WithPlacement(DocumentExtractionDto dto, BoldIdp.Domain.SchemaPackages.SchemaDefinition? schema)
@@ -855,7 +956,7 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
         {
             if (document.ExtractionResult is null) return null;
             var pending = await ScopeAsync(document, null, cancellationToken);
-            return WithPlacement(DocumentMappingProfile.ToExtractionDto(document, null, pending.Visible), pending.Schema);
+            return WithPlacement(DocumentMappingProfile.ToExtractionDto(document, AsReviewed(document, null, pending.Review), pending.Visible), pending.Schema);
         }
 
         var scope = await ScopeAsync(document, extraction, cancellationToken);
@@ -864,7 +965,7 @@ public sealed class GetDocumentExtractionQueryHandler : IRequestHandler<GetDocum
 
         await _documentRepository.UpsertAsync(document, cancellationToken);
 
-        return WithPlacement(DocumentMappingProfile.ToExtractionDto(document, extraction, scope.Visible), scope.Schema);
+        return WithPlacement(DocumentMappingProfile.ToExtractionDto(document, AsReviewed(document, extraction, scope.Review), scope.Visible), scope.Schema);
     }
 }
 
@@ -1041,8 +1142,11 @@ public sealed class GetDocumentViewerWorkspaceQueryHandler : IRequestHandler<Get
 {
     private readonly IDocumentRepository _documentRepository;
 
-    public GetDocumentViewerWorkspaceQueryHandler(IDocumentRepository documentRepository)
+    private readonly BoldIdp.Application.Exports.DocumentExportStatuses? _exports;
+
+    public GetDocumentViewerWorkspaceQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Exports.DocumentExportStatuses? exports = null)
     {
+        _exports = exports;
         _documentRepository = documentRepository;
     }
 
@@ -1059,11 +1163,9 @@ public sealed class GetDocumentViewerWorkspaceQueryHandler : IRequestHandler<Get
             return new DocumentViewerAccessResult<DocumentViewerWorkspaceDto> { Found = true, Forbidden = true };
         }
 
-        return new DocumentViewerAccessResult<DocumentViewerWorkspaceDto>
-        {
-            Found = true,
-            Data = DocumentMappingProfile.ToViewerWorkspaceDto(document, request.CanDownload)
-        };
+        var workspace = DocumentMappingProfile.ToViewerWorkspaceDto(document, request.CanDownload);
+        if (_exports is not null) workspace = workspace with { Metadata = workspace.Metadata with { Export = await _exports.ForAsync(document.Id, cancellationToken) } };
+        return new DocumentViewerAccessResult<DocumentViewerWorkspaceDto> { Found = true, Data = workspace };
     }
 }
 
@@ -1195,13 +1297,21 @@ public sealed class SaveDocumentReviewDraftCommandHandler : IRequestHandler<Save
     }
 }
 
+/// <summary>
+/// The older approve address: approves the document's open review with the same command as POST /reviews/{id}/approve, so the lock, the
+/// row version, unconfirmed values and failing rules are checked in one place. It never completes a document by itself.
+/// </summary>
 public sealed class ApproveDocumentReviewCommandHandler : IRequestHandler<ApproveDocumentReviewCommand, DocumentViewerAccessResult<DocumentReviewDto>>
 {
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository? _reviews;
+    private readonly ISender? _sender;
 
-    public ApproveDocumentReviewCommandHandler(IDocumentRepository documentRepository)
+    public ApproveDocumentReviewCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository? reviews = null, ISender? sender = null)
     {
         _documentRepository = documentRepository;
+        _reviews = reviews;
+        _sender = sender;
     }
 
     public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(ApproveDocumentReviewCommand request, CancellationToken cancellationToken)
@@ -1217,16 +1327,17 @@ public sealed class ApproveDocumentReviewCommandHandler : IRequestHandler<Approv
             return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
         }
 
-        DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
-        DocumentReviewWorkflow.AppendComments(document, request.Comments);
-        document.ReviewAssignment!.ReviewStatus = ReviewStatus.Approved;
-        document.ReviewCompletedAtUtc = DateTimeOffset.UtcNow;
-        document.TransitionTo(DocumentStatus.Completed);
-        document.CurrentStage = ProcessingStage.Approved;
-        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
-        document.AddAudit(HistoryEventTypes.ReviewApproved, request.ReviewerId);
+        document.EnsureNotArchived();
+        var open = _reviews is null ? null
+            : (await _reviews.GetByDocumentIdAsync(document.TenantId, document.Id, cancellationToken))
+                .FirstOrDefault(r => r.ReviewStatus is BoldIdp.Domain.Reviews.ReviewStatus.NeedsReview or BoldIdp.Domain.Reviews.ReviewStatus.InReview);
+        if (open is null || _sender is null || request.Approval is null)
+        {
+            throw new BoldIdp.Domain.Reviews.ReviewDomainException(BoldIdp.Domain.Reviews.ReviewFailureKind.InvalidTransition, "This document has no open review to approve.");
+        }
 
-        await _documentRepository.UpsertAsync(document, cancellationToken);
+        await _sender.Send(request.Approval with { ReviewId = open.Id }, cancellationToken);
+        document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken) ?? document;
 
         return new DocumentViewerAccessResult<DocumentReviewDto>
         {
@@ -1490,9 +1601,16 @@ internal static class DocumentInboxSearch
     }
 
     /// <summary>The Home/Monitor pipeline stage (Ingest, Classify, Extract, Validate, Review), ST-011.</summary>
-    public static bool MatchesStage(DocumentContext document, string stage) =>
-        BoldIdp.Application.Monitoring.MetricDefinitions.StageOf(document.Status, document.CurrentStage) is { } current
-        && string.Equals(current.ToString(), stage.Trim(), StringComparison.OrdinalIgnoreCase);
+    public static bool MatchesStage(DocumentContext document, string stage, IReadOnlyCollection<ExportStatus> exportJobs)
+    {
+        if (string.Equals(stage.Trim(), nameof(PipelineStage.Export), StringComparison.OrdinalIgnoreCase))
+        {
+            return BoldIdp.Application.Monitoring.MetricDefinitions.IsInExport(exportJobs);
+        }
+
+        return BoldIdp.Application.Monitoring.MetricDefinitions.StageOf(document.Status, document.CurrentStage) is { } current
+            && string.Equals(current.ToString(), stage.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool MatchesSearch(DocumentContext document, string searchTerm)
     {

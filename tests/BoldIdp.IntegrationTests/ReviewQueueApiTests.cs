@@ -56,7 +56,7 @@ public sealed class ReviewQueueApiTests : IClassFixture<WebApplicationFactory<Pr
         var data = body.TryGetProperty("data", out var d) ? d : body;
         var item = data.GetProperty("items").EnumerateArray().First(i => i.GetProperty("reviewId").GetGuid() == id);
         var names = item.EnumerateObject().Select(p => p.Name).ToList();
-        Assert.All(names, n => Assert.Contains(n, new[] { "reviewId", "documentName", "documentType", "schemaName", "schemaVersion", "reviewReason", "issueCount", "confidence", "reviewStatus", "updatedAt", "assignedTo", "lockedBy" }));
+        Assert.All(names, n => Assert.Contains(n, new[] { "reviewId", "documentName", "documentType", "schemaName", "schemaVersion", "reviewReason", "issueCount", "confidence", "reviewStatus", "updatedAt", "assignedTo", "assignedToName", "lockedBy", "lockedByName" }));
         Assert.Equal("Invoice", item.GetProperty("documentType").GetString());
         Assert.Equal("Invoice Processing", item.GetProperty("schemaName").GetString());
         Assert.Equal("1.0", item.GetProperty("schemaVersion").GetString());

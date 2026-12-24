@@ -3,16 +3,11 @@ using BoldIdp.Domain;
 namespace BoldIdp.Application.Processing;
 
 /// <summary>
-/// Raised when a document has nothing to process: it is empty, or every page is blank. The processor fails the document with this
-/// message, and the message becomes the document's failure reason (shown on the Failed status).
-/// </summary>
-public sealed class DocumentContentEmptyException(string message) : Exception(message);
-
-/// <summary>
 /// Decides whether a document has any meaningful content once OCR and extraction have run. A blank page still comes back from the
 /// extractor as a page, often with an empty image on it, so the presence of pages or images says nothing: only readable text counts
 /// (the PDF's text layer, the OCR read of scanned pages, or the text of extracted fields, table cells and barcodes). Scanned documents
-/// are judged after OCR, so a scan with readable text continues normally.
+/// are judged after OCR, so a scan with readable text continues normally. The text returned here is shown as the failure reason; the failure
+/// is recorded with the reason code <see cref="DocumentFailureReasons.NoExtractableContent"/>.
 /// </summary>
 public static class DocumentContentCheck
 {

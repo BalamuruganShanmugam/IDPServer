@@ -29,7 +29,16 @@ public sealed class DatabaseAiSettingsRepository : IAiSettingsRepository
         await using var db = await _contexts.CreateDbContextAsync(cancellationToken);
         var id = tenantId.ToString("D");
         var payload = await db.Entities.AsNoTracking().Where(x => x.Kind == Kind && x.Id == id).Select(x => x.Payload).FirstOrDefaultAsync(cancellationToken);
-        return payload is null ? null : (TenantAiSettings)_serializer.Deserialize(payload, typeof(TenantAiSettings));
+        if (payload is null) return null;
+        try
+        {
+            return (TenantAiSettings)_serializer.Deserialize(payload, typeof(TenantAiSettings));
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Settings saved with a provider that has been removed (OpenRouter, Custom): treated as never saved.
+            return null;
+        }
     }
 
     public async Task SaveAsync(TenantAiSettings settings, CancellationToken cancellationToken = default)

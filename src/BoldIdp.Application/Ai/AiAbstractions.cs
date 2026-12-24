@@ -50,22 +50,6 @@ public sealed record AiCompletionResult(bool Success, string? Json, AiFailure Fa
 public interface IAiClient
 {
     Task<AiCompletionResult> CompleteJsonAsync(AiConnection connection, AiJsonRequest request, CancellationToken cancellationToken = default);
-
-    /// <summary>The models the provider offers this key, for the model dropdown. Never throws; a failure carries one message.</summary>
-    Task<AiModelListResult> ListModelsAsync(AiConnection connection, CancellationToken cancellationToken = default) =>
-        Task.FromResult(AiModelListResult.Fail("This provider cannot list its models. Type the model name."));
-}
-
-/// <summary>One model for the dropdown: the id sent in requests, and a readable name when the provider gives one.</summary>
-public sealed record AiModelOption(string Id, string Name);
-
-/// <summary>The model list, or why it could not be loaded (the admin can still type a model name).</summary>
-public sealed record AiModelListResult(bool Success, string Message, IReadOnlyList<AiModelOption> Models)
-{
-    public static AiModelListResult Ok(IReadOnlyList<AiModelOption> models) =>
-        new(true, models.Count == 1 ? "1 model found." : $"{models.Count} models found.", models);
-
-    public static AiModelListResult Fail(string message) => new(false, message, []);
 }
 
 public interface IAiSettingsRepository

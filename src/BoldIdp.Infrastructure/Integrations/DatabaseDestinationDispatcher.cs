@@ -262,6 +262,53 @@ public sealed class DatabaseDestinationDispatcher : IDatabaseDestinationDispatch
         }
     }
 
+    public async Task<DestinationTablesHold> HoldTablesAsync(Guid tenantId, DatabaseTarget target, bool alone, TimeSpan wait, CancellationToken ct = default)
+    {
+        const string busy = "The tables are being changed or written to right now. Try again in a moment.";
+        DbConnection? connection = null;
+        try
+        {
+            if (!IsValidIdentifier(target.Schema)) return new DestinationTablesHold("The database schema name is not valid.");
+            connection = await OpenAsync(tenantId, target, ct);
+            // The lock belongs to this transaction: it ends with it, also when the connection breaks or a pooler sits in between.
+            var tx = await connection.BeginTransactionAsync(ct);
+            var ms = (int)Math.Max(1, wait.TotalMilliseconds);
+            await using var command = connection.CreateCommand();
+            command.Transaction = tx;
+            command.CommandTimeout = ms / 1000 + 10;
+            AddParameter(command, "name", $"BoldIdp tables {target.Schema.ToLowerInvariant()}");
+            if (IsPostgres(target.DbType))
+            {
+                await ExecuteAsync(connection, tx, $"SET LOCAL lock_timeout = {ms}", null, ct);
+                command.CommandText = $"SELECT pg_advisory_xact_lock{(alone ? string.Empty : "_shared")}(hashtextextended(@name, 0))";
+                await command.ExecuteNonQueryAsync(ct);
+            }
+            else
+            {
+                AddParameter(command, "wait", ms);
+                command.CommandText = $"""
+                    DECLARE @r int;
+                    EXEC @r = sys.sp_getapplock @Resource = @name, @LockMode = N'{(alone ? "Exclusive" : "Shared")}', @LockOwner = N'Transaction', @LockTimeout = @wait;
+                    SELECT @r;
+                    """;
+                if (Convert.ToInt32(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) < 0)
+                {
+                    await connection.DisposeAsync();
+                    return new DestinationTablesHold(busy);
+                }
+            }
+
+            var held = connection;
+            return new DestinationTablesHold(null, () => held.DisposeAsync());
+        }
+        catch (Exception ex)
+        {
+            if (connection is not null) await connection.DisposeAsync();
+            if (ex is OperationCanceledException) throw;
+            return new DestinationTablesHold(ex is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable } ? busy : Describe(ex));
+        }
+    }
+
     // ---- delivery ------------------------------------------------------------------------------------------------
 
     /// <summary>A table ready to receive rows: created or extended when managed, checked when not.</summary>

@@ -1,4 +1,5 @@
 using BoldIdp.Application.Abstractions;
+using BoldIdp.Application.Integrations;
 using BoldIdp.Infrastructure.Integrations;
 using Xunit;
 
@@ -39,8 +40,18 @@ public class SftpDestinationDispatcherTests
     [InlineData("sftp.example.com", "/a/../b")]
     public async Task Rejects_unsafe_targets(string host, string dir)
     {
-        var sut = new SftpDestinationDispatcher(new NoSecret());
+        var sut = new SftpDestinationDispatcher(new NoSecret(), new SftpHostPolicy(Microsoft.Extensions.Options.Options.Create(new SftpHostOptions())));
         var r = await sut.TestAsync(Guid.NewGuid(), new SftpTarget(host, 22, "Password", "u", "env:X", dir));
         Assert.False(r.Success);
+    }
+
+    /// <summary>This computer's own name resolves to loopback or private addresses, never to a public one.</summary>
+    [Fact]
+    public async Task Refuses_a_host_name_that_points_to_a_private_address()
+    {
+        var sut = new SftpDestinationDispatcher(new NoSecret(), new SftpHostPolicy(Microsoft.Extensions.Options.Options.Create(new SftpHostOptions())));
+        var r = await sut.TestAsync(Guid.NewGuid(), new SftpTarget(System.Net.Dns.GetHostName(), 1, "Password", "u", "env:X", "/in"));
+        Assert.False(r.Success);
+        Assert.True(r.Message.Contains("private network", StringComparison.Ordinal) || r.Message.Contains("not allowed", StringComparison.Ordinal), r.Message);
     }
 }

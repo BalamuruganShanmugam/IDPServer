@@ -44,7 +44,10 @@ public sealed class ClassificationEngineTests
         var r = Engine().Classify(Doc(lines, table));
         Assert.Equal(type, r.DocumentType);
         Assert.Equal(schema, r.MatchedSchema);
-        Assert.InRange(r.ClassificationConfidence, 0.5m, 1m);
+        // ST-SCHSEL: a strong keyword gives 0.4 and the few fields of these short samples add up to 0.2, so each is recognised but reviewed.
+        Assert.InRange(r.ClassificationConfidence, 0.44m, 0.6m);
+        Assert.NotNull(r.SchemaReview);
+        Assert.Equal(schema, r.SchemaCandidates.First().SchemaName);
         Assert.Equal(r.ClassificationConfidence, r.ConfidenceScore);
         Assert.Equal(Now, r.ClassificationTimestamp);
         Assert.Equal(ClassificationSource.Engine, r.ClassificationSource);
@@ -106,32 +109,34 @@ public sealed class ClassificationEngineTests
             fields?.Select(f => new ClassificationFieldDefinition(f)).ToArray());
 
     [Fact]
-    public void Each_Matched_Keyword_Adds_Half()
+    public void Two_Keywords_Recognise_A_Document_But_Only_The_Strongest_Scores()
     {
         var src = new StubSource(Pkg("Invoice", "Invoice Processing", Ratio(0.7, ["invoice", "bill to", "amount due", "vendor"])));
         Assert.Equal("Unknown", Engine(src).Classify(Doc(["invoice"])).DocumentType);
         var r = Engine(src).Classify(Doc(["invoice", "bill to"]));
         Assert.Equal("Invoice", r.DocumentType);
-        Assert.Equal(1m, r.ClassificationConfidence);
+        Assert.Equal(0.4m, r.ClassificationConfidence);
+        Assert.Equal(SchemaReviewReason.BelowThreshold, r.SchemaReview);
     }
 
     [Fact]
-    public void Ticked_Fields_Share_One_And_Each_Keyword_Adds_Half()
+    public void Ticked_Fields_Share_Half_And_The_Strongest_Keyword_The_Other_Half()
     {
         var src = new StubSource(Pkg("Invoice", "Invoice Processing", Ratio(0.5, ["vendor", "tax"], ["InvoiceNumber", "InvoiceDate"])));
-        Assert.Equal(0.5m, Engine(src).Classify(Doc(["Invoice Number: 1"])).ClassificationConfidence);
-        Assert.Equal(1m, Engine(src).Classify(Doc(["Invoice Number: 1", "vendor"])).ClassificationConfidence);
-        Assert.Equal(1m, Engine(src).Classify(Doc(["Invoice Number: 1", "Invoice Date: 2", "vendor"])).ClassificationConfidence);
+        Assert.Equal(0.25m, Engine(src).Classify(Doc(["Invoice Number: 1"])).ClassificationConfidence);
+        Assert.Equal(0.65m, Engine(src).Classify(Doc(["Invoice Number: 1", "vendor"])).ClassificationConfidence);
+        Assert.Equal(0.9m, Engine(src).Classify(Doc(["Invoice Number: 1", "Invoice Date: 2", "vendor"])).ClassificationConfidence);
     }
 
     [Fact]
-    public void More_Matches_Beat_A_Package_That_Only_Reached_The_Cap()
+    public void More_Keywords_Do_Not_Beat_A_Package_With_Fewer()
     {
         var bank = Pkg("Bank Statement", "Bank Statements", Ratio(0.7, ["opening balance", "closing balance", "iban", "bic", "swift", "account", "statement"]));
         var invoice = Pkg("Invoice", "Invoice Processing", Ratio(0.7, ["invoice", "bill to", "vendor", "amount due", "subtotal", "tax", "total", "due date"]));
         var r = Engine(new StubSource(bank, invoice)).Classify(Doc(["opening balance", "closing balance", "iban", "bic", "swift", "account", "statement", "invoice", "bill to", "vendor", "amount due", "subtotal", "tax", "total", "due date"]));
-        Assert.Equal("Invoice", r.DocumentType);
-        Assert.Equal(1m, r.ClassificationConfidence);
+        Assert.Equal(["Bank Statements", "Invoice Processing"], r.SchemaCandidates.Select(c => c.SchemaName));
+        Assert.All(r.SchemaCandidates, c => Assert.Equal(0.4m, c.Score));
+        Assert.Equal(SchemaReviewReason.PersonPicks, r.SchemaReview);
     }
 
     [Fact]
@@ -168,7 +173,8 @@ public sealed class ClassificationEngineTests
 
         Assert.Equal("Other", r.DocumentType);
         Assert.Equal("ICustom", r.MatchedSchema);
-        Assert.Equal(0.8m, r.ClassificationConfidence);
+        Assert.Equal(0.4m, r.ClassificationConfidence);
+        Assert.Equal(SchemaReviewReason.PersonPicks, r.SchemaReview); // two common words score as much: a person decides
         Assert.Equal(["Other", "Receipt"], r.CandidateClasses);
     }
 
@@ -317,7 +323,7 @@ public sealed class ClassificationEngineTests
 
         Assert.Equal("Bill of Lading", result.DocumentType);
         Assert.Equal("Bill of Lading", result.MatchedSchema);
-        Assert.Equal(0.5m, result.ClassificationConfidence);
+        Assert.Equal(0.4m, result.ClassificationConfidence);
     }
 
     // ---- helpers ----

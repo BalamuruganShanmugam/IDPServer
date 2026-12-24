@@ -25,12 +25,21 @@ Until SDK-015 (Multi-Tenant Framework) exists, the platform runs under a single 
 - `TenantGuard.EnsureTenant(null)` and `TenantGuard.EnsureTenant(Guid.Empty)` return `DefaultTenant.Id`.
 - API requests without `X-Tenant-Id` succeed.
 
+## Current state
+
+R1 and R2 are not met by the integrations code:
+
+- A second id, `00000000-0000-0000-0000-000000000001`, is hardcoded for destinations, environment variables, `/integrations/sources` and exports: `CreateExportJobHandler`, `ExportExecutor`, `SchemaChangeService`, `IntegrationDestinationsController`, `IntegrationSourcesController`, `EnvironmentVariablesController`, `EmailSourceConfig`, `SftpSourceService`, `SimpleIntegrationTrialService`.
+- `IntegrationDestinationsController.ResolveTenantId` and `EnvironmentVariablesController` accept `X-Tenant-Id`.
+- Mixing the two ids causes SG-02 and SG-03 (`openspec/architecture/Server-Known-Gaps.md`).
+
 ## Open Questions
 
-- `src/BoldIdp.Application/Exports/CreateExportJobHandler.cs` currently defines `DefaultTenantId = new("00000000-0000-0000-0000-000000000001")` instead of `DefaultTenant.Id` (`11111111-1111-1111-1111-111111111111`). Should `CreateExportJobHandler` be updated to use `DefaultTenant.Id`?
+- Should the integrations data move to `DefaultTenant.Id`? Stored destinations and variables carry the other id, so a change needs a data migration. Changing one class alone, such as `CreateExportJobHandler`, would stop exports finding their destinations.
 
 # Implementation Log
 
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-14 | TASK-0002 | ADO 273473 | feature | Migrated to leaf-v3, added acceptance criteria and open question on CreateExportJobHandler | All |
+| 2026-12-23 | SPEC-REVIEW | not assigned | docs | Listed every place that uses the second tenant id; open question widened. Checked against the code at 6f0fd84. Tests NOT RUN | Current state, Open Questions |

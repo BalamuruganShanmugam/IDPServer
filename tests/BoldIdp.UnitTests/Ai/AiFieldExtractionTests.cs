@@ -87,8 +87,8 @@ public sealed class AiFieldExtractionTests
     {
         TenantId = DefaultTenant.Id,
         Enabled = true,
-        Provider = AiProvider.OpenRouter,
-        BaseUrl = "https://openrouter.ai/api/v1",
+        Provider = AiProvider.OpenAI,
+        BaseUrl = "https://OpenAI.ai/api/v1",
         Model = "vendor/model",
         EncryptedApiKey = _protector.Protect("sk"),
     });
@@ -178,7 +178,7 @@ public sealed class AiFieldExtractionTests
         Assert.Equal("INV234", field.Value);
         Assert.Equal(0.95m, field.Confidence);
         Assert.Equal("AI", field.Source);
-        Assert.Equal("ai OpenRouter/vendor/model; grounding 1.00", field.ConfidenceSource);
+        Assert.Equal("ai OpenAI/vendor/model; grounding 1.00", field.ConfidenceSource);
         Assert.Equal(1, field.PageNumber);
         using var box = JsonDocument.Parse(field.LocationMetadata!);
         Assert.Equal(160m, box.RootElement.GetProperty("X").GetDecimal());   // the word INV234, not the whole line
@@ -199,7 +199,7 @@ public sealed class AiFieldExtractionTests
         var entry = Assert.Single(document.AuditTrail);
         Assert.Equal(HistoryEventTypes.AiExtractionCompleted, entry.Action);
         Assert.Equal("system:ai", entry.Actor);
-        Assert.Equal("OpenRouter", entry.Metadata["provider"]);
+        Assert.Equal("OpenAI", entry.Metadata["provider"]);
         Assert.Equal("vendor/model", entry.Metadata["model"]);
         Assert.Equal("1", entry.Metadata["fieldsFilled"]);
         Assert.Equal("off", entry.Metadata["masking"]);

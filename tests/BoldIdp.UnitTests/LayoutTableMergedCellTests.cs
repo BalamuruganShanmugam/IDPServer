@@ -57,6 +57,59 @@ public sealed class LayoutTableMergedCellTests
     }
 
     [Fact]
+    public void A_Heading_Joined_Over_Two_Columns_Is_Split_So_Both_Columns_Keep_Their_Values()
+    {
+        // Bank_Statement_Fields_and_Transactions_Table.pdf: one heading cell "Amount Balance" over two columns of amounts (0001).
+        var json = Table(
+            [Cell(0, 0, "Date", 46, 376, 80), Cell(0, 1, "Description", 126, 375, 165), Cell(0, 2, "Amount Balance", 292, 375, 252)],
+            [Cell(1, 0, "03 Nov 2026", 46, 404, 79), Cell(1, 1, "Salary Credit", 126, 404, 167), Cell(1, 2, "+25,000.00", 292, 404, 193), Cell(1, 4, "73,250.00", 485, 405, 58)],
+            [Cell(4, 0, "12 Nov 2026", 46, 506, 79), Cell(4, 1, "Electricity Bill", 125, 505, 174), Cell(4, 3, "-1,480.00", 298, 505, 186), Cell(4, 4, "57,420.00", 483, 506, 62)]);
+
+        var grid = Grid(json);
+
+        Assert.Equal(["+25,000.00", "-1,480.00"], grid.Where(f => f.Name == "Amount").Select(f => f.Value));
+        Assert.Equal(["73,250.00", "57,420.00"], grid.Where(f => f.Name == "Balance").Select(f => f.Value));
+        Assert.Equal(["Salary Credit", "Electricity Bill"], grid.Where(f => f.Name == "Description").Select(f => f.Value));
+    }
+
+    [Fact]
+    public void A_Joined_Heading_Keeps_A_Two_Word_Label_Together()
+    {
+        // Sample_Purchase_Order_Schema_Matching.pdf: "Unit Price Amount" over the unit prices and the amounts (0001).
+        var json = Table(
+            [Cell(0, 0, "Item Code", 47, 295, 63), Cell(0, 1, "Description", 111, 296, 153), Cell(0, 2, "Quantity Unit Price Amount", 263, 295, 279), Cell(0, 2, "Quantity", 265, 296, 104), Cell(0, 3, "Unit Price Amount", 367, 294, 179)],
+            [Cell(1, 0, "PEN-101", 46, 324, 63), Cell(1, 1, "Ballpoint Pens (Box)", 109, 324, 154), Cell(1, 2, "5", 264, 324, 106), Cell(1, 3, "300.00", 369, 325, 89), Cell(1, 6, "1500.00", 501, 325, 45)],
+            [Cell(4, 0, "FLD-404", 46, 428, 62), Cell(4, 1, "File Folders", 108, 428, 161), Cell(4, 2, "10 200.00", 270, 428, 225), Cell(4, 2, "10", 270, 427, 99), Cell(4, 3, "200.00", 369, 428, 112), Cell(4, 5, "2000.00", 483, 428, 66)]);
+
+        var grid = Grid(json);
+
+        Assert.Equal(["5", "10"], grid.Where(f => f.Name == "Quantity").Select(f => f.Value));
+        Assert.Equal(["300.00", "200.00"], grid.Where(f => f.Name == "Unit price").Select(f => f.Value));
+        Assert.Equal(["1500.00", "2000.00"], grid.Where(f => f.Name == "Amount").Select(f => f.Value));
+    }
+
+    [Fact]
+    public void A_Heading_Of_Several_Words_Over_One_Column_Stays_One_Heading()
+    {
+        var json = Table(
+            [Cell(0, 0, "Item", 46, 376, 80), Cell(0, 1, "Description", 126, 375, 165), Cell(0, 2, "Net Amount", 292, 375, 252)],
+            [Cell(1, 0, "A1", 46, 404, 79), Cell(1, 1, "Pens", 126, 404, 167), Cell(1, 2, "25.00", 292, 404, 250)],
+            [Cell(2, 0, "A2", 46, 438, 79), Cell(2, 1, "Paper", 126, 438, 167), Cell(2, 2, "30.00", 292, 438, 250)]);
+
+        Assert.Equal(["25.00", "30.00"], Grid(json).Where(f => f.Name == "Net amount").Select(f => f.Value));
+    }
+
+    [Fact]
+    public void A_Joined_Heading_Whose_Words_Do_Not_Divide_Clearly_Is_Not_Guessed()
+    {
+        var json = Table(
+            [Cell(0, 0, "Item", 46, 376, 80), Cell(0, 1, "Description", 126, 375, 165), Cell(0, 2, "Paid out Paid in", 292, 375, 252)],
+            [Cell(1, 0, "A1", 46, 404, 79), Cell(1, 1, "Pens", 126, 404, 167), Cell(1, 2, "25.00", 292, 404, 193), Cell(1, 4, "73.00", 485, 405, 58)]);
+
+        Assert.DoesNotContain(Grid(json), f => f.Name is "Paid" or "Paid out" or "In" or "Paid in");
+    }
+
+    [Fact]
     public void A_Form_Laid_Out_As_A_Table_Pairs_Each_Label_With_The_Value_Beside_It()
     {
         // Sample_Bank_Statement: the top block is a Table of "label | value | label | value" rows. Read as a grid with the first row as header,

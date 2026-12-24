@@ -19,7 +19,7 @@ public sealed class LifecycleApiTests : IClassFixture<WebApplicationFactory<Prog
     {
         var client = _factory.CreateClient();
         using var content = new MultipartFormDataContent();
-        var file = new StreamContent(new MemoryStream("Invoice Number: INV-9\nTotal Amount: 42\nTax Amount: 2"u8.ToArray()));
+        var file = new StreamContent(new MemoryStream(SamplePdf.WithText("Invoice Number: INV-9\nTotal Amount: 42\nTax Amount: 2")));
         file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/pdf");
         content.Add(file, "Document", "lifecycle.pdf");
         var upload = await client.PostAsync("/api/v1/documents/upload", content);
@@ -31,7 +31,8 @@ public sealed class LifecycleApiTests : IClassFixture<WebApplicationFactory<Prog
     {
         var repo = _factory.Services.GetRequiredService<IDocumentRepository>();
         DocumentContext? doc = null;
-        for (var i = 0; i < 100; i++)
+        // Up to 60 seconds: reading the first PDF of a run loads the PDF library, which is slow on a busy machine.
+        for (var i = 0; i < 600; i++)
         {
             doc = await repo.GetByIdAsync(id);
             if (doc is not null && done(doc)) return doc;
@@ -76,6 +77,15 @@ public sealed class LifecycleApiTests : IClassFixture<WebApplicationFactory<Prog
         var response = await client.PostAsJsonAsync($"/api/v1/documents/{id}/classification/override", new { documentType = "Passport", reason = "x" });
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal(DocumentStatus.Archived, (await _factory.Services.GetRequiredService<IDocumentRepository>().GetByIdAsync(id))!.Status);
+    }
+
+    [Fact]
+    public async Task An_Override_Without_A_Reason_Is_A_Bad_Request_With_A_Clear_Message()
+    {
+        var response = await _factory.CreateClient().PostAsJsonAsync($"/api/v1/documents/{Guid.NewGuid()}/classification/override", new { documentType = "Passport" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("Give a reason for changing the type.", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]

@@ -6,13 +6,10 @@ public sealed class IdentitySettings
     public const string SectionName = "Identity";
     public const string DefaultInvitationBaseUrl = "http://localhost:5173";
 
+    /// <summary>Development only: ignored in every other environment, so it cannot be switched on in production.</summary>
     public bool AllowPlaceholderAuthentication { get; set; }
 
     public string InvitationBaseUrl { get; set; } = string.Empty;
-
-    public int SessionLifetimeHours { get; set; } = 8;
-
-    public int PasswordIterations { get; set; } = 310_000;
 
     public BootstrapAdminSettings BootstrapAdmin { get; set; } = new();
 

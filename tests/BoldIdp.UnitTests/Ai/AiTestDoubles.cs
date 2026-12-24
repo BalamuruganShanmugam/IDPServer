@@ -21,22 +21,6 @@ internal sealed class FakeAiClient : IAiClient
         Calls.Add((connection, request));
         return Task.FromResult(_results.Count > 0 ? _results.Dequeue() : AiCompletionResult.Ok("""{"ok":true}""", 12, 3));
     }
-
-    private AiModelListResult _models = AiModelListResult.Ok([]);
-
-    public List<AiConnection> ModelCalls { get; } = new();
-
-    public FakeAiClient ModelsReturn(AiModelListResult result)
-    {
-        _models = result;
-        return this;
-    }
-
-    public Task<AiModelListResult> ListModelsAsync(AiConnection connection, CancellationToken cancellationToken = default)
-    {
-        ModelCalls.Add(connection);
-        return Task.FromResult(_models);
-    }
 }
 
 internal sealed class FixedAiClock : TimeProvider
