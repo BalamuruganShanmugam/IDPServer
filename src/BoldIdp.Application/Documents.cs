@@ -50,7 +50,7 @@ public sealed record GetDocumentStatusQuery(Guid DocumentId, Guid? TenantId = nu
 
 public sealed record GetDocumentClassificationQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentClassificationDto?>;
 
-public sealed record OverrideDocumentClassificationCommand(Guid DocumentId, string DocumentType, string Reason, Guid? TenantId = null) : IRequest<DocumentClassificationDto?>;
+public sealed record OverrideDocumentClassificationCommand(Guid DocumentId, string DocumentType, string Reason, Guid? TenantId = null, string? ViewerId = null) : IRequest<DocumentClassificationDto?>;
 
 public sealed record GetDocumentOcrQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<ApiResponse<OcrResultResponse>>;
 
@@ -555,6 +555,9 @@ public sealed class OverrideDocumentClassificationCommandHandler : IRequestHandl
             {
                 throw new DocumentLifecycleException("The review was finished in the meantime. Refresh the page.", document.Status, DocumentStatus.Processing);
             }
+
+            // Replacing the review drops unsaved corrections, so only the person who holds the lock may do it.
+            OlderReviewAddressLock.EnsureNotHeldByAnother([review], request.ViewerId, now);
 
             // Same order as a schema pick: the review first, then the document, then the event that queues the re-match.
             review.CloseForSchemaPick($"A person changed the type to {request.DocumentType}. The saved text is matched to {schema.SchemaName} again.", now);
@@ -1221,7 +1224,7 @@ public sealed class GetDocumentReviewWorkspaceQueryHandler : IRequestHandler<Get
 }
 
 /// <summary>
-/// The older addresses under /documents/{id}/review (fields, save, reject) work on the document and carry no lock session. They must not
+/// The older addresses under /documents/{id}/review (fields, save, reject) and the change of the document type work on the document and carry no lock session. They must not
 /// go around the review lock: while another user holds it, they are refused with 423 like the /reviews addresses.
 /// </summary>
 internal static class OlderReviewAddressLock
@@ -1233,9 +1236,13 @@ internal static class OlderReviewAddressLock
             return;
         }
 
-        var now = DateTime.UtcNow;
+        EnsureNotHeldByAnother(await reviews.GetByDocumentIdAsync(document.TenantId, document.Id, cancellationToken), userId, DateTime.UtcNow);
+    }
+
+    public static void EnsureNotHeldByAnother(IEnumerable<BoldIdp.Domain.Reviews.Review> reviews, string? userId, DateTime now)
+    {
         var caller = Guid.TryParse(userId, out var id) ? id : Guid.Empty;
-        var held = (await reviews.GetByDocumentIdAsync(document.TenantId, document.Id, cancellationToken))
+        var held = reviews
             .Where(r => !r.IsTerminal)
             .Select(r => r.Lock)
             .FirstOrDefault(l => l is not null && !l.IsExpired(now) && !l.IsInactive(now, BoldIdp.Domain.Reviews.Review.DefaultInactivityTimeout) && l.LockedBy != caller);

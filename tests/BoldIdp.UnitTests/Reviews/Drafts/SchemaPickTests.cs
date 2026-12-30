@@ -174,11 +174,11 @@ public sealed class SchemaPickTests
         Assert.Equal([("Plan A", 90m, true), ("Plan B", 85m, false)], choice.Candidates.Select(c => (c.SchemaName, c.Score, c.Current)));
     }
 
-    private static Task<BoldIdp.Contracts.Documents.DocumentClassificationDto?> OverrideAsync(Env e, string type) =>
+    private static Task<BoldIdp.Contracts.Documents.DocumentClassificationDto?> OverrideAsync(Env e, string type, Guid? user = null) =>
         new BoldIdp.Application.Documents.OverrideDocumentClassificationCommandHandler(e.Documents,
                 new BoldIdp.Application.Processing.DocumentSchemaResolver(new BoldIdp.Application.Processing.StaticSchemaMatchEngine(new BoldIdp.Application.SchemaPackages.SystemSchemaPackageLibrary())),
                 null, e.Locks, e.Reviews, e.Drain)
-            .Handle(new BoldIdp.Application.Documents.OverrideDocumentClassificationCommand(e.Review.DocumentId, type, "Wrong type", Tenant), default);
+            .Handle(new BoldIdp.Application.Documents.OverrideDocumentClassificationCommand(e.Review.DocumentId, type, "Wrong type", Tenant, (user ?? UserA).ToString()), default);
 
     [Fact]
     public async Task Changing_the_type_replaces_the_review_and_sends_the_document_to_be_matched_again()
@@ -192,6 +192,18 @@ public sealed class SchemaPickTests
         Assert.Equal(("Passport", "Passport Processing", "Passport Processing", DocumentStatus.Processing), (doc.DocumentType, doc.SchemaName, doc.MatchedSchema, doc.Status));
         // A type a person set is never approved automatically (ST-SCHSEL 5).
         Assert.Equal(SchemaReviewReason.PickedByPerson, doc.ClassificationResult!.SchemaReview);
+    }
+
+    [Fact]
+    public async Task The_type_is_not_changed_while_another_person_holds_the_lock()
+    {
+        var e = await Env.CreateAsync(null);
+
+        var ex = await Assert.ThrowsAsync<ReviewDomainException>(() => OverrideAsync(e, "Passport", Guid.NewGuid()));
+
+        Assert.Equal((ReviewFailureKind.LockNotHeld, ReviewLockReasons.HeldByOther), (ex.Kind, ex.LockReason));
+        Assert.Equal(ReviewStatus.InReview, e.Review.ReviewStatus);
+        Assert.Equal(DocumentStatus.ReviewRequired, (await e.DocumentAsync()).Status);
     }
 
     [Fact]

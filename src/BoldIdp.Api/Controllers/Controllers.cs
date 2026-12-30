@@ -200,6 +200,8 @@ public sealed class DocumentsController : ControllerBase
     [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
     [ProducesResponseType(typeof(DocumentClassificationDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status423Locked)]
     public async Task<ActionResult<DocumentClassificationDto>> OverrideClassification(
         [FromRoute] Guid documentId,
         [FromBody] DocumentClassificationOverrideRequest request,
@@ -209,11 +211,16 @@ public sealed class DocumentsController : ControllerBase
         DocumentClassificationDto? response;
         try
         {
-            response = await _mediator.Send(new OverrideDocumentClassificationCommand(documentId, request.DocumentType, request.Reason, viewerContext.TenantId), cancellationToken);
+            response = await _mediator.Send(new OverrideDocumentClassificationCommand(documentId, request.DocumentType, request.Reason, viewerContext.TenantId, viewerContext.ViewerId), cancellationToken);
         }
         catch (BoldIdp.Domain.DocumentLifecycleException ex)
         {
             return Conflict(ApiResponse<string>.Failure(ex.Message));
+        }
+        catch (BoldIdp.Domain.Reviews.ReviewDomainException ex) when (ex.Kind == BoldIdp.Domain.Reviews.ReviewFailureKind.LockNotHeld)
+        {
+            // Another person is reviewing the document: the same 423 answer as the /reviews addresses.
+            return StatusCode(StatusCodes.Status423Locked, BoldIdp.Application.Reviews.Errors.ReviewProblemMapper.Map(ex, Request.Path, BoldIdp.SharedKernel.CorrelationContext.Current));
         }
 
         if (response is null)
