@@ -41,6 +41,34 @@ public sealed class SaveArtifactBreakingChangeTests
     }
 
     [Fact]
+    public async Task Two_Fields_With_The_Same_Name_Are_Refused()
+    {
+        var (handler, id, version) = await NewPackageAsync();
+        var result = await handler.Handle(Save(id, version, true, Field("DocumentNumber", 1), Field("documentnumber", 2)), default);
+        Assert.Equal(SchemaPackageOutcome.Invalid, result.Outcome);
+        Assert.Contains("Duplicate field name: DocumentNumber", result.Errors);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(49, false)]
+    [InlineData(50, true)]
+    [InlineData(100, true)]
+    [InlineData(101, false)]
+    public async Task A_Confidence_Threshold_Outside_50_To_100_Is_Refused_Also_On_A_Column(int threshold, bool saved)
+    {
+        var limited = new FieldDefinition("Total", FieldDataType.Number, true, null, 2, confidenceThreshold: threshold);
+        var table = new FieldDefinition("Items", FieldDataType.Table, false, null, 2, children: [limited]);
+        foreach (var field in new[] { limited, table })
+        {
+            var (handler, id, version) = await NewPackageAsync();
+            var result = await handler.Handle(Save(id, version, false, Field("DocumentNumber", 1), field), default);
+            Assert.Equal(saved ? SchemaPackageOutcome.Success : SchemaPackageOutcome.Invalid, result.Outcome);
+            if (!saved) Assert.Contains("Confidence threshold for Total must be between 50 and 100.", result.Errors);
+        }
+    }
+
+    [Fact]
     public async Task A_Renamed_Field_Is_Refused_Until_Confirmed()
     {
         var (handler, id, version) = await NewPackageAsync();

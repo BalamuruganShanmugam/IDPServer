@@ -823,6 +823,7 @@ internal static class PackageRules
         if (p.Schema.Fields.Count == 0)
             errors.Add("A schema needs at least one field.");
         errors.AddRange(SchemaFieldMetadata.Check(p.Schema));
+        errors.AddRange(SchemaDefinitionChecks.CheckNamesAndThresholds(p.Schema));
         errors.AddRange(SchemaFieldStructure.Check(p.Schema));
         errors.AddRange(SchemaRuleChecks.Check(p.Schema));
         // The Document Classifier (document type Unknown) is the fallback for documents no other schema matches. It matches on

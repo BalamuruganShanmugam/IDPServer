@@ -29,7 +29,7 @@ Metadata, schema (fields and expression rules), classifier, validation rules and
 | `If-Match` missing | 428 |
 | Version differs | 412 |
 | Archived | 409 |
-| Invalid content | 422 with a list |
+| Invalid content, such as two fields with the same name (ignoring case) or a confidence threshold outside 50 to 100 | 422 with a list |
 | Field removed, renamed or retyped while documents of the schema exist, without `X-Confirm-Breaking-Changes: true` | 409, breaking change |
 | Same content | 200, no new version |
 
@@ -87,3 +87,4 @@ Tests: `SchemaPackages*ApiTests`, `SchemaPackageArtifactContractTests`, `ClientC
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
 | 2026-12-29 | T-remove-never-send-ai | not assigned | feature | Removed `neverSendToAi` from classifier.json: a document type can no longer be kept out of AI. Tests NOT RUN | 5 |
 | 2026-12-30 | T-901 | not assigned | change | `requireManualReview` is removed from the review settings; it is ignored when sent or stored | 4 |
+| 2026-12-30 | TBD | not assigned | bugfix | A save accepted two top-level fields with the same name and a confidence threshold outside 50 to 100 | 2 |
