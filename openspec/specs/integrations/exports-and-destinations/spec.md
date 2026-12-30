@@ -16,11 +16,12 @@ Code: `src/BoldIdp.Application/Exports/`, `src/BoldIdp.Application/Integrations/
 
 - One job per saved destination and document; an existing job is never duplicated. So approving a document again after a reprocess sends nothing to a destination that already has a job for it.
 - Paused destinations get a waiting job after a review, but none after automatic approval (SG-19).
-- With no destination saved, the package's own API mapping is used; without one the job is created as failed with a reason.
+- With no destination saved, the package's own API mapping is used; without one no job is created and the document is `NotExported`. Having no destination is not a failure.
+- `POST /documents/{id}/export` (`Review.Manage`) exports an approved document to every saved destination that does not have it yet, for example one approved before the first destination was saved. 202 with `exportId` and `status`; 404 unknown document; 409 `NothingToExport` when it is not approved, there is nothing new to export, or the export failed.
 - The payload is a snapshot of the approved values shaped like the schema: every field present, empty values null, tables as arrays. Values outside the schema are left out.
 - `blockExportOnValidationFailure` stops the export when an Error rule still fails and the approval was not an override.
 
-Failure reasons before delivery: `MappingMissing`, `DestinationMissing`, `ConfigurationInvalid`, `MappingValidationFailure`, `PayloadGenerationFailure`, `ValidationFailed`.
+Failure reasons before delivery: `ConfigurationInvalid`, `MappingValidationFailure`, `PayloadGenerationFailure`, `ValidationFailed`.
 
 ## 2. Delivery
 
@@ -85,3 +86,4 @@ Tests: `tests/BoldIdp.UnitTests/Exports/`, `DestinationDeliveryTests`, `Database
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
+| 2026-12-30 | EXPORT-NO-DESTINATION | not assigned | bugfix | An approved document is no longer recorded as a failed export when no destination is set up; new `POST /documents/{id}/export` sends it later. Failed exports recorded before this change stay and can still be retried. Test suites NOT RUN | 1 |

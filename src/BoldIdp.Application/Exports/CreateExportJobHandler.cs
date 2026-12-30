@@ -91,6 +91,12 @@ public sealed class CreateExportJobHandler
             return await FailAsync(completed.DocumentId, schemaName, resolution.MappingId, resolution.MappingVersion, resolution.DestinationId, correlationId, ExportFailureReasons.ValidationFailed, createdBy, now, cancellationToken);
         }
 
+        if (HasNoDestination(resolution))
+        {
+            LogNoDestination(completed.DocumentId);
+            return null;
+        }
+
         if (!resolution.IsValid)
         {
             return await FailAsync(completed.DocumentId, schemaName, resolution.MappingId, resolution.MappingVersion, resolution.DestinationId, correlationId, MapReason(resolution.FailureCode), createdBy, now, cancellationToken);
@@ -179,6 +185,12 @@ public sealed class CreateExportJobHandler
         }
 
         var legacyResolution = await _resolver.ResolveAsync(document?.SchemaName, cancellationToken);
+        if (HasNoDestination(legacyResolution))
+        {
+            LogNoDestination(documentId);
+            return null;
+        }
+
         if (!legacyResolution.IsValid)
         {
             return await FailAsync(documentId, schemaName, legacyResolution.MappingId, legacyResolution.MappingVersion, legacyResolution.DestinationId, correlationId, MapReason(legacyResolution.FailureCode), createdBy, now, cancellationToken);
@@ -258,33 +270,40 @@ public sealed class CreateExportJobHandler
     /// is built again from the document's approved review, for the destinations saved now. Returns the new export (its failure if it
     /// failed again), or null when no new export was created.
     /// </summary>
-    public async Task<ExportJob?> RebuildAsync(ExportJob failed, string? requestedBy, CancellationToken cancellationToken = default)
+    public Task<ExportJob?> RebuildAsync(ExportJob failed, string? requestedBy, CancellationToken cancellationToken = default) =>
+        ExportApprovedAsync(failed.DocumentId, failed.CorrelationId, requestedBy, cancellationToken);
+
+    /// <summary>
+    /// Exports an approved document to every destination saved now that does not have it yet, e.g. one approved before the first
+    /// destination was saved. Returns a new export (its failure if it failed), or null when no new export was created.
+    /// </summary>
+    public async Task<ExportJob?> ExportApprovedAsync(Guid documentId, string? correlationId, string? requestedBy, CancellationToken cancellationToken = default)
     {
-        var document = await _documents.GetByIdAsync(failed.DocumentId, cancellationToken)
+        var document = await _documents.GetByIdAsync(documentId, cancellationToken)
             ?? throw new ExportStateException("The document of this export no longer exists.");
-        var before = (await _jobs.GetByDocumentAsync(failed.DocumentId, cancellationToken)).Select(j => j.Id).ToHashSet();
+        var before = (await _jobs.GetByDocumentAsync(documentId, cancellationToken)).Select(j => j.Id).ToHashSet();
         // Reviews are kept under the default tenant even when the document came in under another one: look in both.
         var reviews = new List<Review>();
         foreach (var tenant in new HashSet<Guid> { BoldIdp.Application.TenantGuard.EnsureTenant(document.TenantId), BoldIdp.Application.DefaultTenant.Id })
-            reviews.AddRange(await _reviews.GetByDocumentIdAsync(tenant, failed.DocumentId, cancellationToken));
+            reviews.AddRange(await _reviews.GetByDocumentIdAsync(tenant, documentId, cancellationToken));
         var approved = reviews.Where(r => r.ApprovedData is not null).OrderByDescending(r => r.ApprovedAt ?? r.UpdatedAt).FirstOrDefault();
         if (approved is null)
         {
             // An auto-approved document is completed without a review: rebuild it from its extracted fields, as the first export was.
             if (document.Status == BoldIdp.Domain.DocumentStatus.Completed && document.AuditTrail.Any(e => e.Action == BoldIdp.Domain.HistoryEventTypes.AutoApproved))
             {
-                await HandleAutoApprovedAsync(failed.DocumentId, cancellationToken);
+                await HandleAutoApprovedAsync(documentId, cancellationToken);
                 return await NewExportAsync();
             }
 
             throw new ExportStateException("The document has no approved review to export.");
         }
         var actor = Guid.TryParse(requestedBy, out var by) ? by : Guid.Empty;
-        await HandleAsync(new ReviewCompleted(approved.Id, approved.TenantId, actor, failed.DocumentId, DateTime.UtcNow) { CorrelationId = failed.CorrelationId }, cancellationToken);
+        await HandleAsync(new ReviewCompleted(approved.Id, approved.TenantId, actor, documentId, DateTime.UtcNow) { CorrelationId = correlationId }, cancellationToken);
         return await NewExportAsync();
 
         async Task<ExportJob?> NewExportAsync() =>
-            (await _jobs.GetByDocumentAsync(failed.DocumentId, cancellationToken)).FirstOrDefault(j => !before.Contains(j.Id));
+            (await _jobs.GetByDocumentAsync(documentId, cancellationToken)).FirstOrDefault(j => !before.Contains(j.Id));
     }
 
     // "Block export when validation fails" applies only to failures nobody accepted: an override approval acknowledges them, so export proceeds.
@@ -295,6 +314,14 @@ public sealed class CreateExportJobHandler
             .Any(i => i.Severity == "error");
         return failing && !await BoldIdp.Application.Reviews.Workspace.ReviewRuleCheck.OverriddenAsync(_audit, review, cancellationToken);
     }
+
+    // No destination is saved and the schema package has no API mapping of its own: there is nowhere to send the document. That is
+    // a normal setup (the data is read through the API), not a failure, so no export is created and the document is NotExported.
+    private static bool HasNoDestination(ExportMappingResolution resolution) =>
+        resolution.FailureCode is ExportMappingIssueCodes.MappingMissing or ExportMappingIssueCodes.DestinationMissing;
+
+    private void LogNoDestination(Guid documentId) =>
+        _logger.LogInformation("No destination is set up; DocumentId={DocumentId} is not exported.", documentId);
 
     private static string MapReason(string? code) => code switch
     {

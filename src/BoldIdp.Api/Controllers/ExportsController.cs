@@ -94,6 +94,36 @@ public sealed class ExportsController : ControllerBase
         }
     }
 
+    public sealed record ExportDocumentResponse(Guid ExportId, string Status);
+
+    /// <summary>
+    /// Exports an approved document to every destination that does not have it yet, for example a document approved before the first
+    /// destination was set up. Rejected with 409 when the document is not approved or there is nothing new to export.
+    /// </summary>
+    [HttpPost("~/api/v{version:apiVersion}/documents/{documentId:guid}/export", Name = "ExportDocument")]
+    [Authorize(Policy = ReviewPermissions.Manage)]
+    [ProducesResponseType(typeof(ExportDocumentResponse), StatusCodes.Status202Accepted)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ExportDocumentResponse>> ExportDocument([FromRoute] Guid documentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Also answers 404 for a document outside the caller's schemas.
+            _ = await _queries.GetDocumentExportStatusAsync(documentId, cancellationToken);
+            var job = await _retry.ExportDocumentAsync(documentId, _principal.Resolve(User).UserId?.ToString(), cancellationToken);
+            return Accepted(new ExportDocumentResponse(job.Id, job.Status.ToString()));
+        }
+        catch (DocumentNotFoundForExportException ex)
+        {
+            return Problem(ex.Message, statusCode: StatusCodes.Status404NotFound, title: "DocumentNotFound");
+        }
+        catch (ExportStateException ex)
+        {
+            return Problem(ex.Message, statusCode: StatusCodes.Status409Conflict, title: "NothingToExport");
+        }
+    }
+
     public sealed record ManualRetryResponse(string Status, int Attempt);
 
     /// <summary>Requeues a FailedPermanent export. Any other status is rejected with 409.</summary>

@@ -348,6 +348,23 @@ public sealed class ManualRetryService
         _time = time ?? TimeProvider.System;
     }
 
+    /// <summary>Exports an approved document to the saved destinations that do not have it yet.</summary>
+    /// <exception cref="ExportStateException">The document is not approved, there is nothing new to export, or the export failed.</exception>
+    public async Task<ExportJob> ExportDocumentAsync(Guid documentId, string? requestedBy, CancellationToken cancellationToken = default)
+    {
+        var document = _documents is null ? null : await _documents.GetByIdAsync(documentId, cancellationToken);
+        if (document?.Status != BoldIdp.Domain.DocumentStatus.Completed || _rebuild is null)
+        {
+            throw new ExportStateException("Only an approved document can be exported.");
+        }
+
+        var created = await _rebuild.ExportApprovedAsync(documentId, null, requestedBy, cancellationToken)
+            ?? throw new ExportStateException("There is nothing new to export. Every saved destination already has this document, or no destination is saved.");
+        return created.Status == ExportStatus.FailedPermanent
+            ? throw new ExportStateException($"The export failed: {created.FailureReason}.")
+            : created;
+    }
+
     /// <exception cref="ExportNotFoundException">The export does not exist.</exception>
     /// <exception cref="ExportStateException">The export is not FailedPermanent (Exported jobs are rejected, AC-IDEM-002) or cannot be retried.</exception>
     public async Task<ManualRetryResult> RetryAsync(Guid exportJobId, string? requestedBy, CancellationToken cancellationToken = default)

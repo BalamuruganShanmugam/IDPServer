@@ -130,22 +130,29 @@ public sealed class ExportFoundationTests
     }
 
     [Fact]
-    public async Task Missing_Mapping_Creates_FailedPermanent_Job()
+    public async Task Without_a_destination_or_mapping_no_export_is_created()
     {
         var f = new Fixture();
-        var job = await f.Handler.HandleAsync(await f.CompletedReviewAsync("Unknown Schema"));
-        Assert.Equal(ExportStatus.FailedPermanent, job!.Status);
-        Assert.Equal(ExportFailureReasons.MappingMissing, job.FailureReason);
+        Assert.Null(await f.Handler.HandleAsync(await f.CompletedReviewAsync("Unknown Schema")));
+        Assert.Empty(await f.Jobs.GetAllAsync());
     }
 
     [Fact]
-    public async Task Missing_Destination_Creates_FailedPermanent_Job()
+    public async Task Without_a_destination_an_approved_document_is_not_a_failed_export_and_can_be_sent_later()
     {
         var f = new Fixture();
         await f.AddPackageAsync(new MappingDefinition(MappingDestination.SAP, [new MappingEntryDefinition("VendorName", "vendor")]));
-        var job = await f.Handler.HandleAsync(await f.CompletedReviewAsync("Invoice Processing"));
-        Assert.Equal(ExportStatus.FailedPermanent, job!.Status);
-        Assert.Equal(ExportFailureReasons.DestinationMissing, job.FailureReason);
+        var completed = await f.CompletedReviewAsync("Invoice Processing");
+        Assert.Null(await f.Handler.HandleAsync(completed));
+        Assert.Empty(await f.Jobs.GetAllAsync());
+
+        // A destination is saved afterwards: the document can be exported to it, once.
+        var repo = new BoldIdp.Infrastructure.Repositories.InMemoryIntegrationDestinationRepository();
+        await repo.CreateAsync(new BoldIdp.Domain.Integrations.IntegrationDestination { TenantId = new Guid("00000000-0000-0000-0000-000000000001"), Name = "Warehouse", DestinationType = BoldIdp.Domain.Integrations.IntegrationDestinationType.SqlDatabase, ConfigurationJson = "{}", IsEnabled = true });
+        var handler = new CreateExportJobHandler(f.Jobs, f.Reviews, f.Documents, new ExportMappingResolver(f.Packages), new PayloadBuilder(), NullLogger<CreateExportJobHandler>.Instance, null, repo);
+        Assert.Equal(ExportStatus.Pending, (await handler.ExportApprovedAsync(completed.DocumentId, null, null))!.Status);
+        Assert.Null(await handler.ExportApprovedAsync(completed.DocumentId, null, null));
+        Assert.Single(await f.Jobs.GetAllAsync());
     }
 
     [Fact]
