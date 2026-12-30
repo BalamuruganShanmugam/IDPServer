@@ -330,7 +330,7 @@ public sealed class MonitorQueryHandlers :
         }
 
         counts[PipelineStage.Export] = await _store.CountPendingExportsAsync(request.TenantId, cancellationToken: cancellationToken);
-        return counts.OrderBy(x => x.Key).Select(x => new PipelineStageCountDto(x.Key.ToString(), x.Value)).ToArray();
+        return counts.OrderBy(x => x.Key == PipelineStage.OCR ? 1 : 2 * (int)x.Key).Select(x => new PipelineStageCountDto(x.Key.ToString(), x.Value)).ToArray();
     }
 
     public async Task<MonitorOverviewDto> Handle(GetMonitorOverviewQuery request, CancellationToken cancellationToken)
@@ -369,7 +369,7 @@ public sealed class MonitorQueryHandlers :
         }).ToList();
 
         // The classifier sees every document before a schema is known: its queue is the documents not yet classified.
-        var classifierQueue = Queue(x => MetricDefinitions.StageOf(x.Status, x.Stage) is PipelineStage.Ingest or PipelineStage.Classify);
+        var classifierQueue = Queue(x => MetricDefinitions.StageOf(x.Status, x.Stage) is PipelineStage.Ingest or PipelineStage.OCR or PipelineStage.Classify);
         rows.Add(new MonitorSchemaRowDto
         {
             SchemaName = ClassifierRowName,

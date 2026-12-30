@@ -1214,13 +1214,42 @@ public sealed class GetDocumentReviewWorkspaceQueryHandler : IRequestHandler<Get
     }
 }
 
+/// <summary>
+/// The older addresses under /documents/{id}/review (fields, save, reject) work on the document and carry no lock session. They must not
+/// go around the review lock: while another user holds it, they are refused with 423 like the /reviews addresses.
+/// </summary>
+internal static class OlderReviewAddressLock
+{
+    public static async Task EnsureNotHeldByAnotherAsync(BoldIdp.Application.Abstractions.Repositories.IReviewRepository? reviews, DocumentContext document, string? userId, CancellationToken cancellationToken)
+    {
+        if (reviews is null)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var caller = Guid.TryParse(userId, out var id) ? id : Guid.Empty;
+        var held = (await reviews.GetByDocumentIdAsync(document.TenantId, document.Id, cancellationToken))
+            .Where(r => !r.IsTerminal)
+            .Select(r => r.Lock)
+            .FirstOrDefault(l => l is not null && !l.IsExpired(now) && !l.IsInactive(now, BoldIdp.Domain.Reviews.Review.DefaultInactivityTimeout) && l.LockedBy != caller);
+        if (held is not null)
+        {
+            throw new BoldIdp.Domain.Reviews.ReviewDomainException(BoldIdp.Domain.Reviews.ReviewFailureKind.LockNotHeld, "This review is being edited by another user.",
+                held.LockedBy, held.ExpiresAt, lockReason: BoldIdp.Domain.Reviews.ReviewLockReasons.HeldByOther);
+        }
+    }
+}
+
 public sealed class UpdateDocumentReviewFieldsCommandHandler : IRequestHandler<UpdateDocumentReviewFieldsCommand, DocumentViewerAccessResult<DocumentReviewDto>>
 {
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository? _reviews;
 
-    public UpdateDocumentReviewFieldsCommandHandler(IDocumentRepository documentRepository)
+    public UpdateDocumentReviewFieldsCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository? reviews = null)
     {
         _documentRepository = documentRepository;
+        _reviews = reviews;
     }
 
     public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(UpdateDocumentReviewFieldsCommand request, CancellationToken cancellationToken)
@@ -1236,6 +1265,7 @@ public sealed class UpdateDocumentReviewFieldsCommandHandler : IRequestHandler<U
             return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
         }
 
+        await OlderReviewAddressLock.EnsureNotHeldByAnotherAsync(_reviews, document, request.ReviewerId, cancellationToken);
         DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
         DocumentReviewWorkflow.ApplyFieldUpdates(document, request.Fields);
         document.ReviewAssignment!.ReviewStatus = ReviewStatus.InReview;
@@ -1255,10 +1285,12 @@ public sealed class UpdateDocumentReviewFieldsCommandHandler : IRequestHandler<U
 public sealed class SaveDocumentReviewDraftCommandHandler : IRequestHandler<SaveDocumentReviewDraftCommand, DocumentViewerAccessResult<DocumentReviewDto>>
 {
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository? _reviews;
 
-    public SaveDocumentReviewDraftCommandHandler(IDocumentRepository documentRepository)
+    public SaveDocumentReviewDraftCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository? reviews = null)
     {
         _documentRepository = documentRepository;
+        _reviews = reviews;
     }
 
     public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(SaveDocumentReviewDraftCommand request, CancellationToken cancellationToken)
@@ -1274,6 +1306,7 @@ public sealed class SaveDocumentReviewDraftCommandHandler : IRequestHandler<Save
             return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
         }
 
+        await OlderReviewAddressLock.EnsureNotHeldByAnotherAsync(_reviews, document, request.ReviewerId, cancellationToken);
         DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
         DocumentReviewWorkflow.AppendComments(document, request.Comments);
         document.ReviewAssignment!.ReviewStatus = ReviewStatus.Saved;
@@ -1343,10 +1376,12 @@ public sealed class ApproveDocumentReviewCommandHandler : IRequestHandler<Approv
 public sealed class RejectDocumentReviewCommandHandler : IRequestHandler<RejectDocumentReviewCommand, DocumentViewerAccessResult<DocumentReviewDto>>
 {
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository? _reviews;
 
-    public RejectDocumentReviewCommandHandler(IDocumentRepository documentRepository)
+    public RejectDocumentReviewCommandHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository? reviews = null)
     {
         _documentRepository = documentRepository;
+        _reviews = reviews;
     }
 
     public async Task<DocumentViewerAccessResult<DocumentReviewDto>> Handle(RejectDocumentReviewCommand request, CancellationToken cancellationToken)
@@ -1362,6 +1397,7 @@ public sealed class RejectDocumentReviewCommandHandler : IRequestHandler<RejectD
             return new DocumentViewerAccessResult<DocumentReviewDto> { Found = true, Forbidden = true };
         }
 
+        await OlderReviewAddressLock.EnsureNotHeldByAnotherAsync(_reviews, document, request.ReviewerId, cancellationToken);
         DocumentReviewWorkflow.PrepareWorkspace(document, request.ReviewerId);
         DocumentReviewWorkflow.AppendComments(document, request.Comments);
         document.ReviewAssignment!.ReviewStatus = ReviewStatus.Rejected;

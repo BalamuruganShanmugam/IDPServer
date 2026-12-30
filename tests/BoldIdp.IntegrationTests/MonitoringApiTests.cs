@@ -93,10 +93,10 @@ public sealed class MonitoringApiTests : IClassFixture<WebApplicationFactory<Pro
     }
 
     [Fact]
-    public async Task Pipeline_Returns_The_Six_Stages_In_Order()
+    public async Task Pipeline_Returns_The_Seven_Stages_In_Order()
     {
         var (_, body) = await GetAsync("/api/v1/monitor/pipeline", "Analytics.Read");
-        Assert.Equal(new[] { "Ingest", "Classify", "Extract", "Validate", "Review", "Export" }, body.EnumerateArray().Select(s => s.GetProperty("stage").GetString()));
+        Assert.Equal(new[] { "Ingest", "OCR", "Classify", "Extract", "Validate", "Review", "Export" }, body.EnumerateArray().Select(s => s.GetProperty("stage").GetString()));
     }
 
     [Fact]

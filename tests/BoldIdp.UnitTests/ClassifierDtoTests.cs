@@ -70,6 +70,19 @@ public sealed class ClassifierDtoTests
     }
 
     [Fact]
+    public void Removed_NeverSendToAi_In_Saved_Json_Is_Ignored_And_Not_Written_Back()
+    {
+        const string saved = """{"keywords":[{"term":"a"}],"threshold":0.7,"autoAssignSchema":false,"neverSendToAi":true}""";
+        var stored = JsonSerializer.Deserialize<ClassifierDefinition>(saved, Web)!;
+        var (fromDto, errors) = ClassifierDtoMapper.ToDefinition(Dto(saved));
+
+        Assert.Empty(errors);
+        Assert.Equal(stored, fromDto);
+        Assert.False(stored.AutoAssignSchema);
+        Assert.DoesNotContain("neverSendToAi", JsonSerializer.Serialize(stored, Web), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Prebuilt_Packages_Carry_Classifier_Defaults()
     {
         var lib = new SystemSchemaPackageLibrary();

@@ -9,6 +9,28 @@ docker build -t boldidp-api .
 All settings come from environment variables. Use `__` in place of `:` (`Database:Provider` becomes `Database__Provider`).
 The image ships `appsettings.json` defaults; `appsettings.Development.json` is not included.
 
+## Build the images for a client (internal)
+Clients get finished images, never the source. Their installation guide is the user guide page "Deploy on an Azure Linux VM"
+(`bold-idp-docs`, `admin-guide/deployment/azure-linux-vm.md`). It expects exactly these image and file names.
+
+Use the same version for both images, and build both from the commit that is released. On a computer with Docker that can reach the internal
+package registry:
+
+```bash
+VERSION=1.0.0
+
+# In bold-idp-server
+docker build --platform linux/amd64 -t bold-idp-server:$VERSION .
+docker save -o bold-idp-server.tar bold-idp-server:$VERSION
+
+# In bold-idp. The image build needs package-lock.json, which is not in source control: run "npm install" first if it is missing.
+docker build --platform linux/amd64 -t bold-idp-client:$VERSION .
+docker save -o bold-idp-client.tar bold-idp-client:$VERSION
+```
+
+Before you send them, follow the guide once on a new VM with these two files.
+Send the client: both `.tar` files, the version number and the Syncfusion licence key.
+
 ## Database
 | Variable | Notes |
 |---|---|
