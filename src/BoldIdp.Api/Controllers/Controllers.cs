@@ -400,6 +400,7 @@ public sealed class DocumentsController : ControllerBase
     /// Reprocesses one document in review or whose processing failed, for example after a schema was added or deleted.
     /// By default it is classified again from the saved extraction (no OCR); <paramref name="reextract"/> also runs OCR and extraction.
     /// An open review is replaced by a fresh one; a reviewer's saved edits in it are not carried over.
+    /// Refused with 409 while another person is reviewing the document.
     /// </summary>
     [HttpPost("{id:guid}/reprocess")]
     [Authorize(Policy = BoldIdp.Application.Identity.DocumentPermissions.Classify)]
@@ -409,7 +410,7 @@ public sealed class DocumentsController : ControllerBase
     public async Task<IActionResult> Reprocess([FromRoute] Guid id, [FromQuery] bool reextract, [FromServices] BoldIdp.Application.Processing.DocumentReprocessService reprocess, CancellationToken cancellationToken)
     {
         var viewerContext = _viewerContextResolver.Resolve(User);
-        var result = await reprocess.RequestAsync(BoldIdp.Application.TenantGuard.EnsureTenant(viewerContext.TenantId), [id], reextract, User.Identity?.Name, cancellationToken);
+        var result = await reprocess.RequestAsync(BoldIdp.Application.TenantGuard.EnsureTenant(viewerContext.TenantId), [id], reextract, User.Identity?.Name, cancellationToken, viewerContext.ViewerId);
         if (result.Queued.Count == 1) return Accepted(result);
         var reason = result.Skipped.FirstOrDefault()?.Reason ?? BoldIdp.Application.Processing.DocumentReprocessService.NotAllowedReason;
         return reason == BoldIdp.Application.Processing.DocumentReprocessService.NotFoundReason ? NotFound(new { error = reason }) : Conflict(new { error = reason });
@@ -417,7 +418,7 @@ public sealed class DocumentsController : ControllerBase
 
     /// <summary>
     /// Reprocesses several documents (at most 500). Documents that cannot be reprocessed (approved, archived, already processing) are
-    /// skipped and listed with the reason (approved, archived, rejected, already processing); the others are queued and processed in
+    /// skipped and listed with the reason (approved, archived, rejected, already processing, being reviewed by another person); the others are queued and processed in
     /// parallel by the processing workers.
     /// </summary>
     [HttpPost("reprocess")]
@@ -426,7 +427,8 @@ public sealed class DocumentsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ReprocessMany([FromBody] ReprocessDocumentsRequest request, [FromServices] BoldIdp.Application.Processing.DocumentReprocessService reprocess, CancellationToken cancellationToken)
     {
-        var tenantId = BoldIdp.Application.TenantGuard.EnsureTenant(_viewerContextResolver.Resolve(User).TenantId);
+        var viewerContext = _viewerContextResolver.Resolve(User);
+        var tenantId = BoldIdp.Application.TenantGuard.EnsureTenant(viewerContext.TenantId);
         IReadOnlyList<Guid> ids;
         if (!string.IsNullOrWhiteSpace(request?.Scope))
         {
@@ -443,7 +445,7 @@ public sealed class DocumentsController : ControllerBase
                 return BadRequest(new { error = $"At most {BoldIdp.Application.Processing.DocumentReprocessService.MaxDocumentsPerRequest} documents can be reprocessed at once." });
         }
 
-        return Accepted(await reprocess.RequestAsync(tenantId, ids, request!.Reextract, User.Identity?.Name, cancellationToken));
+        return Accepted(await reprocess.RequestAsync(tenantId, ids, request!.Reextract, User.Identity?.Name, cancellationToken, viewerContext.ViewerId));
     }
 
     /// <summary>Largest file the web upload accepts (matches the Upload page: 50 MB each).</summary>

@@ -1224,7 +1224,7 @@ public sealed class GetDocumentReviewWorkspaceQueryHandler : IRequestHandler<Get
 }
 
 /// <summary>
-/// The older addresses under /documents/{id}/review (fields, save, reject) and the change of the document type work on the document and carry no lock session. They must not
+/// The older addresses under /documents/{id}/review (fields, save, reject), the change of the document type and reprocessing work on the document and carry no lock session. They must not
 /// go around the review lock: while another user holds it, they are refused with 423 like the /reviews addresses.
 /// </summary>
 internal static class OlderReviewAddressLock

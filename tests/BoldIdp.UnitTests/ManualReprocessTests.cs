@@ -127,6 +127,25 @@ public sealed class ManualReprocessTests
     }
 
     [Fact]
+    public async Task A_document_another_person_is_reviewing_is_skipped_and_its_review_is_kept()
+    {
+        var rig = new Rig();
+        var document = await rig.AddAsync(DocumentStatus.ReviewRequired);
+        var review = await rig.AddReviewAsync(document);
+        var reviewer = Guid.NewGuid();
+        await rig.Locks.AcquireAsync(Tenant, review.Id, reviewer, false, default);
+
+        var other = await rig.Service.RequestAsync(Tenant, [document.Id], reextract: false, "bob", default, Guid.NewGuid().ToString());
+
+        Assert.Empty(other.Queued);
+        Assert.Equal(DocumentReprocessService.InReviewByAnotherReason, Assert.Single(other.Skipped).Reason);
+        Assert.Equal(BoldIdp.Domain.Reviews.ReviewStatus.InReview, (await rig.Reviews.GetAsync(Tenant, review.Id))!.ReviewStatus);
+
+        var own = await rig.Service.RequestAsync(Tenant, [document.Id], reextract: false, "alice", default, reviewer.ToString());
+        Assert.Equal([document.Id], own.Queued);
+    }
+
+    [Fact]
     public async Task Re_extract_runs_the_full_pipeline()
     {
         var rig = new Rig();

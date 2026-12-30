@@ -34,7 +34,7 @@ public static class ReprocessScopes
 /// Manual reprocess of documents in review or whose processing failed. Typical use: a schema was added or deleted and
 /// the documents should be classified against the current schemas. By default the saved extraction is reused (no OCR); with
 /// <c>reextract</c> OCR and extraction run again. An open review is closed as "replaced" (not rejected) and the document gets a fresh one.
-/// Approved, archived and rejected documents, and documents already processing, are skipped with a reason.
+/// Approved, archived and rejected documents, documents already processing, and documents another person is reviewing are skipped with a reason.
 /// </summary>
 public sealed class DocumentReprocessService
 {
@@ -43,6 +43,7 @@ public sealed class DocumentReprocessService
     public const string ApprovedReason = "Approved documents are not reprocessed.";
     public const string RejectedReason = "Rejected documents are not reprocessed.";
     public const string ProcessingReason = "The document is already being processed.";
+    public const string InReviewByAnotherReason = "Another person is reviewing this document. Try again when they are finished.";
     public const string NotFoundReason = "Document not found.";
     public const string NotAllowedReason = "This document cannot be reprocessed in its current state.";
 
@@ -85,7 +86,8 @@ public sealed class DocumentReprocessService
     private static bool IsUnclassified(DocumentContext d) =>
         string.IsNullOrWhiteSpace(d.DocumentType) || string.Equals(d.DocumentType.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase);
 
-    public async Task<ReprocessResult> RequestAsync(Guid tenantId, IReadOnlyCollection<Guid> documentIds, bool reextract, string? actor, CancellationToken ct)
+    /// <summary><paramref name="viewerId"/> is the signed-in user, whose own review lock does not stop the request.</summary>
+    public async Task<ReprocessResult> RequestAsync(Guid tenantId, IReadOnlyCollection<Guid> documentIds, bool reextract, string? actor, CancellationToken ct, string? viewerId = null)
     {
         ArgumentNullException.ThrowIfNull(documentIds);
         var queued = new List<Guid>();
@@ -94,9 +96,13 @@ public sealed class DocumentReprocessService
         {
             try
             {
-                var reason = await RequestOneAsync(tenantId, id, reextract, actor, ct);
+                var reason = await RequestOneAsync(tenantId, id, reextract, actor, viewerId, ct);
                 if (reason is null) queued.Add(id);
                 else skipped.Add(new ReprocessSkip(id, reason));
+            }
+            catch (BoldIdp.Domain.Reviews.ReviewDomainException ex) when (ex.Kind == BoldIdp.Domain.Reviews.ReviewFailureKind.LockNotHeld)
+            {
+                skipped.Add(new ReprocessSkip(id, InReviewByAnotherReason));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -110,7 +116,7 @@ public sealed class DocumentReprocessService
     }
 
     /// <summary>Null when queued, otherwise why the document was skipped.</summary>
-    private async Task<string?> RequestOneAsync(Guid tenantId, Guid documentId, bool reextract, string? actor, CancellationToken ct)
+    private async Task<string?> RequestOneAsync(Guid tenantId, Guid documentId, bool reextract, string? actor, string? viewerId, CancellationToken ct)
     {
         var document = await _documents.GetByIdAsync(documentId, ct);
         if (document is null) return NotFoundReason;
@@ -143,6 +149,8 @@ public sealed class DocumentReprocessService
                 var closed = await _locks.RunExclusiveAsync(active.TenantId, active.Id, async (current, now) =>
                 {
                     if (current.ReviewStatus is not (ReviewStatus.NeedsReview or ReviewStatus.InReview)) return false;
+                    // Replacing the review drops the corrections of the person who is working on it.
+                    BoldIdp.Application.Documents.OlderReviewAddressLock.EnsureNotHeldByAnother([current], viewerId, now);
                     current.CloseForReprocess(reextract, notes, now);
                     await _reviews.UpdateAsync(current, ct);
                     await _drain.DrainAsync(current, BoldIdp.SharedKernel.CorrelationContext.Current is { Length: > 0 } c ? c : Guid.NewGuid().ToString("N"), ct);
