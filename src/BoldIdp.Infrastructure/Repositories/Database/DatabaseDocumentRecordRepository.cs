@@ -39,6 +39,12 @@ public sealed class DatabaseDocumentRecordRepository : IDocumentRepository
         return await db.DocumentRecords.AnyAsync(x => x.Id == documentId, cancellationToken);
     }
 
+    public async Task DeleteAsync(Guid documentId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await OpenAsync(cancellationToken);
+        await db.DocumentRecords.Where(x => x.Id == documentId).ExecuteDeleteAsync(cancellationToken);
+    }
+
     private async Task UpsertAsync(Document document, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(document);

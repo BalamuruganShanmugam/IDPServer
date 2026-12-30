@@ -89,7 +89,7 @@ public sealed class InMemoryIntegrationDestinationRepository : IIntegrationDesti
 
         if (existing.Version != destination.Version)
         {
-            throw new InvalidOperationException("Concurrency conflict: destination has been modified.");
+            throw new DestinationChangedException();
         }
 
         destination.UpdatedAtUtc = DateTimeOffset.UtcNow;

@@ -51,4 +51,10 @@ public sealed class InMemoryDocumentRepository : IDocumentRepository, BoldIdp.In
     {
         return Task.FromResult(_documents.ContainsKey(documentId));
     }
+
+    public Task DeleteAsync(Guid documentId, CancellationToken cancellationToken = default)
+    {
+        _documents.TryRemove(documentId, out _);
+        return Task.CompletedTask;
+    }
 }

@@ -72,7 +72,7 @@ public sealed class DatabaseIntegrationDestinationRepository : IIntegrationDesti
             ?? throw new KeyNotFoundException($"Destination with ID {destination.Id} not found.");
         if (stored.Version != destination.Version)
         {
-            throw new InvalidOperationException("Concurrency conflict: destination has been modified.");
+            throw new DestinationChangedException();
         }
 
         destination.UpdatedAtUtc = DateTimeOffset.UtcNow;
@@ -87,7 +87,7 @@ public sealed class DatabaseIntegrationDestinationRepository : IIntegrationDesti
         catch (DbUpdateConcurrencyException)
         {
             destination.Version -= 1;
-            throw new InvalidOperationException("Concurrency conflict: destination has been modified.");
+            throw new DestinationChangedException();
         }
 
         return destination;

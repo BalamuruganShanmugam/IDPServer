@@ -46,6 +46,7 @@ public sealed class DocumentDeleteTests
         public readonly InMemoryAdminAuditEventRepository AuditEvents = new();
         public readonly BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportJobRepository Exports = new();
         public readonly BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportEventRepository ExportEvents = new();
+        public readonly BoldIdp.Infrastructure.Repositories.InMemory.InMemoryDocumentRepository Records = new();
         public readonly DocumentDeleteService Service;
 
         public Rig()
@@ -53,7 +54,7 @@ public sealed class DocumentDeleteTests
             Extractions = new BoldIdp.Infrastructure.InMemoryDocumentExtractionRepository(Documents);
             var audit = new AdminAuditLog(AuditEvents, new DefaultTenantProvider(), TimeProvider.System, NullLogger<AdminAuditLog>.Instance);
             Service = new DocumentDeleteService(Documents, Extractions, Reviews, Files, audit, exports: Exports, exportEvents: ExportEvents,
-                exportLock: new BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportExecutionLock());
+                exportLock: new BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportExecutionLock(), records: Records);
         }
 
         public async Task<DocumentContext> AddAsync(DocumentStatus status, Guid? tenant = null)
@@ -71,6 +72,7 @@ public sealed class DocumentDeleteTests
             };
             await Documents.UpsertAsync(document);
             Files.Files.Add(document.StoragePath);
+            await Records.SaveAsync(new BoldIdp.Domain.Documents.Document { Id = id, FileName = "invoice.pdf", StoragePath = document.StoragePath });
             await Extractions.CreateExtractionAsync(new DocumentExtraction { Id = Guid.NewGuid(), DocumentId = id, ExtractedAtUtc = DateTime.UtcNow });
             return document;
         }
@@ -107,6 +109,7 @@ public sealed class DocumentDeleteTests
         Assert.Empty(result.Skipped);
         Assert.Empty(result.FilesNotRemoved);
         Assert.Null(await rig.Documents.GetByIdAsync(document.Id));
+        Assert.False(await rig.Records.ExistsAsync(document.Id));
         Assert.Null(await rig.Extractions.GetByDocumentIdAsync(document.Id));
         Assert.Null(await rig.Reviews.GetAsync(Tenant, review.Id));
         Assert.Empty(rig.Files.Files);

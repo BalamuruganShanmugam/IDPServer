@@ -23,4 +23,10 @@ public interface IDocumentRepository
     Task<bool> ExistsAsync(
         Guid documentId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Removes the record of the uploaded file (its name, size and storage path). Nothing happens when there is none.</summary>
+    Task DeleteAsync(
+        Guid documentId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This document store cannot delete documents.");
 }

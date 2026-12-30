@@ -20,7 +20,8 @@ public sealed record DocumentDeleteResult(IReadOnlyList<Guid> Deleted, IReadOnly
 
 /// <summary>
 /// Permanent delete of documents. For each document: its reviews (which hold the field values), its extraction results and the
-/// document record (OCR, classification, extracted values, review fields, history) are removed, then the stored original file.
+/// document record (OCR, classification, extracted values, review fields, history) and the record of the uploaded file are removed,
+/// then the stored original file.
 /// Its exports that still wait are stopped and never sent; one that is being sent at that moment finishes.
 /// Kept: the review audit entries (append-only and signed by design, with no update or delete), export and delivery history,
 /// and data already delivered to destinations (owned by those systems). Each delete writes one admin audit event.
@@ -45,10 +46,12 @@ public sealed class DocumentDeleteService
     private readonly IExportEventRepository? _exportEvents;
     private readonly IExportExecutionLock? _exportLock;
     private readonly TimeProvider _time;
+    private readonly BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? _records;
 
     public DocumentDeleteService(IDocumentRepository documents, IDocumentExtractionRepository extractions, IReviewRepository reviews, StorageService storage,
         AdminAuditLog? audit = null, ILogger<DocumentDeleteService>? logger = null,
-        IExportJobRepository? exports = null, IExportEventRepository? exportEvents = null, IExportExecutionLock? exportLock = null, TimeProvider? time = null)
+        IExportJobRepository? exports = null, IExportEventRepository? exportEvents = null, IExportExecutionLock? exportLock = null, TimeProvider? time = null,
+        BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? records = null)
     {
         _documents = documents;
         _extractions = extractions;
@@ -59,6 +62,7 @@ public sealed class DocumentDeleteService
         _exportEvents = exportEvents;
         _exportLock = exportLock;
         _time = time ?? TimeProvider.System;
+        _records = records;
         _logger = logger ?? NullLogger<DocumentDeleteService>.Instance;
     }
 
@@ -110,6 +114,8 @@ public sealed class DocumentDeleteService
         // Data first, then the file: if the file cannot be removed the document is still fully gone from Bold IDP.
         foreach (var review in reviews) await _reviews.DeleteAsync(tenantId, review.Id, ct);
         await _extractions.DeleteByDocumentIdAsync(documentId, ct);
+        // Before the document: if this fails, the document is still found and the delete can be tried again.
+        if (_records is not null) await _records.DeleteAsync(documentId, ct);
         await _documents.DeleteAsync(documentId, ct);
         // After the document: an export that starts or is created from now on finds no document and stops by itself (ExportExecutor).
         await StopExportsAsync(documentId, ct);

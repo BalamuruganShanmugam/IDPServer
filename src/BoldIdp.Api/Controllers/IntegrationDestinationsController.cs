@@ -15,6 +15,8 @@ namespace BoldIdp.Api.Controllers;
 [Route("api/v1/integrations/destinations")]
 public sealed class IntegrationDestinationsController : ControllerBase
 {
+    private const string ChangedByAnother = "Someone else changed this destination. Reload it, then make your change again.";
+
     private readonly IIntegrationDestinationRepository _repository;
     private readonly ISimpleIntegrationTrialService _trial;
     private readonly ILogger<IntegrationDestinationsController> _logger;
@@ -206,6 +208,9 @@ public sealed class IntegrationDestinationsController : ControllerBase
             return NotFound();
         }
 
+        // Checked before anything is changed: the save may rename columns in the customer's database.
+        if (destination.Version != request.Version) return Conflict(new { error = ChangedByAnother });
+
         var previousConfiguration = destination.ConfigurationJson;
         var sameSftpServer = false;
 
@@ -290,7 +295,16 @@ public sealed class IntegrationDestinationsController : ControllerBase
         destination.UpdatedBy = User?.Identity?.Name ?? "system";
         destination.Version = request.Version;
 
-        var updated = await _repository.UpdateAsync(destination, ct);
+        IntegrationDestination updated;
+        try
+        {
+            updated = await _repository.UpdateAsync(destination, ct);
+        }
+        catch (DestinationChangedException)
+        {
+            return Conflict(new { error = ChangedByAnother });
+        }
+
         _logger.LogInformation("Updated integration destination {DestinationId}", updated.Id);
         if (updated.DestinationType == IntegrationDestinationType.SFTP && BoldIdp.Application.Integrations.SftpHostKeys.Describe(previousConfiguration, updated.ConfigurationJson) is { } keyChange)
             _logger.LogInformation("Audit: {UserName} saved SFTP destination {DestinationId}: {HostKeyChange}", updated.UpdatedBy, updated.Id, keyChange);
