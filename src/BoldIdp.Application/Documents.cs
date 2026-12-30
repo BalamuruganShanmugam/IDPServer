@@ -102,21 +102,14 @@ public sealed class UploadDocumentCommandValidator : AbstractValidator<UploadDoc
         ".pdf",
         ".png",
         ".jpg",
-        ".jpeg",
-        ".tif",
-        ".tiff",
-        ".doc",
-        ".docx"
+        ".jpeg"
     };
 
     private static readonly HashSet<string> SupportedContentTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "application/pdf",
         "image/png",
-        "image/jpeg",
-        "image/tiff",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "image/jpeg"
     };
 
     public UploadDocumentCommandValidator()
@@ -125,7 +118,7 @@ public sealed class UploadDocumentCommandValidator : AbstractValidator<UploadDoc
         RuleFor(x => x.Request.FileName).NotEmpty().MaximumLength(256);
         RuleFor(x => x.Request.FileName)
             .Must(HasSupportedExtension)
-            .WithMessage("Only PDF, PNG, JPEG, TIFF, DOCX, and DOC files are supported.");
+            .WithMessage("Only PDF, PNG and JPEG files are supported.");
         RuleFor(x => x.Request.ContentType)
             .NotEmpty()
             .MaximumLength(128)

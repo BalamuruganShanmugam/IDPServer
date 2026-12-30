@@ -1077,7 +1077,7 @@ public sealed class CreateBlankPackageCommandHandler : IRequestHandler<CreateBla
         var classifier = new ClassifierDefinition(
             [new KeywordDefinition(name)], [], [], 0.5, [], LlmEscalationDefinition.Disabled,
             classificationFields: [new ClassificationFieldDefinition("DocumentNumber", true, ClassificationWeight.Medium)]);
-        var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], [], ReviewSettingsDefinition.ForNewSchema());
+        var package = new SchemaPackage(metadata, documentType, name, schema, classifier, new SchemaDocumentation(), [], [], [], []);
 
         package = package.WithSchema(BoldIdp.Application.SchemaPackages.SchemaFieldIds.Ensure(package.Schema));
         await _packages.AddAsync(package, ct);
@@ -1270,7 +1270,7 @@ public sealed class DuplicatePackageCommandHandler : IRequestHandler<DuplicatePa
                 var tests = source.Tests.Select(t => PackageRules.DuplicateTest(t, name, source.DocumentType, documentType)).ToList();
                 var classifier = PackageRules.CustomClassifier(source.Classifier, source.DocumentType, name);
                 copy = new SchemaPackage(metadata, documentType, name, schema, classifier, source.Documentation, source.Mappings, tests, source.ValidationRules, source.TestAssetFiles,
-                    ReviewSettingsDefinition.ForNewSchema(source.ReviewSettings));
+                    source.ReviewSettings);
             }
             catch (ArgumentException ex)
             {
@@ -1379,7 +1379,7 @@ public sealed class DuplicatePackageAdvancedCommandHandler : IRequestHandler<Dup
         try
         {
             copy = new SchemaPackage(metadata, documentType, name, schema, classifier, documentation, mappings, tests, validationRules, testAssetFiles,
-                ReviewSettingsDefinition.ForNewSchema(request.Request.CopyValidation ? source.ReviewSettings : null));
+                request.Request.CopyValidation ? source.ReviewSettings : null);
         }
         catch (ArgumentException ex)
         {

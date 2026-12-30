@@ -124,9 +124,6 @@ public static class EmailIntakeFilter
         "pdf" => "application/pdf",
         "png" => "image/png",
         "jpg" or "jpeg" => "image/jpeg",
-        "tif" or "tiff" => "image/tiff",
-        "doc" => "application/msword",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         _ => null,
     };
 

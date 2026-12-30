@@ -138,7 +138,7 @@ public sealed class ClientValidationTranslatorTests
     [Fact]
     public void Review_settings_pass_through()
     {
-        var settings = new ReviewSettingsDefinition(true, true, true);
+        var settings = new ReviewSettingsDefinition(true, true);
         Assert.Equal(settings, ClientValidationTranslator.ToClient([], settings).ReviewSettings);
     }
 }

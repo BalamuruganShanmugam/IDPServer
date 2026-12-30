@@ -8,7 +8,7 @@ public sealed record AutoApprovalResult(bool AutoApprove, IReadOnlyList<string> 
 
 /// <summary>
 /// Phase 1 auto approval (S-012). A document is approved when every mandatory field has a value and its confidence is at or above
-/// the field's configured threshold (default 0.90), no rule of Error severity fails, and the schema does not require a manual review.
+/// the field's configured threshold (default 0.85), and no rule of Error severity fails.
 /// Warnings never stop it.
 /// Table cells are not judged one by one, because a table has many rows and no single value; a column that should have values and is
 /// empty in every row stops auto approval (see <see cref="EmptyColumns"/>).
@@ -44,13 +44,9 @@ public static class AutoApprovalEvaluator
             ? new AutoApprovalResult(false, [UnclassifiedReason])
             : package is null ? Evaluate(package?.Schema, fields) : EvaluatePackage(package, fields.ToList());
 
-    /// <summary>The reason given when the schema's settings ask for a manual review of every document.</summary>
-    public const string ManualReviewReason = "The schema requires a manual review";
-
     private static AutoApprovalResult EvaluatePackage(SchemaPackage package, List<(string Name, string? Value, decimal Confidence)> fields)
     {
         var reasons = Evaluate(package.Schema, fields).Reasons.ToList();
-        if (package.ReviewSettings.RequireManualReview) reasons.Add(ManualReviewReason);
         reasons.AddRange(EmptyColumns(package.Schema, fields).Select(path => $"{path}: empty in every row"));
         // The same check the review shows and approval enforces, so what a person may not approve is never approved automatically either.
         var inputs = fields.Select(f => new SchemaPackages.ValidationFieldInput(f.Name ?? string.Empty, f.Value, ConfidenceCalculator.Normalize(f.Confidence))).ToArray();

@@ -11,7 +11,7 @@ public sealed class ViewerCoordinatesTests
 
     [Fact]
     public void Images_With_Page_Sizes_Are_Normalized() =>
-        Assert.Equal("normalized", ViewerCoordinates.UnitFor("image/tiff", [Loc(1, 1, 1, 1, 100, 200), null]));
+        Assert.Equal("normalized", ViewerCoordinates.UnitFor("image/jpeg", [Loc(1, 1, 1, 1, 100, 200), null]));
 
     [Theory]
     [InlineData("application/pdf")]

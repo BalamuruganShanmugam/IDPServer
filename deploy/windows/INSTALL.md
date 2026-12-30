@@ -24,7 +24,6 @@ cd <bold-idp-server>
 dotnet publish src\BoldIdp.Api -c Release -r win-x64 --self-contained -o $out\server
 Remove-Item $out\server\appsettings.Development.json
 Copy-Item deploy\windows $out\config -Recurse
-Copy-Item deploy\Set-ManualReview.ps1 $out\config
 
 cd <bold-idp>
 npm ci
@@ -90,9 +89,8 @@ The first start creates the database tables.
    used. `/health/details` must not name the licence, the database or the storage as a problem.
 2. Sign in at `https://<server name>` with the first administrator. Change the password, then delete `BootstrapAdmin` from
    `appsettings.Production.json`.
-3. Upload a document. It must end in "Review Required".
-4. `C:\BoldIDP\config\Set-ManualReview.ps1 -Server https://<server name> -CheckOnly` must report 0 schemas without manual review.
-5. Restart the computer and repeat step 1.
+3. Upload a PDF, PNG or JPEG document. It must end in "Completed" or "Review Required", not "Failed".
+4. Restart the computer and repeat step 1.
 
 If something fails, read `logs\server.log` and `nginx\logs\error.log`.
 

@@ -25,7 +25,7 @@ public static class BuiltinWebUploadSource
             AuthMethod = AuthenticationMethod.None,
             CredentialRef = CredentialReference.EnvironmentVariable,
             CredentialPath = string.Empty,
-            ConfigurationJson = """{"maxFilesPerRequest":20,"maxFileSizeMb":50,"fileTypes":["pdf","docx","png","jpg","jpeg"]}""",
+            ConfigurationJson = """{"maxFilesPerRequest":20,"maxFileSizeMb":50,"fileTypes":["pdf","png","jpg","jpeg"]}""",
             Notes = "Built-in source. No credential and no network change.",
             Status = IntegrationConfigStatus.Active,
             IsEnabled = true,

@@ -128,17 +128,13 @@ docker run -d --name api -p 8080:8080 \
 
 Health endpoints: `/health/live`, `/health/ready`, `/health/details`.
 
-## Pilot: every document is reviewed by a person
-"Require manual review" is a setting of each schema. There is no setting for the whole server.
+## Automatic approval
+A document is approved without a person when its required fields have values, their confidence reaches the threshold (85 unless the field sets
+another), no Error rule fails, its schema was chosen with certainty, and AI filled in no value. Every other document goes to review.
 
-1. It starts **on** for every schema of a new installation and for each new, imported, duplicated or reset schema, whatever the imported file or
-   the original says. Nothing has to be done.
-2. **A server upgraded from an earlier version keeps the settings of its stored schemas**, which can be off. Run once, as Tenant Admin or Schema
-   Designer: `./deploy/Set-ManualReview.ps1 -Server https://<server>`. It turns the setting on for every schema, reads each one back, and ends
-   with exit code 0 only when all are on.
-3. The web app does not show this setting; it can be changed only with the script or through the API
-   (`PUT /api/v1/schema-packages/{id}/validation/client`). Check at any time, without changing anything:
-   `./deploy/Set-ManualReview.ps1 -Server https://<server> -CheckOnly`.
+There is no setting that sends every document to review. **A server upgraded from an earlier version, where "Require manual review" was on, starts
+to approve such documents automatically**, and approved documents are exported to the active destinations. To keep a person involved, raise the
+confidence threshold of the required fields.
 
 ## Backup and restore
 Back up these together, with the API stopped (or from snapshots taken at the same moment):

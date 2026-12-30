@@ -22,7 +22,6 @@ Not fixed in the pilot; planned for the full release. "T" numbers are rows of th
 - The event log shows "OCR Failed" for healthy text documents, and user IDs instead of names (T111).
 - Schema Designers see "Deliveries" in the menu but may not open it.
 - Minimum match score: the text on the page is wrong. A score below it sends the document to review; it does not choose another schema (T087).
-- The web app has no screen for "require manual review". It sends every document of a schema to review and is changed with a script or the API.
 - Deleting a schema does not warn that it is in use. The schema list can show "Page 1 of 2" when everything fits on one page.
 - These pages are unfinished; do not use them: document audit page, old review queue, processing status, workbench and approvals pages, extraction viewer,
   validation page, Organizations and Settings (T063, T076-T079, T119). Use Review and the document page instead.
@@ -31,8 +30,8 @@ Not fixed in the pilot; planned for the full release. "T" numbers are rows of th
 - A damaged file from a watched folder is moved to "Processed", not to a failed folder.
 
 ## For the administrator
-- **Automatic approval:** new, imported, duplicated and reset schemas start with manual review on. After an upgrade, stored schemas keep their
-  setting: see "Pilot" in `DEPLOYMENT.md`.
+- **Automatic approval:** a document that meets the conditions is approved without a person, also on an upgraded server: see "Automatic approval"
+  in `DEPLOYMENT.md`.
 - **Passwords, keys and tokens typed into a destination** (SFTP, REST, database) **are stored unencrypted** in the database. So are those of
   sources created through `/integrations/sources`; the SFTP, Email and REST API source pages encrypt theirs. Anyone who can read the database or a
   backup of it can read them, so restrict access to both. An Environment Variable chosen in the destination is stored encrypted.

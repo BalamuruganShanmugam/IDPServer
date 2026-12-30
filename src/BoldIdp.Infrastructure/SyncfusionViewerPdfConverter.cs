@@ -6,9 +6,8 @@ using Syncfusion.Pdf.Graphics;
 namespace BoldIdp.Infrastructure;
 
 /// <summary>
-/// Converts PNG, JPEG and multi-page TIFF to PDF for the viewer. Every image frame becomes one PDF page whose size equals the
-/// frame's pixel size (1 pixel = 1 point) with no margin or scaling, so OCR pixel coordinates map straight onto the page and the
-/// 1-based page numbers match the source frames. No rotation or deskew is applied.
+/// Converts PNG and JPEG to PDF for the viewer. The image becomes one PDF page whose size equals its
+/// pixel size (1 pixel = 1 point) with no margin or scaling, so OCR pixel coordinates map straight onto the page. No rotation or deskew is applied.
 /// </summary>
 public sealed class SyncfusionViewerPdfConverter : IViewerPdfConverter
 {
@@ -27,7 +26,7 @@ public sealed class SyncfusionViewerPdfConverter : IViewerPdfConverter
         ViewerPdf? result;
         try
         {
-            result = Convert(imageBytes, contentType!);
+            result = Convert(imageBytes);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -44,28 +43,14 @@ public sealed class SyncfusionViewerPdfConverter : IViewerPdfConverter
         return result;
     }
 
-    private static ViewerPdf Convert(byte[] bytes, string contentType)
+    private static ViewerPdf Convert(byte[] bytes)
     {
         using var input = new MemoryStream(bytes, writable: false);
         using var document = new PdfDocument();
         document.PageSettings.Margins.All = 0;
         var pages = new List<ViewerPdfPage>();
 
-        if (contentType.Equals("image/tiff", StringComparison.OrdinalIgnoreCase))
-        {
-            var tiff = new PdfTiffImage(input);
-            for (var frame = 0; frame < tiff.FrameCount; frame++)
-            {
-                tiff.ActiveFrame = frame;
-                AddPage(document, tiff, pages);
-            }
-        }
-        else
-        {
-            AddPage(document, new PdfBitmap(input), pages);
-        }
-
-        if (pages.Count == 0) throw new InvalidDataException("The image has no frames.");
+        AddPage(document, new PdfBitmap(input), pages);
 
         using var output = new MemoryStream();
         document.Save(output);

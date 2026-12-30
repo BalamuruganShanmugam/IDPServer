@@ -326,12 +326,6 @@ public sealed class OneDriveService : IOneDriveService
         return extension switch
         {
             ".pdf" => "application/pdf",
-            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            ".doc" => "application/msword",
-            ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            ".xls" => "application/vnd.ms-excel",
-            ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            ".txt" => "text/plain",
             ".jpg" or ".jpeg" => "image/jpeg",
             ".png" => "image/png",
             _ => "application/octet-stream",

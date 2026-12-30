@@ -106,10 +106,7 @@ public static class DocumentContentCheck
 
     private static bool IsRasterImage(byte[] bytes) =>
         StartsWith(bytes, 0x89, 0x50, 0x4E, 0x47) // PNG
-        || StartsWith(bytes, 0xFF, 0xD8, 0xFF) // JPEG
-        || StartsWith(bytes, 0x49, 0x49, 0x2A, 0x00) || StartsWith(bytes, 0x4D, 0x4D, 0x00, 0x2A) // TIFF
-        || StartsWith(bytes, 0x42, 0x4D) // BMP
-        || StartsWith(bytes, 0x47, 0x49, 0x46, 0x38); // GIF
+        || StartsWith(bytes, 0xFF, 0xD8, 0xFF); // JPEG
 
     private static bool StartsWith(byte[] bytes, params byte[] prefix) => bytes.Length >= prefix.Length && bytes.AsSpan(0, prefix.Length).SequenceEqual(prefix);
 }

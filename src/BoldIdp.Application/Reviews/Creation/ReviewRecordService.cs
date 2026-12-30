@@ -72,9 +72,9 @@ public sealed class ReviewRecordService : IReviewRecordService
             return ReviewRecordOutcome.AlreadyExists;
         }
 
-        var (violations, manualReview) = await ValidateAsync(scope.ServiceProvider, document, cancellationToken);
+        var violations = await ValidateAsync(scope.ServiceProvider, document, cancellationToken);
         var result = await scope.ServiceProvider.GetRequiredService<IMediator>()
-            .Send(new CreateReviewCommand(ToEvent(document, forceReview || manualReview, violations)), cancellationToken);
+            .Send(new CreateReviewCommand(ToEvent(document, forceReview, violations)), cancellationToken);
         if (result.Outcome == CreateReviewOutcome.NoReviewRequired)
         {
             return ReviewRecordOutcome.NotRequired;
@@ -92,27 +92,26 @@ public sealed class ReviewRecordService : IReviewRecordService
 
     // Runs the stored validation rules of the document's schema package against the extracted fields. The package is looked up in the
     // registry by schema name; with no package, no rules or no extraction there is nothing to enforce.
-    private static async Task<(IReadOnlyList<ValidationViolation> Violations, bool RequireManualReview)> ValidateAsync(
+    private static async Task<IReadOnlyList<ValidationViolation>> ValidateAsync(
         IServiceProvider services, DocumentContext document, CancellationToken cancellationToken)
     {
         var packages = services.GetService<BoldIdp.Application.SchemaPackages.ISchemaPackageRepository>();
         if (packages is null || string.IsNullOrWhiteSpace(document.SchemaName) || document.ExtractionResult is null)
         {
-            return ([], false);
+            return [];
         }
 
         var record = (await packages.ListAsync(false, cancellationToken))
             .FirstOrDefault(r => r.Package.Enabled && string.Equals(r.Package.SchemaName, document.SchemaName, StringComparison.OrdinalIgnoreCase));
         if (record is null)
         {
-            return ([], false);
+            return [];
         }
 
         var inputs = document.ExtractionResult.DetailedFields
             .Select(f => new ValidationFieldInput(f.Name, f.Value, Normalize(f.Confidence)))
             .ToArray();
-        var violations = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(record.Package.ValidationRules, inputs, record.Package.Schema);
-        return (violations, record.Package.ReviewSettings.RequireManualReview);
+        return BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(record.Package.ValidationRules, inputs, record.Package.Schema);
     }
 
     // The document pipeline has already decided that review is required, so ManualReviewRequired guarantees a record

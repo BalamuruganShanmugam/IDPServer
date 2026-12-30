@@ -79,7 +79,10 @@ public enum MailAfterImport
 /// </summary>
 public sealed record EmailSourceConfig
 {
-    public static readonly IReadOnlyList<string> DefaultFileTypes = ["pdf", "png", "jpg", "jpeg", "tif", "tiff", "docx", "doc"];
+    public static readonly IReadOnlyList<string> DefaultFileTypes = ["pdf", "png", "jpg", "jpeg"];
+
+    /// <summary>Accepted by earlier versions and still in saved sources; dropped on reading, so those sources keep running for the other types.</summary>
+    private static readonly string[] RetiredFileTypes = ["tif", "tiff", "docx", "doc"];
 
     public const int MinPollMinutes = 1;
     public const int MaxPollMinutes = 1440;
@@ -167,7 +170,10 @@ public sealed record EmailSourceConfig
 
         try
         {
-            return JsonSerializer.Deserialize<EmailSourceConfig>(json, EmailIntakeConstants.JsonOptions);
+            var config = JsonSerializer.Deserialize<EmailSourceConfig>(json, EmailIntakeConstants.JsonOptions);
+            return config?.FileTypes is null
+                ? config
+                : config with { FileTypes = config.FileTypes.Where(type => !RetiredFileTypes.Contains(NormalizeExtension(type), StringComparer.OrdinalIgnoreCase)).ToArray() };
         }
         catch (JsonException)
         {

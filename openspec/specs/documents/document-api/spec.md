@@ -34,7 +34,7 @@ InReview is not a document status. It is the review's status; lists that show it
 `POST /documents/upload`, `Documents.Upload`, multipart.
 
 - Limit 50 MB (413); an empty file is 400. One file per call, in `Document`.
-- Accepted: pdf, png, jpg, jpeg, tif, tiff, doc, docx, by extension and content type. An unsupported type is refused by a validator and answers 500, not 422 (SG-04). DOC and DOCX are accepted, but no code converts them before OCR or viewing.
+- Accepted: pdf, png, jpg, jpeg, by extension and content type. An unsupported type is refused by a validator and answers 400.
 - `TenantId` is ignored. `UserId` from the form is stored as the uploader and used in the audit trail; it is not compared with the session (SG-10). `SourceSystem` is free text.
 - Order matters: file, document record, job, full document, then the queue entry last, so the worker never sees a missing document.
 
@@ -97,3 +97,4 @@ Tests: `DocumentLifecycleTests`, `DocumentDeleteTests`, `DocumentViewScopeTests`
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
+| 2026-12-30 | T-901 | not assigned | change | Only PDF, PNG and JPEG are accepted; TIFF, DOC and DOCX are refused. The answer to an unsupported type is corrected to 400 | 2 |

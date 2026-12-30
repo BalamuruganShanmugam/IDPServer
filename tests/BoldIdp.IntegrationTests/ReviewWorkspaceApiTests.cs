@@ -159,7 +159,7 @@ public sealed class ReviewWorkspaceApiTests : IClassFixture<WebApplicationFactor
         await packages.ReplaceAsync(record, record with
         {
             Package = new BoldIdp.Domain.SchemaPackages.SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, p.Schema,
-            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true, true))
+            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true))
         });
 
         var bad = Field("AccountNumber", "ABC", "NeedsReview");
@@ -168,7 +168,7 @@ public sealed class ReviewWorkspaceApiTests : IClassFixture<WebApplicationFactor
 
         var validation = Data((await GetAsync(review.Id)).Body).GetProperty("validation");
         Assert.True(validation.GetProperty("highlightFailedFields").GetBoolean());
-        Assert.True(validation.GetProperty("requireManualReview").GetBoolean());
+        Assert.False(validation.TryGetProperty("requireManualReview", out _));
         Assert.True(validation.GetProperty("blockExportOnValidationFailure").GetBoolean());
         Assert.True(validation.GetProperty("exportBlocked").GetBoolean());
         // FR-7D.7: the package's own schema expression rules (here "statement-period-required") are reported too, so find this rule's issue by id.

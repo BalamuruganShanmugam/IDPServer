@@ -21,7 +21,6 @@ Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Api`, `BoldI
 | ID | Gap | Where | Effect |
 |---|---|---|---|
 | SG-08 | The classifier scores all schema fields instead of the ticked ones, and ignores regex patterns, phrases, weights and confidence rules | App `Processing/ClassificationEngine.cs` `Score` | Unticking a field in the designer changes nothing; the class comment says otherwise |
-| SG-09 | Auto approval ignores failing rules and `requireManualReview` | App `Processing/BackgroundDocumentProcessor.cs` `MatchSaveAndReviewAsync`, `Reviews/Creation/AutoApprovalEvaluator.cs` | A document can skip a review the schema asks for. The evaluator's comment excludes rules on purpose; the setting is not mentioned |
 | SG-10 | The uploader is taken from the form field `UserId` | Api `Controllers/Controllers.cs` `Upload` | Wrong or forged uploader; the web client always sends a fixed mock id |
 | SG-11 | `X-Tenant-Id` is trusted for environment variables and for destination tests and samples | Api `ResolveTenantId` in both controllers | Contradicts ST-001 R2 |
 | SG-12 | Changes to destinations, environment variables, email, folder and SFTP sources write no audit event | controllers and services of those areas | S-009 requires them |
@@ -39,7 +38,6 @@ Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Api`, `BoldI
 
 | ID | Gap | Where |
 |---|---|---|
-| SG-23 | DOC and DOCX are accepted by upload, but nothing converts them for OCR or viewing | App `Documents.cs` validator |
 | SG-24 | Problem type URLs use `https://api.example.com/problems/` | App `Reviews/Errors/ReviewProblemDetails.cs` |
 | SG-25 | `deploy/DEPLOYMENT.md` says a development key is used when the secret key is missing; outside development the server refuses | documentation |
 | SG-26 | Sample controllers for `/processing/ocr`, `/extraction`, `/stages`, `/review/*`, `/tenants/*`, `/admin/summary`, `/admin/health` are still served | Api `MockContracts/MockContractControllers.cs` |

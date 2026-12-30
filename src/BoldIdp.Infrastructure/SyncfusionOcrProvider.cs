@@ -23,7 +23,7 @@ public sealed class OcrOptions
 /// text and per-word layout. The previous implementation returned the file name, content type and size, plus a text preview for plain-text files,
 /// with a fixed 0.98 confidence, which looked like OCR and was not.
 /// <para>
-/// Supported input is a raster image (PNG, JPEG, TIFF, BMP). A PDF is not rasterised here: rendering needs native imaging libraries that are not
+/// Supported input is a raster image (PNG, JPEG). A PDF is not rasterised here: rendering needs native imaging libraries that are not
 /// guaranteed on every host, so a PDF yields <see cref="OcrUnavailableException"/> with that reason instead of a guess. The data extractor reads PDF
 /// text layers and runs its own OCR on scans, so the PDF path does not depend on this class.
 /// </para>
@@ -37,11 +37,7 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
     private static readonly (string Name, byte[] Magic)[] ImageSignatures =
     [
         ("PNG", [0x89, 0x50, 0x4E, 0x47]),
-        ("JPEG", [0xFF, 0xD8, 0xFF]),
-        ("TIFF", [0x49, 0x49, 0x2A, 0x00]),
-        ("TIFF", [0x4D, 0x4D, 0x00, 0x2A]),
-        ("BMP", [0x42, 0x4D]),
-        ("GIF", [0x47, 0x49, 0x46, 0x38])
+        ("JPEG", [0xFF, 0xD8, 0xFF])
     ];
 
     /// <summary>A scanned PDF with more pages than this is not OCR'd: OCR time grows with every page.</summary>
@@ -74,7 +70,7 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
 
         if (!IsPdf(document.ContentBytes) && !IsRasterImage(document.ContentBytes))
         {
-            throw Fail(document, "The content is not a supported image (PNG, JPEG, TIFF, BMP or GIF).");
+            throw Fail(document, "The content is not a supported image (PNG or JPEG).");
         }
 
         var tessData = ResolveTessDataPath();
@@ -260,7 +256,7 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
         return result;
     }
 
-    /// <summary>Pixel size of a PNG, GIF, BMP or JPEG from its header; null for other formats or an unreadable header.</summary>
+    /// <summary>Pixel size of a PNG or JPEG from its header; null for other formats or an unreadable header.</summary>
     internal static (decimal Width, decimal Height)? ImageSize(byte[] bytes)
     {
         try
@@ -268,16 +264,6 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
             if (bytes.Length >= 24 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
             {
                 return (BigEndian(bytes, 16), BigEndian(bytes, 20));
-            }
-
-            if (bytes.Length >= 10 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46)
-            {
-                return (bytes[6] | (bytes[7] << 8), bytes[8] | (bytes[9] << 8));
-            }
-
-            if (bytes.Length >= 26 && bytes[0] == 0x42 && bytes[1] == 0x4D)
-            {
-                return (Math.Abs(BitConverter.ToInt32(bytes, 18)), Math.Abs(BitConverter.ToInt32(bytes, 22)));
             }
 
             if (bytes.Length >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8)

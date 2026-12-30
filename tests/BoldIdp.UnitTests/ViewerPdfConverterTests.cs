@@ -33,18 +33,8 @@ public sealed class ViewerPdfConverterTests
     }
 
     [Fact]
-    public void Multi_Page_Tiff_Becomes_A_Multi_Page_Pdf_With_Matching_Page_Numbers_And_Sizes()
-    {
-        var pdf = Converter.TryConvert(Guid.NewGuid(), MockImages.Tiff((100, 60), (50, 90), (70, 70)), "image/tiff");
-
-        Assert.NotNull(pdf);
-        Assert.Equal([1, 2, 3], pdf!.Pages.Select(p => p.PageNumber));
-        Assert.Equal([(100, 60), (50, 90), (70, 70)], pdf.Pages.Select(p => (p.WidthPixels, p.HeightPixels)));
-        var real = PdfPages(pdf.PdfBytes);
-        Assert.Equal(3, real.Length);
-        Assert.Equal([100f, 50f, 70f], real.Select(r => (float)Math.Round(r.W)));
-        Assert.Equal([60f, 90f, 70f], real.Select(r => (float)Math.Round(r.H)));
-    }
+    public void Tiff_Is_Not_Converted() =>
+        Assert.Null(Converter.TryConvert(Guid.NewGuid(), MockImages.Tiff((100, 60)), "image/tiff"));
 
     [Theory]
     [InlineData("application/pdf")]

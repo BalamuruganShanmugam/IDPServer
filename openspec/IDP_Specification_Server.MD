@@ -58,7 +58,7 @@ flowchart TD
     AA -- yes --> R2[Completed<br/>auto-approved]
     R2 --> T
     AA -- no --> K[Validation engine<br/>stored rules of the schema package]
-    K --> L[Review requested<br/>reasons: failed error rule, missing required,<br/>low confidence, requireManualReview,<br/>otherwise ManualReviewRequired]
+    K --> L[Review requested<br/>reasons: failed error rule, missing required,<br/>low confidence,<br/>otherwise ManualReviewRequired]
     L --> N[Review created: NeedsReview<br/>Status: ReviewRequired]
     N --> O[Reviewer locks review<br/>InReview]
     O --> P[Edit fields / save draft]
@@ -190,7 +190,7 @@ Stored model (unchanged, backward compatible) `ValidationRuleDefinition`:
 
 Rule types executed by the engine (`ValidationRuleEngine`): `required`, `pattern` (regex, 100 ms timeout), `minValue`, `maxValue`, `range`, `date`, `list`, `minLength`, `maxLength`, plus `minimumConfidence` on any rule. `crossField` and `custom` rules are stored but not executed by this engine.
 
-Review settings (stored with the package): `requireManualReview`, `highlightFailedFields`, `blockExportOnValidationFailure`.
+Review settings (stored with the package): `highlightFailedFields`, `blockExportOnValidationFailure`.
 
 **Client contract and translation layer**
 
@@ -202,7 +202,7 @@ Review settings (stored with the package): `requireManualReview`, `highlightFail
     { "fieldName": "accountNumber", "required": true, "validationType": "Regex",
       "rule": "^[0-9]{8,18}$", "minimumConfidence": 90 }
   ],
-  "reviewSettings": { "requireManualReview": true, "highlightFailedFields": true, "blockExportOnValidationFailure": true }
+  "reviewSettings": { "highlightFailedFields": true, "blockExportOnValidationFailure": true }
 }
 ```
 
@@ -219,8 +219,7 @@ Review settings (stored with the package): `requireManualReview`, `highlightFail
 
 **Runtime effects**
 - Review creation runs the rules for the document's schema package (looked up by schema name among enabled packages). A failed error-level rule adds the `ValidationError` reason and sets the field to `NeedsReview`.
-- `requireManualReview` forces a review even when no rule fails.
-- The review workspace returns a `validation` block: `requireManualReview`, `highlightFailedFields`, `blockExportOnValidationFailure`, `exportBlocked`, `issueCount`, `issues[]`.
+- The review workspace returns a `validation` block: `highlightFailedFields`, `blockExportOnValidationFailure`, `exportBlocked`, `issueCount`, `issues[]`.
 - Rules are read from the package's current state, not snapshotted with the review.
 
 ### 4.4 Review

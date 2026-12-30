@@ -130,8 +130,7 @@ public sealed class AutoApprovalEvaluatorTests
     public void A_classified_document_is_still_judged_on_its_fields()
     {
         // A clone of the Document Classifier has the type "Other" and is auto approved like any other schema.
-        // Built-in schemas ask for a manual review (0001), so that is off here: this test is about the fields.
-        var clone = WithAllOptional(Library.FindByDocumentType("Unknown")!, "Other").WithReviewSettings(null);
+        var clone = WithAllOptional(Library.FindByDocumentType("Unknown")!, "Other");
         Assert.True(AutoApprovalEvaluator.Evaluate("Other", clone, [F("Total", "10", 0.99m)]).AutoApprove);
         Assert.False(AutoApprovalEvaluator.Evaluate("Other", clone, [F("Total", "10", 0.50m)]).AutoApprove);
     }
@@ -169,8 +168,8 @@ public sealed class AutoApprovalEvaluatorTests
             ]),
         ]));
 
-    private static SchemaPackage With(SchemaPackage p, SchemaDefinition schema, IEnumerable<ValidationRuleDefinition>? rules = null, ReviewSettingsDefinition? review = null) =>
-        new(p.Metadata, schema.DocumentType, p.SchemaName, schema, p.Classifier, p.Documentation, p.Mappings, [], rules, p.TestAssetFiles, review);
+    private static SchemaPackage With(SchemaPackage p, SchemaDefinition schema, IEnumerable<ValidationRuleDefinition>? rules = null) =>
+        new(p.Metadata, schema.DocumentType, p.SchemaName, schema, p.Classifier, p.Documentation, p.Mappings, [], rules, p.TestAssetFiles);
 
     [Fact]
     public void A_required_table_column_empty_in_every_row_goes_to_review()
@@ -193,7 +192,7 @@ public sealed class AutoApprovalEvaluatorTests
         Assert.Contains(result.Reasons, r => r.Contains("Items.Amount", StringComparison.Ordinal));
     }
 
-    // 0001: a broken Error rule and "Require manual review" of the schema both stop auto approval.
+    // 0001: a broken Error rule stops auto approval.
 
     private static readonly SchemaDefinition TotalOnly = new("Test", "Invoice", [Field("Total", true)]);
 
@@ -244,14 +243,15 @@ public sealed class AutoApprovalEvaluatorTests
     }
 
     [Fact]
-    public void A_schema_that_requires_manual_review_is_never_auto_approved()
+    public void Every_built_in_schema_is_auto_approved_when_required_fields_and_confidence_are_met()
     {
-        var package = With(Library.FindByDocumentType("Invoice")!, TotalOnly, review: new ReviewSettingsDefinition(RequireManualReview: true));
-
-        var result = AutoApprovalEvaluator.Evaluate("Invoice", package, [F("Total", "10", 0.99m)]);
-
-        Assert.False(result.AutoApprove);
-        Assert.Contains(AutoApprovalEvaluator.ManualReviewReason, result.Reasons);
+        foreach (var package in Library.GetAll().Where(p => p.DocumentType != "Unknown"))
+        {
+            var simple = With(package, new SchemaDefinition(package.SchemaName, package.DocumentType, [Field("Total", true)]));
+            Assert.True(AutoApprovalEvaluator.Evaluate(package.DocumentType, simple, [F("Total", "10", 0.85m)]).AutoApprove, package.SchemaName);
+            Assert.False(AutoApprovalEvaluator.Evaluate(package.DocumentType, simple, [F("Total", "10", 0.84m)]).AutoApprove, package.SchemaName);
+            Assert.False(AutoApprovalEvaluator.Evaluate(package.DocumentType, simple, [F("Total", "", 0.99m)]).AutoApprove, package.SchemaName);
+        }
     }
 
     [Fact]

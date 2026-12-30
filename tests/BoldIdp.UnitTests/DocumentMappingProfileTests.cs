@@ -151,7 +151,7 @@ public sealed class DocumentMappingProfileTests
     [Theory]
     [InlineData("image/png", true)]
     [InlineData("image/jpeg", true)]
-    [InlineData("image/tiff", true)]
+    [InlineData("image/tiff", false)]
     [InlineData("application/pdf", false)]
     [InlineData("application/vnd.openxmlformats-officedocument.wordprocessingml.document", false)]
     public void ToViewerMetadataDto_Should_Expose_Viewer_Document_Url_And_Conversion_Flag(string contentType, bool converted)

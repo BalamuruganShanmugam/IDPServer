@@ -52,7 +52,7 @@ Any field change triggers this, also aliases, thresholds, required, display name
 - Data types: string, number, decimal, integer, date, boolean, currency, table, address, array, object. The client offers fewer (S-005R).
 - `ValidationRuleEngine` runs required, pattern, length, min, max, range, date, list, minimum confidence, column totals, and the table rules `minRows`, `maxRows`, `rowFormula`; plus the schema's expression rules. `crossField` and other custom rules are stored, not run.
 - A rule on a column runs per row. A required table without rows is an error. A rule whose field has no value is reported as not evaluated, except required.
-- Review settings: `requireManualReview`, `highlightFailedFields`, `blockExportOnValidationFailure`.
+- Review settings: `highlightFailedFields`, `blockExportOnValidationFailure`.
 
 ## 5. Classifier settings and their effect
 
@@ -85,3 +85,4 @@ Tests: `SchemaPackages*ApiTests`, `SchemaPackageArtifactContractTests`, `ClientC
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
+| 2026-12-30 | T-901 | not assigned | change | `requireManualReview` is removed from the review settings; it is ignored when sent or stored | 4 |

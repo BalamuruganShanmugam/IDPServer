@@ -33,9 +33,9 @@ scores were decided by "user schema first, then latest updated". A wrongly chose
 5. Review may be skipped only when all of these hold: the score reaches the schema's effective threshold, the result is not close,
    the required fields pass (S-012 auto approval), and AI did not fail or report doubt. A lower score keeps the schema but goes to review.
    - Rules: no rule of Error severity fails, neither a validation rule nor a rule of the schema itself, and a required table has rows.
-     Warnings and disabled rules do not matter. The schema does not have "Require manual review" switched on.
-     The setting starts **on** for a new, imported (whatever the file says), duplicated or reset schema and for the built-in schemas of a new
-     installation. A stored schema keeps its setting; one that never saved it counts as off.
+     Warnings and disabled rules do not matter.
+   - There is no setting that sends every document to review. `requireManualReview` in a stored schema, an imported file or a request is
+     ignored.
    - Empty table column: when a table has rows and a column that should have values is empty in every row, the document goes to review.
      "Should have values" means a required column, or an optional column whose heading is in the document. An optional column the
      document does not have does not matter.
@@ -95,3 +95,4 @@ None.
 | 2026-12-23 | 0001 | 0001 | bugfix | A document that breaks an Error rule, or whose schema requires a manual review, was approved automatically. Both now go to review | Requirement 5 |
 | 2026-12-23 | 0001 | 0001 | bugfix | Changing the type without a reason answered 500; with a reason the document stayed in Processing for ever and its review was lost | Requirement 12 |
 | 2026-12-23 | 0001 | 0001 | change | New, imported, duplicated and reset schemas start with "Require manual review" on. Stored schemas do not change | Requirement 5 |
+| 2026-12-30 | T-901 | not assigned | change | The "Require manual review" setting is removed: a document that meets the conditions is approved automatically with every schema, also after an upgrade | Requirement 5 |

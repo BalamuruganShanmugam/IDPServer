@@ -88,13 +88,10 @@ public sealed record ValidationRuleDefinition
 }
 
 /// <summary>Package-level review behaviour that goes with the validation rules (Schema Designer "reviewSettings").</summary>
-public sealed record ReviewSettingsDefinition(bool RequireManualReview = false, bool HighlightFailedFields = false, bool BlockExportOnValidationFailure = false)
+public sealed record ReviewSettingsDefinition(bool HighlightFailedFields = false, bool BlockExportOnValidationFailure = false)
 {
-    /// <summary>What a stored schema means that never saved these settings. Not the start value of a new schema: see <see cref="ForNewSchema"/>.</summary>
+    /// <summary>The settings of a schema that never saved any.</summary>
     public static ReviewSettingsDefinition Default { get; } = new();
-
-    /// <summary>The settings of a schema that is new, imported, duplicated or reset: every document is reviewed until a person switches it off.</summary>
-    public static ReviewSettingsDefinition ForNewSchema(ReviewSettingsDefinition? source = null) => (source ?? Default) with { RequireManualReview = true };
 }
 
 public static class ValidationRuleDefinitionChecks

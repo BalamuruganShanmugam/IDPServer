@@ -11,11 +11,7 @@ public static class DocumentFileInspector
     private static readonly (string Name, byte[] Magic)[] ImageSignatures =
     [
         ("image/png", [0x89, 0x50, 0x4E, 0x47]),
-        ("image/jpeg", [0xFF, 0xD8, 0xFF]),
-        ("image/tiff", [0x49, 0x49, 0x2A, 0x00]),
-        ("image/tiff", [0x4D, 0x4D, 0x00, 0x2A]),
-        ("image/bmp", [0x42, 0x4D]),
-        ("image/gif", [0x47, 0x49, 0x46, 0x38])
+        ("image/jpeg", [0xFF, 0xD8, 0xFF])
     ];
 
     private const int EofWindow = 1024;
