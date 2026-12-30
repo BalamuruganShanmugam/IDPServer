@@ -60,7 +60,6 @@ public sealed class AiDocumentClassifier
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(rules);
-        if (IsNeverSent(rules.DocumentType)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "This document type is never sent to AI.");
         var options = Options();
         if (options.Count == 0) return Unchanged(AiClassificationStatus.NotRun, rules, false, "No document types to choose from.");
         if (!NeedsAi(rules, options)) return Unchanged(AiClassificationStatus.NotRun, rules, false, "The rules were confident.");
@@ -122,7 +121,7 @@ public sealed class AiDocumentClassifier
     {
         var options = new List<TypeOption>();
         // With several active schemas of one type, the type is listed once and resolves to the preferred package: custom first, then latest updated, then name.
-        foreach (var package in _packages.GetAll().Where(p => p.Enabled && !p.Classifier.NeverSendToAi)
+        foreach (var package in _packages.GetAll().Where(p => p.Enabled)
                      .OrderBy(p => p.SchemaSource == SchemaSource.System ? 1 : 0)
                      .ThenByDescending(p => p.UpdatedDate)
                      .ThenBy(p => p.SchemaName, StringComparer.OrdinalIgnoreCase))
@@ -209,13 +208,6 @@ public sealed class AiDocumentClassifier
             return null;
         }
     }
-
-    /// <summary>The rules chose a type whose package is marked "Never send to AI": the document stays out of AI.</summary>
-    private bool IsNeverSent(string? documentType) =>
-        !string.IsNullOrWhiteSpace(documentType)
-        && _packages.GetAll().Any(p => p.Enabled && p.Classifier.NeverSendToAi
-            && (string.Equals(p.DocumentType?.Trim(), documentType, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(VocabularyNormalizer.Normalize(p.DocumentType), documentType, StringComparison.OrdinalIgnoreCase)));
 
     private int SchemasOf(string type) =>
         _packages.GetAll().Count(p => p.Enabled && (string.Equals(p.DocumentType?.Trim(), type, StringComparison.OrdinalIgnoreCase)

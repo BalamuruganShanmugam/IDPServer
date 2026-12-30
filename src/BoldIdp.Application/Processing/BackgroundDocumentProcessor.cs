@@ -31,6 +31,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private const string StageOcrProcessing = "OCRProcessing";
     private const string StageClassificationProcessing = "ClassificationProcessing";
     private const string StageExtractionProcessing = "ExtractionProcessing";
+    private const string StageValidationProcessing = "ValidationProcessing";
     private const string StageExtractionCompleted = "ExtractionCompleted";
     private const string StageCompleted = "Completed";
     private const string StageFailed = "Failed";
@@ -527,7 +528,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
         else
         {
-            await RunOcrAndExtractionAsync(document, job, legacyDocument, cancellationToken);
+            await RunOcrAndPrepareClassificationAsync(document, job, legacyDocument, cancellationToken);
         }
 
         var normalized = legacyDocument.ExtractionResult?.Normalized;
@@ -538,7 +539,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             document.Id,
             StageClassificationProcessing);
 
-        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageClassificationProcessing, 75, DocumentStatusProcessing, StageClassificationProcessing, 75, DocumentStatus.Processing, ProcessingStage.ClassificationProcessing, 75, cancellationToken);
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageClassificationProcessing, 50, DocumentStatusProcessing, StageClassificationProcessing, 50, DocumentStatus.Processing, ProcessingStage.ClassificationProcessing, 50, cancellationToken);
 
         // Classification runs once over the same normalized extraction instance; file name, extension, MIME type and upload hint are never inputs.
         legacyDocument.AddAudit(HistoryEventTypes.ClassificationStarted);
@@ -627,6 +628,8 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private async Task MatchSaveAndReviewAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, NormalizedExtractionResult? normalized, CancellationToken cancellationToken, bool forceReview = false)
     {
         // REQ-3 (FR-7D.8): with the schema known, match the document's labels to schema fields (field name, then description).
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageExtractionProcessing, 75, DocumentStatusProcessing, job.CurrentStage == Rematch.Stage ? Rematch.Stage : StageExtractionProcessing, 75, DocumentStatus.Processing, ProcessingStage.ExtractionProcessing, 75, cancellationToken);
+        legacyDocument.AddAudit(HistoryEventTypes.ExtractionStarted);
         var package = await BoldIdp.Application.Reviews.Workspace.ReviewScope.FindPackageAsync(_packages, legacyDocument.SchemaName, cancellationToken);
         if (package is not null && legacyDocument.ExtractionResult is { DetailedFields.Count: > 0 } extracted)
         {
@@ -652,6 +655,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             // The normalized result is not persisted; carry the same instance forward for downstream consumers.
             legacyDocument.ExtractionResult.Normalized = normalized;
         }
+        legacyDocument.AddAudit(HistoryEventTypes.ExtractionCompleted, metadata: new Dictionary<string, string> { ["confidence"] = (legacyDocument.ExtractionResult?.OverallConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture), ["fieldCount"] = (legacyDocument.ExtractionResult?.DetailedFields.Count ?? 0).ToString() });
         legacyDocument.AddAudit("PersistenceCompleted");
 
         _logger.LogInformation(
@@ -665,6 +669,9 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         // so the pipeline never assigns Ready (the status stays in the enum for existing data).
         // Phase 1 auto approval (S-012): mandatory fields all have values at or above their thresholds -> Completed without a review.
         // A document no schema recognised (type Unknown, the Document Classifier fallback) is never auto approved: it goes to review.
+        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageValidationProcessing, 90, DocumentStatusProcessing, job.CurrentStage == Rematch.Stage ? Rematch.Stage : StageValidationProcessing, 90, DocumentStatus.Processing, ProcessingStage.ValidationRequired, 90, cancellationToken);
+        legacyDocument.AddAudit("ValidationStarted");
+
         var autoApproval = AutoApprovalEvaluator.Evaluate(legacyDocument.ClassificationResult, package,
             legacyDocument.ExtractionResult?.DetailedFields ?? []);
         // FR-3, FR-5: when AI was needed but failed (or was unsure of the type), the rules' result is kept and a person reviews it.
@@ -804,7 +811,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
     }
 
-    private async Task RunOcrAndExtractionAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, CancellationToken cancellationToken)
+    private async Task RunOcrAndPrepareClassificationAsync(Document document, DocumentProcessingJob job, DocumentContext legacyDocument, CancellationToken cancellationToken)
     {
         var fileBytes = await ReadStorageBytesAsync(document.StoragePath, cancellationToken);
         legacyDocument.ContentBytes = fileBytes;
@@ -861,17 +868,14 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
 
         _logger.LogInformation(
-            "Extraction started for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
+            "Preparing classification inputs for JobId={JobId} DocumentId={DocumentId} Stage={Stage}",
             job.JobId,
             document.Id,
-            StageExtractionProcessing);
+            StageOcrProcessing);
 
-        await UpdateStateAsync(document, job, legacyDocument, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatusProcessing, StageExtractionProcessing, 50, DocumentStatus.Processing, ProcessingStage.ExtractionProcessing, 50, cancellationToken);
 
-        // Single extraction call per run (FR-4); an exception here is fatal and no classification runs.
-        legacyDocument.AddAudit(HistoryEventTypes.ExtractionStarted);
+        // The provider prepares normalized inputs for classification. Schema extraction runs after classification.
         legacyDocument.ExtractionResult = await _extractionProvider.ProcessAsync(legacyDocument, cancellationToken);
-        legacyDocument.AddAudit(HistoryEventTypes.ExtractionCompleted, metadata: new Dictionary<string, string> { ["confidence"] = (legacyDocument.ExtractionResult?.OverallConfidence ?? 0m).ToString(System.Globalization.CultureInfo.InvariantCulture), ["fieldCount"] = (legacyDocument.ExtractionResult?.DetailedFields.Count ?? 0).ToString() });
         RecordExtractionQuality(legacyDocument, job);
 
         // An empty document, or one whose pages are all blank, has nothing to classify or review: it fails here, after OCR and

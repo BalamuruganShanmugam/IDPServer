@@ -65,7 +65,7 @@ The last two rows are defaults for every tenant and cannot be configured. A requ
 | `AllowLegacyLockCalls` | true: calls without a session id work by user |
 
 - Each grant gives a new `sessionId` and a higher `lockGeneration`. Renewal needs the same session.
-- A heartbeat does not change `rowVersion`; every other successful write does.
+- A heartbeat does not change `rowVersion`; every other successful write does. A heartbeat that meets a concurrent save by another server is tried again (3 attempts in all) before it answers 409.
 - Someone else's lock can be released only with `Review.ForceUnlock`. Reassigning a locked review needs `Review.Manage` and ends the lock.
 - 423 carries `lockedBy`, `lockedByName`, `expiresAt`, `reason`.
 - The inactivity limit used by draft, approve and reject is the built-in 20 minutes, not the configured one (SG-16).
@@ -132,3 +132,5 @@ Tests: `Review*ApiTests`, `RuleBasedApprovalApiTests`, `ValidationReviewRoutingT
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
 | 2026-12-23 | 0001 | 0001 | feature | Values filled by AI need a person before approval, also in open reviews; no automatic approval with them; `filledByAi`; the older approve address uses the normal approval. `AiValueConfirmationTests`, `AiValueConfirmationApiTests`, `OlderApproveAddressTests`, `AutoApprovalEvaluatorTests` | 4, 12 |
 | 2026-12-24 | not assigned | not assigned | feature | Audit key derived from `Integrations:SecretEncryptionKey` when no audit key is configured; configured keys unchanged. `AuditIntegrityDerivedKeyTests`, `EncryptionKeyStartupTests` | 11 |
+| 2026-12-28 | TBD | not assigned | bugfix | Heartbeat retries on a concurrent save, as acquire does. Build and tests NOT RUN | Locking |
+| 2026-12-29 | TBD | not assigned | bugfix | `POST /documents/{id}/review/fields`, `/save` and `/reject` answer 423 while another user holds the review lock (`OlderApproveAddressTests`). Build and tests NOT RUN | Locking |

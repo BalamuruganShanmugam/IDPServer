@@ -18,7 +18,7 @@ stages, document history, reviews and field corrections) for the caller's tenant
 - `/api/v1/analytics/timeseries?metric=documents|stp|throughput|queue|duration&range=6h|7d|30d&interval=hour|day`: every bucket present, 0 when empty.
 - `/api/v1/analytics/corrections?range=&top=5`: most corrected fields with `share` of reviews that corrected them.
 - `/api/v1/analytics/sources?range=`: documents by intake source; rows without a source report `Unknown`.
-- `/api/v1/monitor/pipeline`: counts per UI stage in fixed order Ingest, Classify, Extract, Validate, Review, Export.
+- `/api/v1/monitor/pipeline`: counts per UI stage in fixed order Ingest, OCR, Classify, Extract, Validate, Review, Export.
 - `/api/v1/monitor/overview`: one row per schema with queue, throughput per hour, STP, accuracy, health (`Healthy` | `Stuck`) and `generatedAt`.
 - `/api/v1/monitor/errors?q=&level=&schema=&from=&to=&page=&pageSize=` and `format=csv`: error/warning events, newest first. CSV is capped at 10,000 rows (`X-Truncated: true` when cut) and cells starting with `= + - @` are escaped.
 - `GET /api/v1/documents` items gain an optional `failureReason` (Failed documents: the newest Error-category history message).
@@ -59,8 +59,7 @@ AI insights and recommendations, Cancel/Restart of transactions, executive and S
 
 ### Known limitations
 - Documents that fail validation rules or are auto-approved are counted by the same definitions; an auto-approved document counts as straight-through.
-- Pipeline order in the answer is Ingest, Classify, Extract, Validate, Review, Export. The processor extracts before it classifies, and the client shows Extract first.
-- Nothing in the pipeline sets the stage behind Validate (`ValidationRequired`), so that count stays 0 for new documents.
+- Pipeline counts are snapshots of stored stages. OCR counts `OCRProcessing` and `OCRCompleted`; Validate counts `ValidationRequired`. A stage that starts and finishes between requests may not appear on the card.
 - The documents list (`GET /documents`) still filters in memory, as before this change; the new filters follow the existing ones.
 - `appsettings.Development.json` points at a developer SQL Server; tests run with `Database__Provider=InMemory`.
 
@@ -72,4 +71,5 @@ AI insights and recommendations, Cancel/Restart of transactions, executive and S
 | BUG-0026 (IDP-0026) | `GET /documents?stage=Export` (Monitor > Transactions) via `MetricDefinitions.IsInExport`; the Home Export count (`CountPendingExportsAsync`, in-memory and database) uses the same rule, so manual and auto approved documents are both counted once their export succeeds (`HomeExportCountTests`) | Export = documents with a successfully exported job; pending, queued, exporting, failed or no job are excluded. `GetDocumentsQueryHandler` takes the export job repository (optional) and reads it only for `stage=Export`. Tests: `DocumentListFilterTests.Export_Stage_Lists_Only_Successfully_Exported_Documents`. Unit suite: 5 pre-existing failures (`StoredPayloadCompatibilityTests`, `BackgroundDocumentProcessorTests`) fail on the base branch too. |
 | TASK-0008 | Classifier accuracy counts rejected and unclassified (Unknown / Document Classifier / empty type) documents as reviewed, and unclassified as wrong; corrections ordered by correction count | Tests: MetricDefinitionsTests (classifier, field accuracy). |
 
+| T-live-pipeline-counts | Add OCR to the live pipeline counts and return it after Ingest. | Focused monitoring unit and API tests passed. |
 | SPEC-REVIEW | Docs only, 2026-12-23 | Limitations checked against the code at 6f0fd84. Tests NOT RUN. |

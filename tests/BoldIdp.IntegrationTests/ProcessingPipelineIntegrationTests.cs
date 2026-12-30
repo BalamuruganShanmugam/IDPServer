@@ -151,6 +151,9 @@ public sealed class ProcessingPipelineIntegrationTests : IDisposable
         Assert.Equal(DocumentStatus.ReviewRequired, legacyDocument!.Status);
         Assert.Equal(ProcessingStage.ExtractionCompleted, legacyDocument.CurrentStage);
         Assert.Equal(100, legacyDocument.Progress);
+        var stageEvents = new[] { HistoryEventTypes.OcrStarted, HistoryEventTypes.ClassificationStarted,
+            HistoryEventTypes.ExtractionStarted, "ValidationStarted", HistoryEventTypes.ReviewRequired };
+        Assert.Equal(stageEvents, legacyDocument.AuditTrail.Select(entry => entry.Action).Where(stageEvents.Contains));
 
         Assert.NotNull(extraction);
         Assert.True(extraction!.Fields.Count > 0);

@@ -68,7 +68,7 @@ public sealed class AiFieldExtractionService
 
     public int MaxInputChars { get; init; } = DefaultMaxInputChars;
 
-    /// <summary>Same as the schema overload, but nothing is sent when the package is marked "Never send to AI".</summary>
+    /// <summary>Same as the schema overload, with the package's schema.</summary>
     public Task<AiExtractionOutcome> RunAsync(
         DocumentContext document,
         SchemaPackage package,
@@ -77,9 +77,7 @@ public sealed class AiFieldExtractionService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(package);
-        return package.Classifier.NeverSendToAi
-            ? Task.FromResult(AiExtractionOutcome.NotRun("This document type is never sent to AI."))
-            : RunAsync(document, package.Schema, normalized, readLines, cancellationToken);
+        return RunAsync(document, package.Schema, normalized, readLines, cancellationToken);
     }
 
     /// <summary>

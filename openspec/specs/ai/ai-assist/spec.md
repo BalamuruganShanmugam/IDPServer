@@ -27,7 +27,7 @@ Asked only when the rules say Unknown or are below the threshold: the package's 
 | A type | that type with confidence 0.80, or the rules' confidence when higher and equal in type |
 | None of these, error, timeout | the rules' result stays and the document goes to review |
 
-Only the first 40,000 characters are sent. Types marked `neverSendToAi` are neither offered nor sent.
+Only the first 40,000 characters are sent. The per-type `neverSendToAi` setting was removed; every enabled type is offered.
 
 ## 3. Extraction
 
@@ -59,3 +59,4 @@ Tests: `tests/BoldIdp.UnitTests/Ai/`.
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
+| 2026-12-29 | T-remove-never-send-ai | not assigned | feature | Removed `neverSendToAi` from classifier.json: a document type can no longer be kept out of AI. Tests NOT RUN | 2 |

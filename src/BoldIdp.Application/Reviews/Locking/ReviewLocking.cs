@@ -188,9 +188,20 @@ public sealed class ReviewLockService
 
     public async Task<(Review Review, ReviewLock Lock)> HeartbeatAsync(Guid tenantId, Guid reviewId, Guid userId, ReviewSessionClaim claim, bool userActive, CancellationToken ct)
     {
-        ReviewLock? result = null;
-        var review = await WithGateAsync(tenantId, reviewId, ct, (r, now) => result = r.Heartbeat(userId, claim, userActive, _options.Duration, now, _options.InactivityTimeout));
-        return (review, result!);
+        // Another server may save the review between this load and save. That says nothing about the lock, so reload and check again
+        // instead of answering 409, which would cost the owner a heartbeat.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                ReviewLock? result = null;
+                var review = await WithGateAsync(tenantId, reviewId, ct, (r, now) => result = r.Heartbeat(userId, claim, userActive, _options.Duration, now, _options.InactivityTimeout));
+                return (review, result!);
+            }
+            catch (ReviewConcurrencyException) when (attempt < 2)
+            {
+            }
+        }
     }
 
     /// <summary>Releases one lock whose lease ended or whose holder was inactive. Returns false when nothing was released.</summary>

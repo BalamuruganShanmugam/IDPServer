@@ -51,6 +51,29 @@ public sealed class OlderApproveAddressTests : IClassFixture<WebApplicationFacto
     private async Task<string> RowVersionAsync(Review r) =>
         (await _factory.CreateClient().GetAsync($"/api/v1/reviews/{r.Id}/workspace")).Headers.ETag!.Tag.Trim('"');
 
+    [Theory]
+    [InlineData("fields")]
+    [InlineData("save")]
+    [InlineData("reject")]
+    public async Task Older_Write_Addresses_Are_Refused_While_Another_User_Holds_The_Lock(string action)
+    {
+        var review = await SeedAsync("Test");
+        review.AcquireLock(Guid.NewGuid(), TimeSpan.FromMinutes(1), DateTime.UtcNow);
+        await Reviews.UpdateAsync(review);
+
+        object body = action switch
+        {
+            "fields" => new { fields = new[] { new { fieldName = "Vendor", currentValue = "OTHER" } } },
+            "reject" => new { reason = "Duplicate Document" },
+            _ => new { comments = "c" }
+        };
+        var (status, problem) = await PostAsync($"/api/v1/documents/{review.DocumentId}/review/{action}", body);
+
+        Assert.Equal((HttpStatusCode)423, status);
+        Assert.Equal("held-by-other", problem.GetProperty("reason").GetString());
+        await AssertStillOpenAsync(review);
+    }
+
     private async Task AssertStillOpenAsync(Review r)
     {
         Assert.NotEqual(ReviewStatus.Approved, (await Reviews.GetAsync(Tenant, r.Id))!.ReviewStatus);

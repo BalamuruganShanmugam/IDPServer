@@ -60,7 +60,7 @@ Any field change triggers this, also aliases, thresholds, required, display name
 |---|---|
 | `keywords` | yes, 0.5 each, weight ignored |
 | `minimumMatchScore` (same value as `threshold`) | yes |
-| `autoAssignSchema`, `neverSendToAi`, LLM escalation threshold | yes |
+| `autoAssignSchema`, LLM escalation threshold | yes |
 | `classificationFields.enabled`, `weight` | no effect in practice (SG-08) |
 | `regexPatterns`, `examplePhrases`, confidence rules | stored only |
 
@@ -85,3 +85,4 @@ Tests: `SchemaPackages*ApiTests`, `SchemaPackageArtifactContractTests`, `ClientC
 | Date | Task | Work item | Type | What changed | Sections updated |
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
+| 2026-12-29 | T-remove-never-send-ai | not assigned | feature | Removed `neverSendToAi` from classifier.json: a document type can no longer be kept out of AI. Tests NOT RUN | 5 |

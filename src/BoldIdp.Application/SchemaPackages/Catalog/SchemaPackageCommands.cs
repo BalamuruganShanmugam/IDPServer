@@ -212,7 +212,7 @@ public sealed record SchemaArtifactChange(SchemaDefinition Schema) : PackageArti
         var classifier = new ClassifierDefinition(
             p.Classifier.Keywords, p.Classifier.RegexPatterns, p.Classifier.ExamplePhrases,
             p.Classifier.Threshold, p.Classifier.ConfidenceRules, p.Classifier.LlmEscalation,
-            autoAssignSchema: p.Classifier.AutoAssignSchema, classificationFields: syncedFields, neverSendToAi: p.Classifier.NeverSendToAi);
+            autoAssignSchema: p.Classifier.AutoAssignSchema, classificationFields: syncedFields);
         return new SchemaPackage(m, p.DocumentType, p.SchemaName, Schema, classifier, p.Documentation, p.Mappings, p.Tests, p.ValidationRules, p.TestAssetFiles, p.ReviewSettings);
     }
 }
@@ -801,7 +801,7 @@ internal static class PackageRules
         var fallbackType = string.Equals(sourceDocumentType?.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase);
         if (!fallbackType || !ClassifierDefinitionChecks.Check(classifier).Contains(ClassifierDefinitionChecks.NoSignalMessage)) return classifier;
         return new ClassifierDefinition([new KeywordDefinition(schemaName)], classifier.RegexPatterns, classifier.ExamplePhrases, classifier.Threshold,
-            classifier.ConfidenceRules, classifier.LlmEscalation, null, classifier.AutoAssignSchema, classifier.ClassificationFields, classifier.NeverSendToAi);
+            classifier.ConfidenceRules, classifier.LlmEscalation, null, classifier.AutoAssignSchema, classifier.ClassificationFields);
     }
 
     /// <summary>Copies a test for a custom package: it follows the copy's schema name and, when the type changed, its document type.</summary>
