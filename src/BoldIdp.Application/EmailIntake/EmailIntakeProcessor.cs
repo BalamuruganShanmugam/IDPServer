@@ -43,6 +43,7 @@ public sealed class EmailIntakeProcessor
     {
         var now = _clock.GetUtcNow();
         source.RecordCheck(now);
+        string? unreachable = null;
         _logger.LogInformation("Email source {SourceId} ({Type}): check started.", source.Id, source.Type);
         try
         {
@@ -81,35 +82,53 @@ public sealed class EmailIntakeProcessor
         }
         catch (MailboxTransientException ex)
         {
-            // Throttling or an outage: keep the source Active and try again at the next interval.
+            // Throttling, an outage or a wrong server name: try again at the next interval, and tell the user when it lasts.
+            unreachable = ex.Message;
             _logger.LogWarning("Email source {SourceId}: mailbox temporarily unavailable ({Reason}); will retry.", source.Id, ex.Message);
         }
 
-        await SaveCheckAsync(source, cancellationToken);
+        var saved = await SaveCheckAsync(source, latest =>
+        {
+            if (unreachable is null) latest.RecordReachable();
+            else latest.RecordUnreachable(unreachable);
+        }, cancellationToken);
+        if (unreachable is not null && saved?.UnreachableChecks == 1)
+        {
+            // Once per outage, so a long one does not fill the activity list.
+            await LogConnectionFailureAsync(source, $"{unreachable} Will try again at the next check.", cancellationToken);
+        }
     }
 
     /// <summary>
     /// Saves the poll outcome onto the latest stored copy, so an edit, pause or sign-in made while the poll ran is not overwritten.
-    /// A connection error is kept only when the sign-in did not change in the meantime.
+    /// A connection error or <paramref name="outcome"/> is kept only when the connection did not change in the meantime.
+    /// Returns the saved source, or null when it was deleted.
     /// </summary>
-    private async Task SaveCheckAsync(EmailSource polled, CancellationToken cancellationToken)
+    private async Task<EmailSource?> SaveCheckAsync(EmailSource polled, Action<EmailSource>? outcome, CancellationToken cancellationToken)
     {
         var latest = await _sources.GetAsync(polled.TenantId, polled.Id, cancellationToken);
         if (latest is null)
         {
-            return; // deleted while polling
+            return null; // deleted while polling
         }
 
+        var sameConnection = latest.ConnectionId == polled.ConnectionId && latest.Account == polled.Account && latest.ImapHost == polled.ImapHost && latest.ImapPort == polled.ImapPort;
         if (!ReferenceEquals(latest, polled))
         {
             latest.RecordCheck(polled.LastCheckedOn ?? _clock.GetUtcNow());
-            if (polled.ConnectionError is not null && latest.ConnectionError is null && latest.ConnectionId == polled.ConnectionId && latest.Account == polled.Account)
+            if (polled.ConnectionError is not null && latest.ConnectionError is null && sameConnection)
             {
                 latest.MarkNeedsAttention(polled.ConnectionError, _clock.GetUtcNow());
             }
         }
 
+        if (sameConnection)
+        {
+            outcome?.Invoke(latest);
+        }
+
         await _sources.SaveAsync(latest, cancellationToken);
+        return latest;
     }
 
     private async Task ProcessMessageAsync(EmailSource source, IMailboxConnector connector, MailboxCredential credential, MailMessage message, CancellationToken cancellationToken)
@@ -225,10 +244,13 @@ public sealed class EmailIntakeProcessor
     private async Task FailConnectionAsync(EmailSource source, string reason, CancellationToken cancellationToken)
     {
         source.MarkNeedsAttention(reason, _clock.GetUtcNow());
-        await SaveCheckAsync(source, cancellationToken);
-        await _activity.AddAsync(new EmailActivity(Guid.NewGuid(), source.TenantId, source.Id, source.Name, _clock.GetUtcNow(), "—", "—", 0, EmailActivityResult.Failed, reason, Array.Empty<Guid>(), _clock.GetUtcNow()), cancellationToken);
+        await SaveCheckAsync(source, latest => latest.RecordReachable(), cancellationToken);
+        await LogConnectionFailureAsync(source, reason, cancellationToken);
         _logger.LogWarning("Email source {SourceId} needs attention: connection failed.", source.Id);
     }
+
+    private Task LogConnectionFailureAsync(EmailSource source, string reason, CancellationToken cancellationToken) =>
+        _activity.AddAsync(new EmailActivity(Guid.NewGuid(), source.TenantId, source.Id, source.Name, _clock.GetUtcNow(), "—", "—", 0, EmailActivityResult.Failed, reason, Array.Empty<Guid>(), _clock.GetUtcNow()), cancellationToken);
 
     private Task LogAsync(EmailSource source, MailMessage message, EmailActivityResult result, string detail, IReadOnlyList<Guid> documentIds, CancellationToken cancellationToken) =>
         _activity.AddAsync(new EmailActivity(Guid.NewGuid(), source.TenantId, source.Id, source.Name, message.ReceivedOn, message.From, message.Subject, message.Attachments.Count, result, detail, documentIds.ToArray(), _clock.GetUtcNow()), cancellationToken);

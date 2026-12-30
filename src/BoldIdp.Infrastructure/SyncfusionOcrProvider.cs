@@ -65,7 +65,8 @@ public sealed class SyncfusionOcrProvider : IOcrProvider
         // A PDF with a text layer is read from that layer (PdfTextLayerReader); only a scanned PDF (no text layer) is OCR'd.
         if (IsPdf(document.ContentBytes) && PdfTextLayerReader.Read(document.ContentBytes, _logger).Count > 0)
         {
-            throw Fail(document, "The PDF has a text layer, so it is read from that layer and not OCR'd.");
+            _logger.LogDebug("OCR not needed for DocumentId={DocumentId}: the PDF has a text layer.", document.Id);
+            throw new OcrNotNeededException("The PDF has a text layer, so it is read from that layer and not OCR'd.");
         }
 
         if (!IsPdf(document.ContentBytes) && !IsRasterImage(document.ContentBytes))

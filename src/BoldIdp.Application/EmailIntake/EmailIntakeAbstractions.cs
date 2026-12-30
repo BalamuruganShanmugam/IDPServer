@@ -28,7 +28,7 @@ public sealed class MailboxAccessException : Exception
     public MailboxAccessException(string message) : base(message) { }
 }
 
-/// <summary>Throttling or a temporary provider outage. The poll stops and runs again at the next interval; the source stays Active.</summary>
+/// <summary>Throttling or a temporary provider outage. The poll stops and runs again at the next interval; the source shows NeedsAttention after several such checks in a row.</summary>
 public sealed class MailboxTransientException : Exception
 {
     public MailboxTransientException(string message) : base(message) { }

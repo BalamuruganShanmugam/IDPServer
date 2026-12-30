@@ -273,6 +273,26 @@ public sealed class EmailIntakeProcessorTests
         Assert.Equal(f.Clock.Now, source.LastCheckedOn);
     }
 
+    [Fact]
+    public async Task An_Unreachable_Mailbox_Needs_Attention_After_Three_Checks_And_Recovers_By_Itself()
+    {
+        var f = new Fixture();
+        var source = await f.AddAsync(EmailSourceRulesTests.Gmail());
+        var unreachable = new EmailIntakeProcessor(f.Sources, f.Activity, f.Access,
+            new MailboxConnectorResolver(new IMailboxConnector[] { new ThrottledConnector() }), f.Ingestor, f.State, f.Clock, NullLogger<EmailIntakeProcessor>.Instance);
+
+        for (var i = 0; i < 3; i++) await unreachable.RunAsync(source);
+
+        Assert.Equal(EmailSourceStatus.NeedsAttention, source.Status);
+        Assert.Contains("busy", source.Problem);
+        Assert.Equal(EmailActivityResult.Failed, Assert.Single(await f.ActivityAsync()).Result);
+        Assert.Equal(EmailSourceStatus.NeedsAttention, EmailSource.FromSnapshot(source.ToSnapshot()).Status);
+
+        f.Clock.Now = f.Clock.Now.AddHours(1);
+        Assert.Equal(1, await f.Scheduler.RunOnceAsync());
+        Assert.Equal(EmailSourceStatus.Active, (await f.Sources.GetAsync(Tenant, source.Id))!.Status);
+    }
+
     private sealed class ThrottledConnector : FakeMailboxConnector
     {
         public ThrottledConnector() : base(EmailSourceType.Gmail, new FakeMailboxStore()) { }

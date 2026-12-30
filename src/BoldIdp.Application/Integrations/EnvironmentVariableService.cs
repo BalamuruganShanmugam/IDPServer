@@ -1,5 +1,10 @@
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using BoldIdp.Application.Abstractions;
+using BoldIdp.Application.Ai;
+using BoldIdp.Application.EmailIntake;
+using BoldIdp.Application.SftpIntake;
+using BoldIdp.Domain.EmailIntake;
 using BoldIdp.Domain.Integrations;
 
 namespace BoldIdp.Application.Integrations;
@@ -24,15 +29,33 @@ public sealed class EnvironmentVariableService
     private readonly IEnvironmentVariableRepository _variables;
     private readonly IIntegrationDestinationRepository _destinations;
     private readonly ISecretProtector _protector;
+    private readonly IAiSettingsRepository? _ai;
+    private readonly ISftpSourceRepository? _sftpSources;
+    private readonly ISftpSecretProtector? _sftpSecrets;
+    private readonly IEmailSourceRepository? _emailSources;
+    private readonly IMailboxConnectionStore? _mailboxes;
+    private readonly IIntegrationSourceRepository? _otherSources;
 
     public EnvironmentVariableService(
         IEnvironmentVariableRepository variables,
         IIntegrationDestinationRepository destinations,
-        ISecretProtector protector)
+        ISecretProtector protector,
+        IAiSettingsRepository? ai = null,
+        ISftpSourceRepository? sftpSources = null,
+        ISftpSecretProtector? sftpSecrets = null,
+        IEmailSourceRepository? emailSources = null,
+        IMailboxConnectionStore? mailboxes = null,
+        IIntegrationSourceRepository? otherSources = null)
     {
         _variables = variables;
         _destinations = destinations;
         _protector = protector;
+        _ai = ai;
+        _sftpSources = sftpSources;
+        _sftpSecrets = sftpSecrets;
+        _emailSources = emailSources;
+        _mailboxes = mailboxes;
+        _otherSources = otherSources;
     }
 
     public async Task<IReadOnlyList<EnvironmentVariable>> ListAsync(Guid tenantId, CancellationToken ct = default) =>
@@ -73,7 +96,7 @@ public sealed class EnvironmentVariableService
         return await _variables.UpdateAsync(existing, ct);
     }
 
-    /// <summary>Deletes the variable unless a destination still references it as <c>env:NAME</c>.</summary>
+    /// <summary>Deletes the variable unless a destination, a source or the AI settings still reference it as <c>env:NAME</c>.</summary>
     public async Task<EnvironmentVariableDeleteResult> DeleteAsync(Guid tenantId, Guid id, CancellationToken ct = default)
     {
         var variable = await _variables.GetByIdAsync(id, tenantId, ct);
@@ -82,7 +105,8 @@ public sealed class EnvironmentVariableService
             return new(EnvironmentVariableDeleteOutcome.NotFound, Array.Empty<string>());
         }
 
-        var referencing = await FindReferencingDestinationsAsync(tenantId, variable.Name, ct);
+        var referencing = new List<string>(await FindReferencingDestinationsAsync(tenantId, variable.Name, ct));
+        referencing.AddRange(await FindOtherReferencesAsync(tenantId, variable.Name, ct));
         if (referencing.Count > 0)
         {
             return new(EnvironmentVariableDeleteOutcome.InUse, referencing);
@@ -99,10 +123,77 @@ public sealed class EnvironmentVariableService
         return variable is null ? null : _protector.Unprotect(variable.EncryptedValue);
     }
 
+    /// <summary>The AI settings and the sources that use the variable, as names for people, such as "SFTP source Suppliers".</summary>
+    private async Task<IReadOnlyList<string>> FindOtherReferencesAsync(Guid tenantId, string name, CancellationToken ct)
+    {
+        var found = new List<string>();
+        if (_ai is not null && IsReferenceTo((await _ai.GetAsync(tenantId, ct))?.ApiKeyReference, name))
+        {
+            found.Add("AI settings");
+        }
+
+        // Records stored under the fixed integrations ID use the organisation's variables too.
+        foreach (var owner in tenantId == DefaultTenant.Id ? new[] { tenantId, DefaultTenant.IntegrationsId } : new[] { tenantId })
+        {
+            if (_sftpSources is not null && _sftpSecrets is not null)
+            {
+                foreach (var source in await _sftpSources.ListAsync(owner, ct))
+                {
+                    if (source.Secrets.ProtectedPassword is { } password && IsReferenceTo(ReadOrNull(() => _sftpSecrets.Unprotect(password)), name))
+                    {
+                        found.Add($"SFTP source {source.Name}");
+                    }
+                }
+            }
+
+            if (_emailSources is not null && _mailboxes is not null)
+            {
+                foreach (var source in await _emailSources.ListAsync(owner, ct))
+                {
+                    if (source.Type == EmailSourceType.Imap && source.ConnectionId is { } connectionId
+                        && IsReferenceTo((await _mailboxes.GetAsync(owner, connectionId, ct))?.RefreshToken, name))
+                    {
+                        found.Add($"email source {source.Name}");
+                    }
+                }
+            }
+
+            if (_otherSources is not null)
+            {
+                var pattern = ReferencePattern(name);
+                found.AddRange((await _otherSources.GetAllByTenantAsync(owner, ct))
+                    .Where(s => pattern.IsMatch(s.CredentialPath ?? string.Empty) || pattern.IsMatch(s.ConfigurationJson ?? string.Empty))
+                    .Select(s => $"source {s.Name}"));
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>A secret that can no longer be decrypted works nowhere, so it does not keep the variable in use.</summary>
+    private static string? ReadOrNull(Func<string> unprotect)
+    {
+        try
+        {
+            return unprotect();
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Same reading as the secret resolver: any case of "env:", spaces around the name ignored.</summary>
+    private static bool IsReferenceTo(string? value, string name) =>
+        value is not null && value.StartsWith("env:", StringComparison.OrdinalIgnoreCase) && value[4..].Trim() == name;
+
+    private static Regex ReferencePattern(string name) =>
+        new($"env:{Regex.Escape(name)}(?![A-Za-z0-9_])", RegexOptions.CultureInvariant);
+
     private async Task<IReadOnlyList<string>> FindReferencingDestinationsAsync(
         Guid tenantId, string name, CancellationToken ct)
     {
-        var pattern = new Regex($"env:{Regex.Escape(name)}(?![A-Za-z0-9_])", RegexOptions.CultureInvariant);
+        var pattern = ReferencePattern(name);
         var destinations = (await _destinations.GetAllByTenantAsync(tenantId, ct)).ToList();
         // The organisation's destinations are stored under the fixed integrations ID.
         if (tenantId == DefaultTenant.Id) destinations.AddRange(await _destinations.GetAllByTenantAsync(DefaultTenant.IntegrationsId, ct));

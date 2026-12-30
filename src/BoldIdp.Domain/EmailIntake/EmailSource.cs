@@ -31,7 +31,9 @@ public sealed record EmailSourceSnapshot(
     string? ConnectionError,
     DateTimeOffset? LastCheckedOn,
     DateTimeOffset CreatedOn,
-    DateTimeOffset UpdatedOn);
+    DateTimeOffset UpdatedOn,
+    int UnreachableChecks = 0,
+    string? UnreachableReason = null);
 
 /// <summary>A mailbox Bold IDP watches for document attachments (S-009C). Tenant scoped.</summary>
 public sealed class EmailSource
@@ -88,7 +90,16 @@ public sealed class EmailSource
 
     public bool Enabled { get; private set; }
 
+    /// <summary>A problem that stops the checks until someone corrects the source, such as a refused sign-in.</summary>
     public string? ConnectionError { get; private set; }
+
+    /// <summary>Checks in a row that could not reach the mailbox. The source is still checked and recovers by itself.</summary>
+    public int UnreachableChecks { get; private set; }
+
+    public string? UnreachableReason { get; private set; }
+
+    /// <summary>What to show the user: the connection error, or why the mailbox has not been reachable for some time.</summary>
+    public string? Problem => ConnectionError ?? (UnreachableChecks >= EmailIntakeRules.AttentionAfterUnreachableChecks ? UnreachableReason : null);
 
     public DateTimeOffset? LastCheckedOn { get; private set; }
 
@@ -96,7 +107,7 @@ public sealed class EmailSource
 
     public DateTimeOffset UpdatedOn { get; private set; }
 
-    public EmailSourceStatus Status => !Enabled ? EmailSourceStatus.Paused : ConnectionError is not null ? EmailSourceStatus.NeedsAttention : EmailSourceStatus.Active;
+    public EmailSourceStatus Status => !Enabled ? EmailSourceStatus.Paused : Problem is not null ? EmailSourceStatus.NeedsAttention : EmailSourceStatus.Active;
 
     /// <summary>The mailbox the connector opens: the shared or user mailbox for Microsoft 365, the account itself for Gmail.</summary>
     public string MailboxToOpen => Type == EmailSourceType.Microsoft365 && !string.IsNullOrWhiteSpace(MailboxAddress) ? MailboxAddress! : Account;
@@ -116,6 +127,7 @@ public sealed class EmailSource
         if (accountChanged)
         {
             ConnectionError = null;
+            RecordReachable();
         }
     }
 
@@ -128,6 +140,7 @@ public sealed class EmailSource
     public void Resume(DateTimeOffset now)
     {
         Enabled = true;
+        RecordReachable();
         UpdatedOn = now;
     }
 
@@ -149,6 +162,7 @@ public sealed class EmailSource
         Account = account.Trim();
         ConnectionId = connectionId;
         ConnectionError = null;
+        RecordReachable();
         UpdatedOn = now;
     }
 
@@ -156,7 +170,7 @@ public sealed class EmailSource
         Id, TenantId,
         new EmailSourceSettings(Name, Type, Account, MailboxAddress, Folder, AllowedSenders, SubjectContains, OnlyUnread, IgnoreInlineImages,
             AfterImport, ImportedFolder, FailedFolder, MaxRetries, PollIntervalMinutes, Enabled, ConnectionId, ImapHost, ImapPort),
-        ConnectionError, LastCheckedOn, CreatedOn, UpdatedOn);
+        ConnectionError, LastCheckedOn, CreatedOn, UpdatedOn, UnreachableChecks, UnreachableReason);
 
     /// <summary>Rebuilds a stored source without re-validating, so a rule change never makes saved sources unreadable.</summary>
     public static EmailSource FromSnapshot(EmailSourceSnapshot snapshot)
@@ -164,7 +178,9 @@ public sealed class EmailSource
         var source = new EmailSource(snapshot.Id, snapshot.TenantId, snapshot.Settings, snapshot.CreatedOn)
         {
             ConnectionError = snapshot.ConnectionError,
-            LastCheckedOn = snapshot.LastCheckedOn
+            LastCheckedOn = snapshot.LastCheckedOn,
+            UnreachableChecks = snapshot.UnreachableChecks,
+            UnreachableReason = snapshot.UnreachableReason
         };
         source.UpdatedOn = snapshot.UpdatedOn;
         return source;
@@ -176,11 +192,24 @@ public sealed class EmailSource
         UpdatedOn = now;
     }
 
+    /// <summary>A check could not reach the mailbox (outage, throttling or a wrong server name).</summary>
+    public void RecordUnreachable(string reason)
+    {
+        UnreachableChecks++;
+        UnreachableReason = string.IsNullOrWhiteSpace(reason) ? "The mailbox could not be reached." : reason;
+    }
+
+    public void RecordReachable()
+    {
+        UnreachableChecks = 0;
+        UnreachableReason = null;
+    }
+
     public void RecordCheck(DateTimeOffset now) => LastCheckedOn = now;
 
     /// <summary>True when the source should be polled now (S-009C §4.1).</summary>
     public bool IsDue(DateTimeOffset now) =>
-        Status == EmailSourceStatus.Active && (LastCheckedOn is null || LastCheckedOn.Value.AddMinutes(PollIntervalMinutes) <= now);
+        Enabled && ConnectionError is null && (LastCheckedOn is null || LastCheckedOn.Value.AddMinutes(PollIntervalMinutes) <= now);
 
     public static void Validate(EmailSourceSettings s)
     {

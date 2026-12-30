@@ -847,6 +847,12 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
                 document.Id,
                 StageOcrProcessing);
         }
+        catch (OcrNotNeededException)
+        {
+            // The document already contains its text; the data extractor reads it from there.
+            legacyDocument.OcrResult = null;
+            legacyDocument.AddAudit(HistoryEventTypes.OcrNotNeeded);
+        }
         catch (OcrUnavailableException ex)
         {
             // IDP-EX-002: no OCR result is invented. The standalone OCR stage is not an input to extraction (the data extractor runs its own OCR on

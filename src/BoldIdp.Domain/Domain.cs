@@ -903,7 +903,10 @@ public interface IOcrProvider
 }
 
 /// <summary>Raised when OCR cannot run or cannot read the document. It is never turned into an empty or invented result (IDP-EX-002).</summary>
-public sealed class OcrUnavailableException(string message, Exception? inner = null) : InvalidOperationException(message, inner);
+public class OcrUnavailableException(string message, Exception? inner = null) : InvalidOperationException(message, inner);
+
+/// <summary>Raised when the document already contains its text, so OCR has nothing to do. This is not a problem and is never logged as an error.</summary>
+public sealed class OcrNotNeededException(string message) : OcrUnavailableException(message);
 
 public interface IExtractionProvider
 {

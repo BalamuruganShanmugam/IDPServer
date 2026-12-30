@@ -25,6 +25,7 @@ public static class HistoryEventTypes
     public const string OcrRequested = nameof(OcrRequested);
     public const string OcrCompleted = nameof(OcrCompleted);
     public const string OcrFailed = nameof(OcrFailed);
+    public const string OcrNotNeeded = nameof(OcrNotNeeded);
     public const string ClassificationStarted = nameof(ClassificationStarted);
     public const string ClassificationCompleted = nameof(ClassificationCompleted);
     public const string ClassificationFailed = nameof(ClassificationFailed);
@@ -124,6 +125,7 @@ public static class HistoryEventTypes
         [OcrRequested] = new("OCR Started", HistoryCategories.System, OcrStarted),
         [OcrCompleted] = new("OCR Completed", HistoryCategories.System, OcrCompleted),
         [OcrFailed] = new("OCR Failed", HistoryCategories.Error, OcrFailed),
+        [OcrNotNeeded] = new("OCR Not Needed", HistoryCategories.System, OcrNotNeeded),
         [ClassificationStarted] = new("Classification Started", HistoryCategories.System, ClassificationStarted),
         [ClassificationCompleted] = new("Document Classified", HistoryCategories.Workflow, ClassificationCompleted),
         [SchemaAssigned] = new("Schema Assigned", HistoryCategories.Workflow, SchemaAssigned),

@@ -90,6 +90,9 @@ public static class EmailIntakeRules
     public const int MaxNameLength = 100;
     public const int SmallImageBytes = 10 * 1024;
 
+    /// <summary>After this many checks in a row that could not reach the mailbox, the source shows NeedsAttention. It is still checked.</summary>
+    public const int AttentionAfterUnreachableChecks = 3;
+
     public static IReadOnlyList<int> AllowedRetryCounts { get; } = new[] { 1, 3, 5 };
 
     public static IReadOnlyList<int> AllowedPollIntervalsMinutes { get; } = new[] { 5, 15, 60 };

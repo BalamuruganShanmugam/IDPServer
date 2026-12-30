@@ -825,6 +825,12 @@ public sealed class GetDocumentOcrQueryHandler : IRequestHandler<GetDocumentOcrQ
         {
             document.OcrResult ??= await _ocrProvider.ProcessAsync(document, cancellationToken);
         }
+        catch (OcrNotNeededException ex)
+        {
+            document.AddAudit(HistoryEventTypes.OcrNotNeeded);
+            await _documentRepository.UpsertAsync(document, cancellationToken);
+            return ApiResponse<OcrResultResponse>.Failure("OCR is not available for this document.", ex.Message);
+        }
         catch (OcrUnavailableException ex)
         {
             document.AddAudit(HistoryEventTypes.OcrFailed, metadata: new Dictionary<string, string>(StringComparer.Ordinal)

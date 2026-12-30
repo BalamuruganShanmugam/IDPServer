@@ -91,6 +91,23 @@ public sealed class EnvironmentVariableServiceTests
     }
 
     [Fact]
+    public async Task Delete_is_blocked_while_the_AI_settings_use_the_variable()
+    {
+        var ai = new BoldIdp.Infrastructure.Ai.InMemoryAiSettingsRepository();
+        var service = new EnvironmentVariableService(_variables, _destinations, new AesGcmSecretProtector(RandomNumberGenerator.GetBytes(32)), ai);
+        var saved = await service.UpsertAsync(Tenant, "OPENAI_KEY", "secret", null, "admin");
+        var settings = BoldIdp.Domain.Ai.TenantAiSettings.CreateDefault(Tenant);
+        settings.ApiKeyReference = "env:OPENAI_KEY";
+        await ai.SaveAsync(settings);
+
+        Assert.Equal(new[] { "AI settings" }, (await service.DeleteAsync(Tenant, saved.Id)).ReferencedBy);
+
+        settings.ApiKeyReference = string.Empty;
+        await ai.SaveAsync(settings);
+        Assert.Equal(EnvironmentVariableDeleteOutcome.Deleted, (await service.DeleteAsync(Tenant, saved.Id)).Outcome);
+    }
+
+    [Fact]
     public async Task Delete_succeeds_when_unreferenced_and_reports_not_found_afterwards()
     {
         var saved = await _service.UpsertAsync(Tenant, "UNUSED", "x", null, "admin");

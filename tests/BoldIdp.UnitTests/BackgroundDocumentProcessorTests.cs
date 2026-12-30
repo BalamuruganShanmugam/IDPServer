@@ -978,6 +978,23 @@ public sealed class BackgroundDocumentProcessorTests
         Assert.Equal(DocumentStatus.ReviewRequired, doc.Status);
     }
 
+    private sealed class NotNeededOcr : LegacyOcrProvider
+    {
+        public Task<OcrResult> ProcessAsync(DocumentContext document, CancellationToken cancellationToken = default) =>
+            throw new OcrNotNeededException("The PDF has a text layer.");
+    }
+
+    [Fact]
+    public async Task A_Pdf_With_Its_Own_Text_Records_OcrNotNeeded_And_No_Failure()
+    {
+        var (doc, _, _) = await RunAsync("a.pdf", "application/pdf", "Invoice", "Invoice Number: 1\nTotal: 5", ocr: new NotNeededOcr());
+
+        Assert.Null(doc.OcrResult);
+        Assert.Contains(HistoryEventTypes.OcrNotNeeded, doc.AuditTrail.Select(a => a.Action));
+        Assert.DoesNotContain(HistoryEventTypes.OcrFailed, doc.AuditTrail.Select(a => a.Action));
+        Assert.Equal(HistoryCategories.System, HistoryEventTypes.Catalogue[HistoryEventTypes.OcrNotNeeded].Category);
+    }
+
     [Fact]
     public async Task Working_Ocr_Still_Records_OcrCompleted_And_No_Failure()
     {

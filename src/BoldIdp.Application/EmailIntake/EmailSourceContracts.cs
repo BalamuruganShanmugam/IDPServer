@@ -80,7 +80,7 @@ public sealed record EmailSourceDto(
     public static EmailSourceDto From(EmailSource s) => new(
         s.Id, s.Name, s.Type.ToString(), s.Account, s.MailboxAddress, s.Folder, s.AllowedSenders, s.SubjectContains, s.OnlyUnread,
         s.IgnoreInlineImages, s.AfterImport.ToString(), s.ImportedFolder, s.FailedFolder, s.MaxRetries, s.PollIntervalMinutes,
-        s.Enabled, s.Status.ToString(), s.ConnectionError, s.LastCheckedOn, s.CreatedOn, s.UpdatedOn, s.ConnectionId, s.ImapHost, s.ImapPort);
+        s.Enabled, s.Status.ToString(), s.Problem, s.LastCheckedOn, s.CreatedOn, s.UpdatedOn, s.ConnectionId, s.ImapHost, s.ImapPort);
 }
 
 /// <summary>Live mode sends <c>ConnectionId</c> from the sign-in popup; fake mode sends <c>Account</c>.</summary>

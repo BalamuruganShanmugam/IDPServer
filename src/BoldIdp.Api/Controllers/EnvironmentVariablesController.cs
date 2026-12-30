@@ -122,7 +122,7 @@ public sealed class EnvironmentVariablesController : ControllerBase
     }
 
     /// <summary>
-    /// Delete an environment variable. Blocked if referenced by any destination.
+    /// Delete an environment variable. Blocked while a destination, a source or the AI settings use it.
     /// </summary>
     [Microsoft.AspNetCore.Authorization.Authorize(Policy = BoldIdp.Application.EmailIntake.EmailIntakePermissions.Manage)]
     [HttpDelete("{id:guid}")]
@@ -140,7 +140,7 @@ public sealed class EnvironmentVariablesController : ControllerBase
             EnvironmentVariableDeleteOutcome.NotFound => NotFound(new { error = $"Environment variable with ID '{id}' not found." }),
             EnvironmentVariableDeleteOutcome.InUse => Conflict(new
             {
-                error = $"Cannot delete this variable because it is used by: {usedBy}. Remove it from those destinations first.",
+                error = $"Cannot delete this variable because it is used by: {usedBy}. Choose another secret there first.",
                 referencedBy = result.ReferencedBy,
             }),
             EnvironmentVariableDeleteOutcome.Deleted => NoContent(),
