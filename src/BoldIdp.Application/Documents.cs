@@ -680,7 +680,7 @@ public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery
         var exportStatuses = !string.Equals(request.Stage?.Trim(), nameof(PipelineStage.Export), StringComparison.OrdinalIgnoreCase) || _exportJobs is null
             ? new Dictionary<Guid, List<ExportStatus>>()
             : (await _exportJobs.GetAllAsync(cancellationToken)).GroupBy(job => job.DocumentId).ToDictionary(group => group.Key, group => group.Select(job => job.Status).ToList());
-        var documents = (await _documentRepository.GetAllAsync(cancellationToken))
+        var matches = (await _documentRepository.GetAllAsync(cancellationToken))
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
             .Where(document => DocumentScope.Covers(access, document))
             .Where(document => DocumentInboxSearch.MatchesStatus(document, request.Status))
@@ -694,15 +694,15 @@ public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery
             .Where(document => request.From is null || document.UploadedAtUtc >= request.From)
             .Where(document => request.To is null || document.UploadedAtUtc <= request.To)
             .OrderByDescending(x => x.UploadedAtUtc)
-            .Select(DocumentMappingProfile.ToInboxItemDto)
-            .AsEnumerable();
+            .ToArray();
+        var documents = matches.Select(DocumentMappingProfile.ToInboxItemDto);
 
         if (request.Page is > 0 && request.PageSize is > 0)
         {
             documents = documents.Skip((request.Page.Value - 1) * request.PageSize.Value).Take(Math.Min(request.PageSize.Value, 200));
         }
 
-        return ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>.Success(documents.ToArray());
+        return ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>.Success(documents.ToArray(), totalCount: matches.Length);
     }
 }
 
@@ -790,15 +790,14 @@ public sealed class GetRecentDocumentsQueryHandler : IRequestHandler<GetRecentDo
     }
 }
 
+/// <summary>Returns the OCR text that processing saved. It never runs OCR itself and never changes the document.</summary>
 public sealed class GetDocumentOcrQueryHandler : IRequestHandler<GetDocumentOcrQuery, ApiResponse<OcrResultResponse>>
 {
     private readonly IDocumentRepository _documentRepository;
-    private readonly IOcrProvider _ocrProvider;
 
-    public GetDocumentOcrQueryHandler(IDocumentRepository documentRepository, IOcrProvider ocrProvider)
+    public GetDocumentOcrQueryHandler(IDocumentRepository documentRepository)
     {
         _documentRepository = documentRepository;
-        _ocrProvider = ocrProvider;
     }
 
     public async Task<ApiResponse<OcrResultResponse>> Handle(GetDocumentOcrQuery request, CancellationToken cancellationToken)
@@ -815,41 +814,11 @@ public sealed class GetDocumentOcrQueryHandler : IRequestHandler<GetDocumentOcrQ
         }
 
         document.EnsureNotArchived();
-        if (document.Status != DocumentStatus.Processing && document.CanTransitionTo(DocumentStatus.Processing))
+        if (document.OcrResult is null)
         {
-            document.TransitionTo(DocumentStatus.Processing);
+            return ApiResponse<OcrResultResponse>.Failure("OCR is not available for this document.",
+                "No OCR text is saved for this document. A PDF that already contains text does not need OCR.");
         }
-
-        document.CurrentStage = ProcessingStage.OCRProcessing;
-        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
-        document.AddAudit(HistoryEventTypes.OcrRequested);
-
-        try
-        {
-            document.OcrResult ??= await _ocrProvider.ProcessAsync(document, cancellationToken);
-        }
-        catch (OcrNotNeededException ex)
-        {
-            document.AddAudit(HistoryEventTypes.OcrNotNeeded);
-            await _documentRepository.UpsertAsync(document, cancellationToken);
-            return ApiResponse<OcrResultResponse>.Failure("OCR is not available for this document.", ex.Message);
-        }
-        catch (OcrUnavailableException ex)
-        {
-            document.AddAudit(HistoryEventTypes.OcrFailed, metadata: new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                [HistoryEventTypes.ErrorMetadata.ErrorCode] = ex.GetType().Name,
-                [HistoryEventTypes.ErrorMetadata.Message] = ex.Message
-            });
-            await _documentRepository.UpsertAsync(document, cancellationToken);
-            return ApiResponse<OcrResultResponse>.Failure("OCR is not available for this document.", ex.Message);
-        }
-
-        document.CurrentStage = ProcessingStage.OCRCompleted;
-        document.Progress = DocumentMappingProfile.CalculateProgress(document.CurrentStage);
-        document.AddAudit(HistoryEventTypes.OcrCompleted);
-
-        await _documentRepository.UpsertAsync(document, cancellationToken);
 
         return ApiResponse<OcrResultResponse>.Success(DocumentMappingProfile.ToOcrResponse(document.OcrResult));
     }

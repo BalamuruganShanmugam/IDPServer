@@ -14,9 +14,14 @@ namespace BoldIdp.Contracts.Common
 
         public IReadOnlyCollection<string> Errors { get; init; } = Array.Empty<string>();
 
-        public static ApiResponse<T> Success(T data, string message = "Success") => new()
+        /// <summary>How many items match in all, when <see cref="Data"/> holds one page. Sent as the X-Total-Count header, not in the body.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public int? TotalCount { get; init; }
+
+        public static ApiResponse<T> Success(T data, string message = "Success", int? totalCount = null) => new()
         {
             Succeeded = true,
+            TotalCount = totalCount,
             Message = message,
             CorrelationId = CorrelationContext.Current ?? string.Empty,
             Data = data,

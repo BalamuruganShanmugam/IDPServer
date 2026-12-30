@@ -44,7 +44,8 @@ Intake connectors send the same `UploadDocumentCommand`.
 
 | Endpoint | Notes |
 |---|---|
-| `GET /documents` | filters `status`, `type`, `assignedTo`, `confidence`, `source`, `search`, `schema`, `stage`, `from`, `to`, `page`, `pageSize` (at most 200). No total |
+| `GET /documents` | filters `status`, `type`, `assignedTo`, `confidence`, `source`, `search`, `schema`, `stage`, `from`, `to`, `page`, `pageSize` (at most 200). The `X-Total-Count` header holds the number of all matches, without paging; browsers on an allowed address may read it |
+| `GET /documents/{id}` | the repository detail; 404 with `succeeded: false` for an unknown document |
 | `GET /documents/repository` | every document the caller may see, without paging; adds the newest review id and status |
 | `GET /documents/recent`, `/dashboard-summary` | small lists and counts |
 | `GET /documents/{id}/workspace`, `/extraction`, `/viewer-metadata`, `/content`, `/file`, `/download` | document page |
@@ -100,3 +101,5 @@ Tests: `DocumentLifecycleTests`, `DocumentDeleteTests`, `DocumentViewScopeTests`
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
 | 2026-12-30 | T-901 | not assigned | change | Only PDF, PNG and JPEG are accepted; TIFF, DOC and DOCX are refused. The answer to an unsupported type is corrected to 400 | 2 |
 | 2026-12-30 | TBD | not assigned | bugfix | `/status` stayed `ReviewRequired` after a review and answered for deleted documents; `/fields` left out what a reviewer corrected | 2 |
+| 2026-12-30 | T-0001 | not assigned | api-change | `GET /documents` sends `X-Total-Count`; `GET /documents/{id}` answers 404 instead of 200 for an unknown document; the sample controllers for `/tenants`, `/processing/ocr`, `/extraction`, `/stages`, `/review` and `/admin/summary`, `/health` are removed (SG-26) | 3 |
+| 2026-12-30 | T-0001 | not assigned | bugfix | `GET /documents/{id}/ocr` set the document back to `Processing` and added history events on every read; it now only returns the saved OCR text | 3 |

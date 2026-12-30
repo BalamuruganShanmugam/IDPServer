@@ -34,7 +34,7 @@ public sealed class DocumentsController : ControllerBase
     }
 
     /// <summary>
-    /// Gets the current inbox view for the active tenant.
+    /// Gets the current inbox view for the active tenant. The X-Total-Count header holds the number of all documents that match the filters.
     /// </summary>
     /// <param name="status">Optional status filter.</param>
     /// <param name="documentType">Optional document type filter.</param>
@@ -69,6 +69,11 @@ public sealed class DocumentsController : ControllerBase
     {
         var viewerContext = _viewerContextResolver.Resolve(User);
         var response = await _mediator.Send(new GetDocumentsQuery(status, documentType, assignedTo, confidence, source, search, viewerContext.TenantId, schema, page, pageSize, stage, from, to), cancellationToken);
+        if (response.TotalCount is { } total)
+        {
+            Response.Headers["X-Total-Count"] = total.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         return Ok(response);
     }
 
@@ -80,11 +85,12 @@ public sealed class DocumentsController : ControllerBase
     /// <returns>The document repository detail.</returns>
     [HttpGet("{documentId}")]
     [ProducesResponseType(typeof(ApiResponse<DocumentRepositoryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<DocumentRepositoryDto>), StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiResponse<DocumentRepositoryDto>>> GetDocumentDetail([FromRoute] Guid documentId, CancellationToken cancellationToken)
     {
         var viewerContext = _viewerContextResolver.Resolve(User);
         var response = await _mediator.Send(new GetDocumentDetailQuery(documentId, viewerContext.TenantId), cancellationToken);
-        return Ok(response);
+        return response.Succeeded ? Ok(response) : NotFound(response);
     }
 
     /// <summary>
@@ -232,7 +238,7 @@ public sealed class DocumentsController : ControllerBase
     }
 
     /// <summary>
-    /// Gets the OCR result for a document.
+    /// Gets the OCR text that processing saved for a document. Succeeded is false when there is none, for example for a PDF that already contains text.
     /// </summary>
     /// <param name="id">The document identifier.</param>
     /// <param name="cancellationToken">The cancellation token.</param>

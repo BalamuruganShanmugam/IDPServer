@@ -40,7 +40,6 @@ Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Api`, `BoldI
 |---|---|---|
 | SG-24 | Problem type URLs use `https://api.example.com/problems/` | App `Reviews/Errors/ReviewProblemDetails.cs` |
 | SG-25 | `deploy/DEPLOYMENT.md` says a development key is used when the secret key is missing; outside development the server refuses | documentation |
-| SG-26 | Sample controllers for `/processing/ocr`, `/extraction`, `/stages`, `/review/*`, `/tenants/*`, `/admin/summary`, `/admin/health` are still served | Api `MockContracts/MockContractControllers.cs` |
 | SG-27 | A temporary diagnosis writes the extractor's raw output to disk in Development | Infra `Infrastructure.cs` |
 | SG-28 | `/integrations/sources`, `/integrations/email` and `/onedrive` are an earlier intake design next to the current source APIs | their controllers |
 

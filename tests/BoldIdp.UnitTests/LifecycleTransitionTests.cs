@@ -144,7 +144,7 @@ public sealed class LifecycleTransitionTests
         await Assert.ThrowsAsync<DocumentLifecycleException>(() =>
             new RejectDocumentReviewCommandHandler(repo).Handle(new RejectDocumentReviewCommand(doc.Id, "r", "why", null, doc.TenantId), default));
         await Assert.ThrowsAsync<DocumentLifecycleException>(() =>
-            new GetDocumentOcrQueryHandler(repo, null!).Handle(new GetDocumentOcrQuery(doc.Id, doc.TenantId), default));
+            new GetDocumentOcrQueryHandler(repo).Handle(new GetDocumentOcrQuery(doc.Id, doc.TenantId), default));
         Assert.Equal(DocumentStatus.Archived, doc.Status);
     }
 
