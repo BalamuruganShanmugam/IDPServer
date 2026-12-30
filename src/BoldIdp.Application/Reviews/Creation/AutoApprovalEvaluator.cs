@@ -55,7 +55,7 @@ public static class AutoApprovalEvaluator
             .Select(v => $"{v.FieldName}: {v.Message}"));
         var placements = Workspace.ReviewFieldStructure.Place(fields.Select(f => f.Name ?? string.Empty).ToList(), package.Schema);
         var losing = Workspace.BestValue.Losers(fields.Select(f => new Workspace.BestValue.Candidate(f.Value, f.Confidence, null)).ToList(), placements, package.Schema);
-        reasons.AddRange(Workspace.ReviewNumberCheck.Problems(package.Schema, fields.Select(f => (f.Name ?? string.Empty, f.Value)).ToList())
+        reasons.AddRange(Workspace.ReviewTypeCheck.Problems(package.Schema, fields.Select(f => (f.Name ?? string.Empty, f.Value)).ToList())
             .Where(p => !losing.Contains(p.Index)).Select(p => p.Message));
         return new AutoApprovalResult(reasons.Count == 0, reasons);
     }

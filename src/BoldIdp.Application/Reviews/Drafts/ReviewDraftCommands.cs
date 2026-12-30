@@ -212,7 +212,7 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
             var changes = ReviewFieldChangeMapper.ToChanges(request.ModifiedFields);
             var claim = _locks.ClaimFor(request.SessionId, request.LockGeneration);
             review.EnsureCanWrite(request.UserId, now, requireInReview: false, "save a draft", request.CanManage, claim);
-            RefuseTextInNumberFields(review, package, changes);
+            RefuseMistypedValues(review, package, changes);
             review.SaveDraft(request.UserId, changes, request.Notes, _locks.Options.Duration, now, request.CanManage, scope, rows, claim);
             if (rows is not null)
             {
@@ -229,15 +229,15 @@ public sealed class SaveReviewDraftCommandHandler : IRequestHandler<SaveReviewDr
         }, cancellationToken);
 
     // Only the values of this save are checked, so a value the reviewer has not reached yet never blocks saving the others.
-    private static void RefuseTextInNumberFields(Review review, BoldIdp.Domain.SchemaPackages.SchemaPackage? package, IReadOnlyList<FieldChange> changes)
+    private static void RefuseMistypedValues(Review review, BoldIdp.Domain.SchemaPackages.SchemaPackage? package, IReadOnlyList<FieldChange> changes)
     {
         if (package is null || changes.Count == 0) return;
         var values = changes.GroupBy(c => c.FieldId).ToDictionary(g => g.Key, g => g.Last().FieldValue);
         // The whole form is placed, so a table cell without a number in its name is reported with its own row.
         var fields = review.GetEffectiveFields();
-        var problems = ReviewNumberCheck.Problems(package.Schema, fields.Select(f => (f.FieldName, (string?)(values.GetValueOrDefault(f.Id) ?? f.FieldValue))).ToList())
+        var problems = ReviewTypeCheck.Problems(package.Schema, fields.Select(f => (f.FieldName, (string?)(values.GetValueOrDefault(f.Id) ?? f.FieldValue))).ToList())
             .Where(p => values.ContainsKey(fields[p.Index].Id)).ToList();
-        if (problems.Count > 0) throw ReviewNumberCheck.Refusal(problems);
+        if (problems.Count > 0) throw ReviewTypeCheck.Refusal(problems);
     }
 
     private async Task<SaveReviewDraftResponse> ResponseAsync(Review review, DateTime savedAt, CancellationToken cancellationToken) =>

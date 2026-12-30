@@ -141,10 +141,10 @@ public sealed class ApproveReviewCommandHandler : IRequestHandler<ApproveReviewC
             var overrideReason = string.IsNullOrWhiteSpace(request.OverrideReason) ? null : request.OverrideReason.Trim();
             Func<IReadOnlyList<BoldIdp.Domain.DocumentExtractionField>, IReadOnlyList<ApprovalRuleIssue>>? ruleCheck = package is null ? null : approved =>
             {
-                // Not a rule: an override never lets text into a number field.
+                // Not a rule: an override never lets text into a number or date field.
                 var losing = BoldIdp.Application.Reviews.Workspace.BestValue.LosingIds(review.OriginalFields, package.Schema);
-                var numbers = BoldIdp.Application.Reviews.Workspace.ReviewNumberCheck.Problems(package.Schema, approved.Where(f => !losing.Contains(f.Id)).Select(f => (f.FieldName, (string?)f.FieldValue)).ToList());
-                if (numbers.Count > 0) throw BoldIdp.Application.Reviews.Workspace.ReviewNumberCheck.Refusal(numbers);
+                var mistyped = BoldIdp.Application.Reviews.Workspace.ReviewTypeCheck.Problems(package.Schema, approved.Where(f => !losing.Contains(f.Id)).Select(f => (f.FieldName, (string?)f.FieldValue)).ToList());
+                if (mistyped.Count > 0) throw BoldIdp.Application.Reviews.Workspace.ReviewTypeCheck.Refusal(mistyped);
 
                 var issues = BoldIdp.Application.Reviews.Workspace.ReviewRuleCheck.Issues(package, approved, review.OriginalFields);
                 if (overrideReason is not null && !request.CanOverride && issues.Any(i => i.Severity == "error"))

@@ -296,10 +296,10 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var issues = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.Evaluate(package.ValidationRules, inputs, package.Schema)
             .Select(v => new ReviewWorkspaceValidationIssueDto(v.FieldName, v.RuleId, v.Code, v.Severity.ToString().ToLowerInvariant(), v.Message, v.SchemaPath, v.RowIndex, v.RelatedFields))
             .ToList();
-        // Text in a number field, unless a number rule of the same cell already says so.
-        issues.AddRange(ReviewNumberCheck.Problems(package.Schema, inputs.Select(i => (i.FieldName, i.Value)).ToList())
-            .Where(p => !issues.Any(i => i.Code == "number" && i.RowIndex == p.RowIndex && string.Equals(i.SchemaPath, p.SchemaPath, StringComparison.OrdinalIgnoreCase)))
-            .Select(p => new ReviewWorkspaceValidationIssueDto(p.FieldName, "type:number", "number", "error", p.Message, p.SchemaPath, p.RowIndex, null))
+        // Text in a number or date field, unless a number or date rule of the same cell already says so.
+        issues.AddRange(ReviewTypeCheck.Problems(package.Schema, inputs.Select(i => (i.FieldName, i.Value)).ToList())
+            .Where(p => !issues.Any(i => i.Code == p.Kind && i.RowIndex == p.RowIndex && string.Equals(i.SchemaPath, p.SchemaPath, StringComparison.OrdinalIgnoreCase)))
+            .Select(p => new ReviewWorkspaceValidationIssueDto(p.FieldName, $"type:{p.Kind}", p.Kind, "error", p.Message, p.SchemaPath, p.RowIndex, null))
             .ToList());
         // A rule that could not run (a field it reads is missing) is reported apart, never counted as a failure and never blocking.
         var notEvaluated = BoldIdp.Application.SchemaPackages.ValidationRuleEngine.NotEvaluated(inputs, package.Schema)

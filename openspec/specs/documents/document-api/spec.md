@@ -48,7 +48,8 @@ Intake connectors send the same `UploadDocumentCommand`.
 | `GET /documents/repository` | every document the caller may see, without paging; adds the newest review id and status |
 | `GET /documents/recent`, `/dashboard-summary` | small lists and counts |
 | `GET /documents/{id}/workspace`, `/extraction`, `/viewer-metadata`, `/content`, `/file`, `/download` | document page |
-| `GET /documents/{id}/status` | the job's status, else the document's |
+| `GET /documents/{id}/status` | the document's status, also after a review; 404 once it is deleted |
+| `GET /documents/{id}/fields` | approved values, else the reviewer's current values, else extracted; fields without a value are left out |
 | `GET /documents/{id}/export/{format}` | json, xml, csv, xlsx, shaped by the schema: approved values, else the reviewer's current values, else extracted; 404 without data |
 
 Both lists load all documents of the tenant and filter in memory (SG-13).
@@ -98,3 +99,4 @@ Tests: `DocumentLifecycleTests`, `DocumentDeleteTests`, `DocumentViewScopeTests`
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
 | 2026-12-30 | T-901 | not assigned | change | Only PDF, PNG and JPEG are accepted; TIFF, DOC and DOCX are refused. The answer to an unsupported type is corrected to 400 | 2 |
+| 2026-12-30 | TBD | not assigned | bugfix | `/status` stayed `ReviewRequired` after a review and answered for deleted documents; `/fields` left out what a reviewer corrected | 2 |

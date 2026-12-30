@@ -22,7 +22,8 @@ Confidence is the engine score times the label match quality (1.00, 0.95, 0.90, 
 - R2: Confidence SHALL be the engine score (0.5 when it is 0 or less) times the match quality, rounded to two decimals and clamped to 0..1, independent of data type and value.
 
 - R4: A field of type Number, Decimal or Integer, single or table column, SHALL hold a number or nothing. Save Draft refuses the values it saves and Approve refuses all values of the review with 422 and a message that names the field, the row and the text ("Unit Price in row 2 must be a number. ..."). An override of rules does not lift this. The form shows the same message on the cell while typing. Auto approval sends such a document to review.
-  - Accepted: a sign or brackets, a currency sign or code, thousands separators, a decimal point or comma, a percent sign. Other words before or after the number make it text.
+  - A field of type Date follows the same rule with "must be a date" and the code `NotADate` (a number: `NotANumber`). Accepted: day or month first, two- or four-digit years, English month names, an optional time. A time alone or words around the date make it text.
+  - Accepted numbers: a sign or brackets, a currency sign or code, thousands separators, a decimal point or comma, a percent sign. Other words before or after the number make it text.
 
 ### API Documentation Requirements
 
@@ -52,3 +53,4 @@ TASK-0017; `src/BoldIdp.Application/Extraction/SchemaFieldMatcher.cs`; `tests/Bo
 | 2025-01-01 | TASK-0017 | TASK-0017 | feature | Removed the 0.7 type mismatch penalty from extraction confidence | Requirements, Acceptance Criteria |
 | 2025-01-02 | TASK-0017 | TASK-0017 | feature | Matched fields use the rules' 0.9 engine score instead of the OCR word confidence | Requirements |
 | 2026-12-23 | 0001 | 0001 | bugfix | A number field accepted any text when saving and approving | R4 |
+| 2026-12-30 | TBD | not assigned | bugfix | A date field accepted any text when saving and approving | R4 |

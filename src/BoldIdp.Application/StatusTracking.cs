@@ -30,10 +30,12 @@ public sealed class GetProcessingJobProgressQueryValidator : AbstractValidator<G
 public sealed class GetDocumentStatusTrackingQueryHandler : IRequestHandler<GetDocumentStatusTrackingQuery, DocumentStatusDto?>
 {
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Domain.IDocumentRepository _documents;
 
-    public GetDocumentStatusTrackingQueryHandler(IDocumentRepository documentRepository)
+    public GetDocumentStatusTrackingQueryHandler(IDocumentRepository documentRepository, BoldIdp.Domain.IDocumentRepository documents)
     {
         _documentRepository = documentRepository;
+        _documents = documents;
     }
 
     public async Task<DocumentStatusDto?> Handle(GetDocumentStatusTrackingQuery request, CancellationToken cancellationToken)
@@ -42,6 +44,25 @@ public sealed class GetDocumentStatusTrackingQueryHandler : IRequestHandler<GetD
         if (document is null)
         {
             return null;
+        }
+
+        // Only processing writes the tracked record. A review, a reprocess request and a delete change the document itself, so the document decides.
+        var current = await _documents.GetByIdAsync(request.DocumentId, cancellationToken);
+        if (current is null)
+        {
+            return null;
+        }
+
+        if (!string.Equals(document.Status, current.Status.ToString(), StringComparison.OrdinalIgnoreCase))
+        {
+            return new DocumentStatusDto
+            {
+                DocumentId = current.Id,
+                Status = current.Status.ToString(),
+                CurrentStage = current.CurrentStage.ToString(),
+                Progress = current.Progress,
+                LastUpdated = current.UpdatedAtUtc
+            };
         }
 
         return new DocumentStatusDto

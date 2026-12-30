@@ -68,7 +68,7 @@ public enum ReviewFailureKind
 public sealed record UnresolvedRequiredField(string FieldName, bool HasValue, bool Required = true);
 
 /// <summary>A value that its field does not accept, with the text to show.</summary>
-public sealed record InvalidFieldValue(string FieldName, string Message);
+public sealed record InvalidFieldValue(string FieldName, string Message, string Code);
 
 /// <summary>A schema rule that a review's final values break. <paramref name="Severity"/> is "error", "warning" or "info".</summary>
 public sealed record ApprovalRuleIssue(string FieldName, string RuleId, string Code, string Severity, string Message);

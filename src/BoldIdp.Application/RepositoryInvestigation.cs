@@ -194,6 +194,26 @@ internal static class RepositoryInvestigation
             .ToList();
     }
 
+    /// <summary>
+    /// The extraction with the values of a review in place of the extracted ones. Fields without a value are left out. A review keeps
+    /// confidence as 0 to 1, an extraction as a percentage.
+    /// </summary>
+    public static DocumentExtraction WithValues(DocumentContext document, DocumentExtraction? extraction, IReadOnlyList<DocumentExtractionField> values) =>
+        new(document.Id, document.DocumentType ?? string.Empty, extraction?.ExtractionEngine ?? string.Empty, extraction?.ExtractionVersion ?? string.Empty,
+            extraction?.OverallConfidence ?? 0m, extraction?.ExtractedAtUtc ?? document.UploadedAtUtc, values.Where(f => !string.IsNullOrWhiteSpace(f.FieldValue)).Select(f => new DocumentExtractionField
+            {
+                Id = f.Id,
+                FieldName = f.FieldName,
+                FieldValue = f.FieldValue,
+                Confidence = BoldIdp.Application.Reviews.Contracts.ConfidenceScale.ToPercent(f.Confidence),
+                PageNumber = f.PageNumber,
+                Source = f.Source,
+                ValidationStatus = f.ValidationStatus,
+                LocationMetadata = f.LocationMetadata,
+                ConfidenceSource = f.ConfidenceSource,
+                SourceLabel = f.SourceLabel
+            }).ToList());
+
     public static RepositorySummaryDto BuildSummary(IReadOnlyList<RepositoryFieldDto> fields, bool requiresReview) => new()
     {
         TotalFields = fields.Count,
@@ -501,7 +521,17 @@ public sealed class RepositoryInvestigationHandlers :
     public async Task<IReadOnlyList<RepositoryFieldDto>?> Handle(GetDocumentFieldsQuery request, CancellationToken ct)
     {
         var document = await LoadAsync(request.DocumentId, request.TenantId, ct);
-        return document is null ? null : RepositoryInvestigation.BuildFields(document, await _extractions.GetByDocumentIdAsync(document.Id, ct));
+        if (document is null) return null;
+        var extraction = await _extractions.GetByDocumentIdAsync(document.Id, ct);
+
+        // The same choice as the download: the approved values, else the reviewer's current ones, else what was extracted.
+        var reviews = await RepositoryInvestigation.FindReviewsAsync(_reviews, document, ct);
+        var approved = reviews.Where(r => r.ReviewStatus == BoldIdp.Domain.Reviews.ReviewStatus.Approved && r.ApprovedData is not null).MaxBy(r => r.CompletedAt);
+        var review = approved ?? reviews.Where(r => r.ReviewStatus is BoldIdp.Domain.Reviews.ReviewStatus.NeedsReview or BoldIdp.Domain.Reviews.ReviewStatus.InReview).MaxBy(r => r.CreatedAt);
+        if (review is null) return RepositoryInvestigation.BuildFields(document, extraction);
+
+        var fields = RepositoryInvestigation.BuildFields(document, RepositoryInvestigation.WithValues(document, extraction, review.GetEffectiveFields()));
+        return approved is null ? fields : fields.Select(f => f with { NeedsReview = false }).ToList();
     }
 
     public async Task<RepositorySummaryDto?> Handle(GetDocumentSummaryQuery request, CancellationToken ct)

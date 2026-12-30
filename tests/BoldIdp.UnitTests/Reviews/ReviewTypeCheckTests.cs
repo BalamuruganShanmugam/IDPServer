@@ -22,12 +22,13 @@ using ReviewStatus = BoldIdp.Domain.Reviews.ReviewStatus;
 namespace BoldIdp.UnitTests.Reviews;
 
 /// <summary>Work item 0001: a number field of the schema (single or table column) refuses text that is not a number, on save and on approve.</summary>
-public sealed class ReviewNumberCheckTests
+public sealed class ReviewTypeCheckTests
 {
     private static readonly SchemaDefinition Schema = new("Orders", "Order",
     [
         new("Customer", FieldDataType.String, false, null, 0),
         new("TotalAmount", FieldDataType.Number, false, null, 1),
+        new("OrderDate", FieldDataType.Date, false, null, 3),
         new("Items", FieldDataType.Table, false, null, 2, children: [new("Name", FieldDataType.String, false, null, 0), new("UnitPrice", FieldDataType.Decimal, false, null, 1)]),
     ]);
 
@@ -159,7 +160,7 @@ public sealed class ReviewNumberCheckTests
     [InlineData("18%")]
     [InlineData(".5")]
     [InlineData("Rs. 500/-")]
-    public void Numbers_as_written_on_documents_are_accepted(string value) => Assert.True(ReviewNumberCheck.IsNumber(value));
+    public void Numbers_as_written_on_documents_are_accepted(string value) => Assert.True(ReviewTypeCheck.IsNumber(value));
 
     [Theory]
     [InlineData("abc")]
@@ -170,5 +171,51 @@ public sealed class ReviewNumberCheckTests
     [InlineData("-")]
     [InlineData("10 200.00 5")]
     [InlineData("1.2.3")]
-    public void Anything_else_is_not_a_number(string value) => Assert.False(ReviewNumberCheck.IsNumber(value));
+    public void Anything_else_is_not_a_number(string value) => Assert.False(ReviewTypeCheck.IsNumber(value));
+
+    [Fact]
+    public async Task Text_in_a_date_field_is_refused_when_saving_and_approving()
+    {
+        var date = Value("OrderDate", "see note");
+        var e = await Env.CreateAsync(date);
+
+        var save = await Assert.ThrowsAsync<ReviewDomainException>(() => e.SaveAsync(date, "x"));
+        var approve = await Assert.ThrowsAsync<ReviewDomainException>(() => e.ApproveAsync("accepted"));
+
+        Assert.Equal(("Order Date must be a date. \"x\" is not a date.", "NotADate"), (save.Message, ReviewProblemMapper.Map(save, "/x", null).Errors!.Single().Code));
+        Assert.Equal("Order Date must be a date. \"see note\" is not a date.", approve.Message);
+        await e.SaveAsync(date, "2026-03-15");
+        Assert.Equal(ReviewStatus.Approved, (await e.ApproveAsync()).ReviewStatus);
+    }
+
+    [Theory]
+    [InlineData("2026-03-15")]
+    [InlineData("15/03/2026")]
+    [InlineData("03/15/2026")]
+    [InlineData("15.03.26")]
+    [InlineData("3/15/26")]
+    [InlineData("15-Mar-2026")]
+    [InlineData("15-Mar-26")]
+    [InlineData("March 15, 2026")]
+    [InlineData("Mar 15 2026")]
+    [InlineData("15th March 2026")]
+    [InlineData("1st of May 2026")]
+    [InlineData("Sept 5, 2026")]
+    [InlineData("Friday, 15 March 2026")]
+    [InlineData("2026-03-15T10:30:00Z")]
+    [InlineData("15/03/2026 10:30")]
+    [InlineData("20260315")]
+    [InlineData("March 2026")]
+    public void Dates_as_written_on_documents_are_accepted(string value) => Assert.True(ReviewTypeCheck.IsDate(value));
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("abc")]
+    [InlineData("15")]
+    [InlineData("32/13/2026")]
+    [InlineData("2026-02-30")]
+    [InlineData("10:30")]
+    [InlineData("Date: 2026-03-15")]
+    [InlineData("15/03/2026 to 16/03/2026")]
+    public void Anything_else_is_not_a_date(string value) => Assert.False(ReviewTypeCheck.IsDate(value));
 }

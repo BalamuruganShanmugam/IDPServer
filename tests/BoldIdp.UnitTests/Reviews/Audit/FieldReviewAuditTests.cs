@@ -94,6 +94,25 @@ public sealed class FieldReviewAuditTests
     }
 
     [Fact]
+    public async Task Document_Fields_Return_The_Values_Of_The_Review_With_Confidence_As_A_Percentage()
+    {
+        var docs = new BoldIdp.Infrastructure.InMemoryDocumentRepository();
+        var review = NewReview();
+        await docs.UpsertAsync(new DocumentContext { Id = review.DocumentId, TenantId = DefaultTenant.Id, Status = DocumentStatus.ReviewRequired });
+        var reviews = new InMemoryReviewRepository();
+        await reviews.SaveAsync(review);
+        var handlers = new RepositoryInvestigationHandlers(docs, new InMemoryDocumentExtractionRepository(docs), reviews, new InMemoryReviewAuditRepository(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<RepositoryInvestigationHandlers>.Instance);
+
+        var fields = await handlers.Handle(new GetDocumentFieldsQuery(review.DocumentId, DefaultTenant.Id), default) ?? throw new InvalidOperationException();
+
+        var expected = review.GetEffectiveFields().Where(f => !string.IsNullOrWhiteSpace(f.FieldValue)).ToDictionary(f => f.Id);
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected.Count, fields.Count);
+        Assert.All(fields, f => Assert.Equal((expected[f.FieldId].FieldValue, Math.Round((double)expected[f.FieldId].Confidence * 100, 1)), (f.FieldValue, f.Confidence)));
+    }
+
+    [Fact]
     public async Task Document_History_Returns_Structured_FieldChanges_And_Keeps_AdditionalMetadata()
     {
         var docs = new BoldIdp.Infrastructure.InMemoryDocumentRepository();
