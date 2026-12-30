@@ -881,7 +881,17 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
 
 
         // The provider prepares normalized inputs for classification. Schema extraction runs after classification.
-        legacyDocument.ExtractionResult = await _extractionProvider.ProcessAsync(legacyDocument, cancellationToken);
+        try
+        {
+            legacyDocument.ExtractionResult = await _extractionProvider.ProcessAsync(legacyDocument, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The stored stage is still OCR here; the failure must be recorded as one of the extraction.
+            legacyDocument.CurrentStage = ProcessingStage.ExtractionProcessing;
+            throw;
+        }
+
         RecordExtractionQuality(legacyDocument, job);
 
         // An empty document, or one whose pages are all blank, has nothing to classify or review: it fails here, after OCR and

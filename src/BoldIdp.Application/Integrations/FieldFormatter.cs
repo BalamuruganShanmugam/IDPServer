@@ -104,7 +104,18 @@ public static partial class FieldFormatter
     {
         var t = text.Trim();
         if (DateTime.TryParseExact(t, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var exact)) return exact;
+        // A time after the date must not change how the date is read: "05/03/2026 10:30" is 5 March, like "05/03/2026".
+        if (SplitTime(t) is var (date, time) && DateTime.TryParseExact(date, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var day)) return day.Date + time;
         return DateTime.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var loose) ? loose : null;
+    }
+
+    /// <summary>"15/03/2026 10:30" as its date text and its time; null when the text does not end with a time after something else.</summary>
+    internal static (string Date, TimeSpan Time)? SplitTime(string text)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(text.Trim(), @"^(\S.*?)(?:,\s*|\s+)(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        return match.Success && DateTime.TryParse(match.Groups[2].Value, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault, out var time)
+            ? (match.Groups[1].Value, time.TimeOfDay)
+            : null;
     }
 
     public static bool? ParseBoolean(string text) => text.Trim().ToLowerInvariant() switch

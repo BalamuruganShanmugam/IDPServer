@@ -204,11 +204,21 @@ public sealed class ReviewTypeCheckTests
     [InlineData("Friday, 15 March 2026")]
     [InlineData("2026-03-15T10:30:00Z")]
     [InlineData("15/03/2026 10:30")]
+    [InlineData("15/03/26 10:30")]
+    [InlineData("15 Mar 2026, 10:30 AM")]
     [InlineData("20260315")]
     [InlineData("March 2026")]
     public void Dates_as_written_on_documents_are_accepted(string value) => Assert.True(ReviewTypeCheck.IsDate(value));
 
     [Theory]
+    [InlineData("05/03/2026")]
+    [InlineData("05/03/2026 10:30")]
+    [InlineData("05/03/2026 10:30:00 PM")]
+    public void A_time_after_the_date_does_not_swap_day_and_month(string value) =>
+        Assert.Equal(new DateTime(2026, 3, 5), BoldIdp.Application.Integrations.FieldFormatter.ParseDate(value)!.Value.Date);
+
+    [Theory]
+    [InlineData("15/03/2026 25:99")]
     [InlineData("x")]
     [InlineData("abc")]
     [InlineData("15")]

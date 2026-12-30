@@ -554,8 +554,9 @@ public sealed class BackgroundDocumentProcessorTests
         var (doc, _, _) = await RunAsync("x.pdf", "application/pdf", "Receipt", "Invoice Number: 1\nTotal: 5");
         var expected = new[]
         {
-            HistoryEventTypes.ProcessingStarted, HistoryEventTypes.ExtractionCompleted, HistoryEventTypes.ClassificationStarted,
-            HistoryEventTypes.ClassificationCompleted, HistoryEventTypes.SchemaAssigned, HistoryEventTypes.DocumentStatusChanged
+            // The extraction is complete only after the values are matched to the schema, which classification picks.
+            HistoryEventTypes.ProcessingStarted, HistoryEventTypes.ClassificationStarted, HistoryEventTypes.ClassificationCompleted,
+            HistoryEventTypes.SchemaAssigned, HistoryEventTypes.ExtractionCompleted, HistoryEventTypes.DocumentStatusChanged
         };
         var actions = doc.AuditTrail.Select(a => a.Action).Where(expected.Contains).ToList();
         Assert.Equal(expected.Take(5), actions.Take(5));
@@ -1073,6 +1074,7 @@ public sealed class BackgroundDocumentProcessorTests
         var failed = Assert.Single(doc.AuditTrail, a => a.Action == HistoryEventTypes.ExtractionFailed);
         Assert.Equal("InvalidOperationException", failed.Metadata[HistoryEventTypes.ErrorMetadata.ErrorCode]);
         Assert.Equal("extraction boom", failed.Metadata[HistoryEventTypes.ErrorMetadata.Message]);
+        Assert.DoesNotContain(doc.AuditTrail, a => a.Action == HistoryEventTypes.OcrFailed);
     }
 
     // ---- IDP-273473: blank and corrupted files fail at file level and never reach review ----

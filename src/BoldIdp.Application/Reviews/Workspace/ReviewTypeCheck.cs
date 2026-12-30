@@ -67,7 +67,7 @@ public static partial class ReviewTypeCheck
         text = Sept().Replace(text, "Sep");
         return !TimeOnly().IsMatch(text)
             && (FieldFormatter.ParseDate(text) is not null
-                || DateTime.TryParseExact(text, MoreDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _));
+                || DateTime.TryParseExact(FieldFormatter.SplitTime(text)?.Date ?? text, MoreDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out _));
     }
 
     [GeneratedRegex(@"^(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\.?,?\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
