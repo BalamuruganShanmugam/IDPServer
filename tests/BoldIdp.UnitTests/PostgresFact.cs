@@ -25,5 +25,6 @@ public static class TestPostgres
 
     public static string? SkipReason => string.IsNullOrWhiteSpace(Configured) ? "Needs PostgreSQL: BOLDIDP_TEST_POSTGRES is not set." : null;
 
-    public static string Server => Configured ?? throw new InvalidOperationException(SkipReason);
+    // Many tests create and delete databases at the same time, so a busy server can need longer than the default 15 seconds to accept a connection.
+    public static string Server => (Configured ?? throw new InvalidOperationException(SkipReason)) + ";Timeout=60";
 }

@@ -19,7 +19,7 @@ namespace BoldIdp.Application.Extraction;
 /// </summary>
 internal static class AmountLineReader
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
 
     private const string AmountPattern = @"\(?-?(?:[$€£₹¥]\s?-?\d[\d,]*(?:\.\d+)?|\d[\d,]*\.\d{2})\)?";
 

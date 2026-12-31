@@ -36,7 +36,7 @@ public sealed class RuleBasedApprovalApiTests : IClassFixture<WebApplicationFact
         await packages.ReplaceAsync(record, record with
         {
             Package = new BoldIdp.Domain.SchemaPackages.SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, schema,
-            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true))
+            p.Classifier, p.Documentation, p.Mappings, p.Tests, [rule], p.TestAssetFiles, new BoldIdp.Domain.SchemaPackages.ReviewSettingsDefinition(true, true, true))
         });
 
         var field = new DocumentExtractionField { Id = Guid.NewGuid(), FieldName = "AccountNumber", FieldValue = "ABC", Confidence = 0.99m, ValidationStatus = "Validated" };

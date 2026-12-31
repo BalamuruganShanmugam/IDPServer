@@ -26,7 +26,7 @@ cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 if ! docker run -d --name "$NAME" -p 127.0.0.1::8080 \
-     -e Database__Provider=InMemory -e Storage__Provider=Local \
+     -e Database__Provider=InMemory -e Database__AllowInMemory=true -e Storage__Provider=Local \
      -e Integrations__SecretEncryptionKey="$(head -c 32 /dev/urandom | base64)" "$IMAGE" >/dev/null; then
   echo "FAIL: the container did not start." >&2
   exit 1

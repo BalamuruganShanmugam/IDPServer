@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using BoldIdp.Application.Reviews.Authorization;
 
 namespace BoldIdp.Api.Services;
 
@@ -33,8 +34,12 @@ internal sealed class ViewerContextResolver : IViewerContextResolver
         // TEMPORARY: tenant claims are ignored. Remove when SDK-015 Multi-Tenant Framework is implemented.
         Guid? tenantId = _tenantProvider.GetTenantId();
 
-        var canDownload = user.IsInRole("TenantAdmin") || user.IsInRole("Reviewer");
-        var canReview = user.IsInRole("TenantAdmin") || user.IsInRole("Reviewer");
+        // Downloads: Tenant Administrators and everyone who can work reviews (Manual Review Operator, Processing Supervisor).
+        var isTenantAdmin = user.IsInRole("TenantAdmin");
+        var canDownload = isTenantAdmin || user.HasClaim(ReviewPermissions.ClaimType, ReviewPermissions.Work);
+
+        // Only for the older /documents/{id}/review-workspace address. Reviewers use /reviews, which checks permissions and schema scope.
+        var canReview = isTenantAdmin;
 
         return new ViewerContext(viewerId, tenantId, canDownload, canReview, canReview, canReview, canReview, canReview);
     }

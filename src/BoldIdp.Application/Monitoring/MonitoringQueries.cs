@@ -330,7 +330,7 @@ public sealed class MonitorQueryHandlers :
         }
 
         counts[PipelineStage.Export] = await _store.CountPendingExportsAsync(request.TenantId, cancellationToken: cancellationToken);
-        return counts.OrderBy(x => x.Key == PipelineStage.OCR ? 1 : 2 * (int)x.Key).Select(x => new PipelineStageCountDto(x.Key.ToString(), x.Value)).ToArray();
+        return counts.OrderBy(x => x.Key).Select(x => new PipelineStageCountDto(x.Key.ToString(), x.Value)).ToArray();
     }
 
     public async Task<MonitorOverviewDto> Handle(GetMonitorOverviewQuery request, CancellationToken cancellationToken)

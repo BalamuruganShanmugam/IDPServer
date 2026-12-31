@@ -11,7 +11,7 @@ namespace BoldIdp.Api.Middlewares;
 /// Review API failures as RFC 9457 application/problem+json (S-004R 2.11). Applies only to /api/v1/reviews,
 /// including 401/403 produced by authorization and 404 for unknown review routes, and to refusals of the older approve address
 /// (/api/v1/documents/{id}/review/approve), which approves through the same command.
-/// The other older write addresses (fields, save, reject) are answered here only when another user holds the review lock.
+/// The other older write addresses (fields, save, reject) only report a review refusal this way, such as a lock held by another user.
 /// </summary>
 public sealed class ReviewProblemDetailsMiddleware
 {
@@ -30,22 +30,13 @@ public sealed class ReviewProblemDetailsMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var olderApprove = IsOlderApprove(context.Request.Path);
         if (IsOlderWrite(context.Request.Path))
         {
-            try
-            {
-                await _next(context);
-            }
-            catch (ReviewDomainException ex) when (ex.Kind == ReviewFailureKind.LockNotHeld && !context.Response.HasStarted)
-            {
-                context.Response.Clear();
-                await WriteAsync(context, ReviewProblemMapper.Map(ex, context.Request.Path, CorrelationContext.Current));
-            }
-
+            await InvokeOlderWriteAsync(context);
             return;
         }
 
+        var olderApprove = IsOlderApprove(context.Request.Path);
         if (!olderApprove && !context.Request.Path.StartsWithSegments(PathPrefix, StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
@@ -93,17 +84,26 @@ public sealed class ReviewProblemDetailsMiddleware
         }
     }
 
-    private static bool IsOlderApprove(PathString path) =>
-        path.StartsWithSegments("/api/v1/documents", StringComparison.OrdinalIgnoreCase) && path.Value!.TrimEnd('/').EndsWith("/review/approve", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsOlderWrite(PathString path)
+    /// <summary>Everything except a review refusal is answered as for the other document addresses.</summary>
+    private async Task InvokeOlderWriteAsync(HttpContext context)
     {
-        if (!path.StartsWithSegments("/api/v1/documents", StringComparison.OrdinalIgnoreCase)) return false;
-        var value = path.Value!.TrimEnd('/');
-        return value.EndsWith("/review/fields", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith("/review/save", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith("/review/reject", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            await _next(context);
+        }
+        catch (ReviewDomainException ex) when (!context.Response.HasStarted)
+        {
+            context.Response.Clear();
+            await WriteAsync(context, ReviewProblemMapper.Map(ex, context.Request.Path, CorrelationContext.Current));
+        }
     }
+
+    private static bool IsOlderApprove(PathString path) => IsOlder(path, "/review/approve");
+
+    private static bool IsOlderWrite(PathString path) => IsOlder(path, "/review/fields") || IsOlder(path, "/review/save") || IsOlder(path, "/review/reject");
+
+    private static bool IsOlder(PathString path, string address) =>
+        path.StartsWithSegments("/api/v1/documents", StringComparison.OrdinalIgnoreCase) && path.Value!.TrimEnd('/').EndsWith(address, StringComparison.OrdinalIgnoreCase);
 
     private static Task WriteAsync(HttpContext context, ReviewProblemDetails problem)
     {

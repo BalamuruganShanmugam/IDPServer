@@ -53,7 +53,10 @@ public sealed class DatabaseProcessingJobRepository : IProcessingJobRepository
             return;
         }
 
+        // A worker that lost its lease can still write its older copy; the count of starts never goes down.
+        var attempts = Math.Max(entry.AttemptCount, job.AttemptCount);
         db.Entry(entry).CurrentValues.SetValues(job);
+        entry.AttemptCount = attempts;
 
         // The worker that claimed the job keeps it by updating it (the lease is renewed); a finished job is released.
         var claim = db.Entry(entry).Property<DateTime?>("ClaimedUntilUtc");

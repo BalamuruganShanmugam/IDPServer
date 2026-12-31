@@ -38,6 +38,10 @@ public interface IRematchQueue
     bool ReclaimsUnfinishedJobs => false;
 }
 
+/// <summary>A job was started the allowed number of times and never finished, so it is not started again.</summary>
+public sealed class ProcessingAttemptsExceededException(int attempts) : Exception(
+    $"Processing was started {attempts} time(s) and never finished, because the server stopped or crashed each time. It is not started again automatically. Check the file, then reprocess the document.");
+
 /// <summary>
 /// Rebuilds the extractor's fields from a saved extraction's raw output, as they were before schema matching, without OCR or the extractor.
 /// Returns null when that is not possible (no raw output, or the saved result was a fallback); the document is then processed in full.
@@ -59,6 +63,14 @@ public sealed class ProcessingOptions
     public int Workers { get; set; }
 
     public const int MaxWorkers = 16;
+
+    /// <summary>
+    /// How many times one job may be started before its document is marked Failed. More than one start happens only when a run did not
+    /// finish, because the server crashed or was stopped. Values below 1 count as 1.
+    /// </summary>
+    public int MaxAttempts { get; set; } = DefaultMaxAttempts;
+
+    public const int DefaultMaxAttempts = 3;
 
     public static int Resolve(int configured, int processorCount) =>
         configured > 0 ? Math.Min(configured, MaxWorkers) : Math.Clamp(processorCount / 2, 1, 4);

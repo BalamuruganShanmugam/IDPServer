@@ -32,6 +32,27 @@ node('FileFormat')
                 }
             }
 
+            if(currentBuild.result != 'FAILURE')
+            {
+                stage 'Test'
+                try
+                {
+                    if(!env.BOLDIDP_TEST_POSTGRES)
+                    {
+                        echo 'WARNING: BOLDIDP_TEST_POSTGRES is not set, so the PostgreSQL tests are skipped.'
+                    }
+                    gitlabCommitStatus("Test")
+                    {
+                        bat 'dotnet test BoldIdp.Server.sln --configuration Release --nologo'
+                    }
+                }
+                catch(Exception e)
+                {
+                    echo "Tests failed: " + e.toString()
+                    currentBuild.result = 'FAILURE'
+                }
+            }
+
             stage 'Delete Workspace'
             try
             {

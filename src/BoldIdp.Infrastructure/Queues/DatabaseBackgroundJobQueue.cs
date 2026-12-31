@@ -41,6 +41,9 @@ public sealed class DatabaseBackgroundJobQueue : IBackgroundJobQueue
 
     public bool ReclaimsUnfinishedJobs => true;
 
+    /// <summary>Missing migrations need a DBA or a configuration change; waiting does not help.</summary>
+    public bool IsPermanentFailure(Exception exception) => exception is DatabaseSchemaException;
+
     /// <summary>The job row is already stored as Queued by the caller; this only wakes a worker in this process so it does not wait for the next poll.</summary>
     public Task QueueAsync(Guid jobId, CancellationToken cancellationToken = default)
     {

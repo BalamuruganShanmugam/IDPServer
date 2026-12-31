@@ -1,5 +1,8 @@
 using BoldIdp.Application.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace BoldIdp.Infrastructure.Identity;
 
@@ -14,7 +17,11 @@ public static class IdentityInfrastructureRegistration
         services.AddSingleton<ISecureTokenService, SecureTokenService>();
         services.AddSingleton<InMemoryInvitationOutbox>();
         services.AddOptions<EmailSettings>().BindConfiguration(EmailSettings.SectionName);
-        services.AddSingleton<IInvitationEmailSender, SmtpInvitationEmailSender>();
+        services.AddSingleton<IInvitationEmailSender>(sp => new SmtpInvitationEmailSender(
+            sp.GetRequiredService<InMemoryInvitationOutbox>(),
+            sp.GetRequiredService<IOptionsMonitor<EmailSettings>>(),
+            sp.GetRequiredService<ILogger<SmtpInvitationEmailSender>>(),
+            logLinks: sp.GetService<IHostEnvironment>()?.IsDevelopment() == true));
         services.AddSingleton<IAdminAuditEventRepository, InMemoryAdminAuditEventRepository>();
         return services;
     }

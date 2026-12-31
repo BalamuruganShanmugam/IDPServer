@@ -11,6 +11,7 @@ public sealed class EncryptionKeyStartupTests
         new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseEnvironment(environment);
+            b.UseSetting("Database:AllowInMemory", "true");
             b.UseSetting("Audit:Integrity:ActiveKeyId", "test");
             b.UseSetting("Audit:Integrity:Keys:test", Key(1));
             b.UseSetting("Integrations:SecretEncryptionKey", key);
@@ -37,6 +38,7 @@ public sealed class EncryptionKeyStartupTests
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseEnvironment("Production");
+            b.UseSetting("Database:AllowInMemory", "true");
             b.UseSetting("Integrations:SecretEncryptionKey", Key(40));
         });
 

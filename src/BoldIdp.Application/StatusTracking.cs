@@ -7,7 +7,10 @@ using MediatR;
 
 namespace BoldIdp.Application.StatusTracking;
 
-public sealed record GetDocumentStatusTrackingQuery(Guid DocumentId) : IRequest<DocumentStatusDto?>;
+public sealed record GetDocumentStatusTrackingQuery(Guid DocumentId) : IRequest<DocumentStatusDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
 public sealed record GetProcessingJobProgressQuery(Guid JobId) : IRequest<ProcessingJobProgressDto?>;
 
@@ -80,11 +83,17 @@ public sealed class GetProcessingJobProgressQueryHandler : IRequestHandler<GetPr
 {
     private readonly IProcessingJobRepository _processingJobRepository;
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Domain.IDocumentRepository? _contexts;
+    private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
     public GetProcessingJobProgressQueryHandler(
         IProcessingJobRepository processingJobRepository,
-        IDocumentRepository documentRepository)
+        IDocumentRepository documentRepository,
+        BoldIdp.Domain.IDocumentRepository? contexts = null,
+        BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
+        _contexts = contexts;
+        _scope = scope;
         _processingJobRepository = processingJobRepository;
         _documentRepository = documentRepository;
     }
@@ -99,6 +108,13 @@ public sealed class GetProcessingJobProgressQueryHandler : IRequestHandler<GetPr
 
         var document = await _documentRepository.GetAsync(job.DocumentId, cancellationToken);
         if (document is null)
+        {
+            return null;
+        }
+
+        // A job is addressed by its own id, so its document's schema is checked here instead of by the scope behavior (D-06).
+        if (_contexts is not null && await _contexts.GetByIdAsync(job.DocumentId, cancellationToken) is { } context
+            && !BoldIdp.Application.Documents.DocumentScope.Covers(await BoldIdp.Application.Documents.DocumentScope.ForCallerAsync(_scope, cancellationToken), context))
         {
             return null;
         }

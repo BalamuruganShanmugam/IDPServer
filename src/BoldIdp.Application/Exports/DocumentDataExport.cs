@@ -25,10 +25,12 @@ public sealed class DocumentDataExport
     private readonly IExportMappingResolver _schemas;
     private readonly IExtractionStorageService _extractions;
     private readonly BoldIdp.Application.SchemaPackages.IPackageVersionStore? _versions;
+    private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
     public DocumentDataExport(IReviewRepository reviews, BoldIdp.Domain.IDocumentRepository documents, IExportMappingResolver schemas, IExtractionStorageService extractions,
-        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null)
+        BoldIdp.Application.SchemaPackages.IPackageVersionStore? versions = null, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
+        _scope = scope;
         _versions = versions;
         _reviews = reviews;
         _documents = documents;
@@ -36,11 +38,11 @@ public sealed class DocumentDataExport
         _extractions = extractions;
     }
 
-    /// <summary>Null when the document is unknown or has no data yet.</summary>
+    /// <summary>Null when the document is unknown, is outside the caller's schemas or has no data yet.</summary>
     public async Task<DocumentExportFile?> ExportAsync(Guid tenantId, Guid documentId, string format, CancellationToken ct)
     {
         var document = await _documents.GetByIdAsync(documentId, ct);
-        if (document is null) return null;
+        if (document is null || !BoldIdp.Application.Documents.DocumentScope.Covers(await BoldIdp.Application.Documents.DocumentScope.ForCallerAsync(_scope, ct), document)) return null;
 
         var reviews = await _reviews.GetByDocumentIdAsync(tenantId, documentId, ct);
         var approved = reviews.Where(r => r.ReviewStatus == BoldIdp.Domain.Reviews.ReviewStatus.Approved && r.ApprovedData is not null).OrderByDescending(r => r.CompletedAt).FirstOrDefault();

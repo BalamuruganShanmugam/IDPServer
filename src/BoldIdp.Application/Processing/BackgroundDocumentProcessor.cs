@@ -57,6 +57,10 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
     private readonly IRematchQueue? _rematchQueue;
     private readonly IServiceScopeFactory? _scopeFactory;
     private readonly int _workers;
+    private readonly int _maxAttempts;
+
+    // Pause after the queue could not be read, so an outage does not become a busy loop.
+    private static readonly TimeSpan QueueRetryDelay = TimeSpan.FromSeconds(2);
 
     // Jobs running in this process. With several workers the same job id can be dequeued twice at once (startup recovery re-queues
     // jobs that are also still waiting in the queue); the second copy is skipped instead of processing the document twice.
@@ -158,6 +162,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         IServiceScopeFactory? scopeFactory = null)
     {
         _workers = ProcessingOptions.Resolve(options?.Value.Workers ?? 1, Environment.ProcessorCount);
+        _maxAttempts = Math.Max(1, options?.Value.MaxAttempts ?? ProcessingOptions.DefaultMaxAttempts);
         _replay = replay;
         _rematchQueue = rematchQueue;
         _smartFallback = smartFallback;
@@ -217,6 +222,41 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Counts this start of the job, before any work, so a file that takes the server down is counted as well. Once the allowed number of
+    /// starts is used up, the job and its document are marked Failed and false is returned.
+    /// </summary>
+    private async Task<bool> TryBeginAttemptAsync(DocumentProcessingJob job, CancellationToken cancellationToken)
+    {
+        if (job.AttemptCount < _maxAttempts)
+        {
+            job.AttemptCount++;
+            await _processingJobRepository.UpdateAsync(job, cancellationToken);
+            return true;
+        }
+
+        // The job is ended first: whatever happens while the document is loaded, the queue never hands this job out again.
+        _logger.LogError("Processing job {JobId} for DocumentId={DocumentId} was started {Attempts} time(s) and never finished; it is marked Failed.", job.JobId, job.DocumentId, job.AttemptCount);
+        job.Status = DocumentStatusFailed;
+        job.CurrentStage = StageFailed;
+        job.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await _processingJobRepository.UpdateAsync(job, cancellationToken);
+
+        var document = await _documentRepository.GetAsync(job.DocumentId, cancellationToken);
+        if (document is null)
+        {
+            return false;
+        }
+
+        var legacyDocument = await ResolveLegacyDocumentAsync(document, cancellationToken);
+        if (legacyDocument.Status != DocumentStatus.Archived)
+        {
+            await MarkFailedAsync(document, job, legacyDocument, new ProcessingAttemptsExceededException(job.AttemptCount), cancellationToken);
+        }
+
+        return false;
+    }
+
     public async Task ProcessJobCoreAsync(Guid jobId, CancellationToken cancellationToken = default)
     {
         var job = await _processingJobRepository.GetAsync(jobId, cancellationToken);
@@ -229,6 +269,11 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         if (string.Equals(job.Status, DocumentStatusCompleted, StringComparison.OrdinalIgnoreCase) || string.Equals(job.Status, DocumentStatusFailed, StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogInformation("Processing job {JobId} is already {Status}; skipped.", jobId, job.Status);
+            return;
+        }
+
+        if (!await TryBeginAttemptAsync(job, cancellationToken))
+        {
             return;
         }
 
@@ -306,6 +351,13 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (Exception ex) when (!_backgroundJobQueue.IsPermanentFailure(ex))
+            {
+                // For example a database outage that outlasts EF Core's own retries. Without this the loop ended and never came back.
+                _logger.LogError(ex, "Reading the processing queue failed; retrying.");
+                await Task.Delay(QueueRetryDelay, stoppingToken).ContinueWith(_ => { }, TaskScheduler.Default);
+                continue;
             }
 
             await ProcessJobSafelyAsync(jobId, stoppingToken);
@@ -431,6 +483,11 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
         if (string.Equals(job.Status, DocumentStatusCompleted, StringComparison.OrdinalIgnoreCase) || string.Equals(job.Status, DocumentStatusFailed, StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogInformation("Re-match job {JobId} is already {Status}; skipped.", jobId, job.Status);
+            return;
+        }
+
+        if (!await TryBeginAttemptAsync(job, cancellationToken))
+        {
             return;
         }
 
@@ -636,6 +693,7 @@ public sealed class BackgroundDocumentProcessor : BackgroundService
             var matchFields = extracted.DetailedFields.ToList();
             BoldIdp.Application.Extraction.SchemaFieldMatcher.PlaceTableRows(matchFields, package.Schema);
             var ambiguous = BoldIdp.Application.Extraction.SchemaFieldMatcher.Apply(matchFields, package.Schema);
+            BoldIdp.Application.Extraction.SchemaFieldMatcher.JoinNameParts(matchFields, package.Schema);
             extracted.DetailedFields = matchFields;
             if (ambiguous.Count > 0)
                 _logger.LogInformation("Schema matching left {Count} ambiguous label(s) unmatched for DocumentId={DocumentId}: {Labels}",

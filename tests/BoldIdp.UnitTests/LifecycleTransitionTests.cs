@@ -148,6 +148,25 @@ public sealed class LifecycleTransitionTests
         Assert.Equal(DocumentStatus.Archived, doc.Status);
     }
 
+    [Theory]
+    [InlineData(DocumentStatus.ReviewRequired)]
+    [InlineData(DocumentStatus.Rejected)]
+    [InlineData(DocumentStatus.Failed)]
+    public async Task Reading_The_Ocr_Text_Never_Changes_The_Document(DocumentStatus status)
+    {
+        var doc = Ready(status);
+        doc.CurrentStage = ProcessingStage.ExtractionCompleted;
+        var handler = new GetDocumentOcrQueryHandler(new Repo(doc));
+        var history = doc.AuditTrail.Count;
+
+        Assert.False((await handler.Handle(new GetDocumentOcrQuery(doc.Id, doc.TenantId), default)).Succeeded);
+        doc.OcrResult = new OcrResult(doc.Id, "Test", "Total 10.00", 0.9m);
+        var read = await handler.Handle(new GetDocumentOcrQuery(doc.Id, doc.TenantId), default);
+
+        Assert.Equal("Total 10.00", read.Data!.RawText);
+        Assert.Equal((status, ProcessingStage.ExtractionCompleted, history), (doc.Status, doc.CurrentStage, doc.AuditTrail.Count));
+    }
+
     [Fact]
     public async Task Review_Status_And_Stage_Changes_Never_Modify_Document_Status()
     {

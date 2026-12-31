@@ -74,7 +74,7 @@ public sealed class SchemaPackage : IEquatable<SchemaPackage>
     public IReadOnlyList<ValidationRuleDefinition> ValidationRules => _validationRules.AsReadOnly();
     public IReadOnlyList<TestAssetFileDefinition> TestAssetFiles => _testAssetFiles.AsReadOnly();
 
-    /// <summary>Review behaviour tied to the validation rules; all flags false for packages that never set it.</summary>
+    /// <summary>Manual-review behaviour tied to the validation rules; all flags false for packages that never set it.</summary>
     public ReviewSettingsDefinition ReviewSettings { get; }
 
     /// <summary>The same package with a different schema (for example the same fields with permanent ids filled in).</summary>

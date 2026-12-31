@@ -54,9 +54,15 @@ public sealed class EmailIntakeHostedService : BackgroundService
             {
                 await _runs.WaitForRequestAsync(tick, stoppingToken);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (Exception ex)
+            {
+                // For example a database outage that outlasts EF Core's own retries. An exception that leaves this method stops the whole server.
+                _logger.LogError(ex, "Waiting for an email import request failed; retrying.");
+                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken).ContinueWith(_ => { }, TaskScheduler.Default);
             }
         }
     }

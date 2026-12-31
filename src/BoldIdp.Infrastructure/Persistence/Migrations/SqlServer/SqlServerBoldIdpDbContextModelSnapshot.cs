@@ -1250,6 +1250,10 @@ namespace BoldIdp.Infrastructure.Persistence.Migrations.SqlServer
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("id");
 
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("int")
+                        .HasColumnName("attempt_count");
+
                     b.Property<Guid?>("ClaimedBy")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("claimed_by");

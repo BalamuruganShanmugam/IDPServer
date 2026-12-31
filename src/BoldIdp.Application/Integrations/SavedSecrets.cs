@@ -14,6 +14,12 @@ public static partial class SavedSecrets
 {
     public const string EnterAgain = "The address or user name changed. Enter the saved password, key or token again.";
 
+    /// <summary>Shown when a saved secret was encrypted with another key than the one the server uses now.</summary>
+    public const string Unreadable = "The saved password, key or token cannot be read with the current encryption key. Enter it again.";
+
+    /// <summary>Marks a value that is encrypted in the database.</summary>
+    private const string EncryptedPrefix = "enc:v1:";
+
     private const string Mask = "***";
     private const string Headers = "headers";
     private const string BasicPassword = "basicPass";
@@ -71,6 +77,104 @@ public static partial class SavedSecrets
         }
 
         return (changed ? target.ToJsonString() : incoming, null);
+    }
+
+    /// <summary>
+    /// The configuration as it is written to the database: every secret that <see cref="Hide(string?)"/> would blank is encrypted, all other
+    /// settings stay readable. A value that is encrypted already is kept, so this can run again on the same configuration.
+    /// </summary>
+    public static string Encrypt(string configurationJson, Func<string, string> protect)
+    {
+        if (string.IsNullOrWhiteSpace(configurationJson) || IsEncrypted(configurationJson)) return configurationJson;
+        // A value that cannot be read cannot be checked for secrets, so all of it is encrypted.
+        if (Parse(configurationJson) is not { } root) return EncryptedPrefix + protect(configurationJson);
+        return Encrypt(root, value => EncryptedPrefix + protect(value.ToJsonString())) ? root.ToJsonString() : configurationJson;
+    }
+
+    /// <summary>
+    /// The configuration with its secrets decrypted. A secret that cannot be decrypted (another key) stays encrypted: it works again when
+    /// the right key is back, and until then <see cref="IsEncrypted"/> keeps it from being sent as if it were the password.
+    /// </summary>
+    public static string Decrypt(string configurationJson, Func<string, string> unprotect)
+    {
+        if (string.IsNullOrWhiteSpace(configurationJson) || !configurationJson.Contains(EncryptedPrefix, StringComparison.Ordinal)) return configurationJson;
+        if (IsEncrypted(configurationJson)) return Open(configurationJson) ?? configurationJson;
+        return Parse(configurationJson) is { } root && Decrypt(root) ? root.ToJsonString() : configurationJson;
+
+        bool Decrypt(JsonNode node)
+        {
+            var changed = false;
+            foreach (var (name, value) in Children(node).ToList())
+            {
+                if (value is null || IsMapping(name)) continue;
+                if (IsHeaders(name) && value is JsonValue && HeaderValues(value) is { } headers)
+                {
+                    if (!Decrypt(headers)) continue;
+                    node.AsObject()[name] = headers.ToJsonString();
+                }
+                else if (value is JsonValue)
+                {
+                    if (node is not JsonObject obj || !IsEncrypted(Text(value)) || Open(Text(value)!) is not { } plain) continue;
+                    obj[name] = JsonNode.Parse(plain);
+                }
+                else if (!Decrypt(value)) continue;
+
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        string? Open(string value)
+        {
+            try
+            {
+                return unprotect(value[EncryptedPrefix.Length..]);
+            }
+            catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>Whether a value read from a configuration is still encrypted, because it could not be decrypted.</summary>
+    public static bool IsEncrypted(string? value) => value?.StartsWith(EncryptedPrefix, StringComparison.Ordinal) == true;
+
+    private static bool Encrypt(JsonNode node, Func<JsonNode, string> protect)
+    {
+        if (node is JsonArray array) return array.Aggregate(false, (changed, item) => (item is not null && Encrypt(item, protect)) | changed);
+        if (node is not JsonObject obj) return false;
+        var changed = false;
+        foreach (var (name, value) in obj.ToList())
+        {
+            if (value is null || IsMapping(name)) continue;
+            if (IsHeaders(name) && HeaderValues(value) is { } headers)
+            {
+                var found = false;
+                foreach (var (header, headerValue) in headers.ToList())
+                {
+                    if (!IsStoredSecret(headerValue) || IsEncrypted(Text(headerValue))) continue;
+                    headers[header] = protect(headerValue!);
+                    found = true;
+                }
+
+                if (found && value is JsonValue) obj[name] = headers.ToJsonString();
+                changed |= found;
+            }
+            else if (value is JsonValue)
+            {
+                if (IsEncrypted(Text(value)) || !IsStoredSecret(value) || !(IsSecretName(name) || IsPrivateKey(value) || MaskUrl(value) is not null)) continue;
+                obj[name] = protect(value);
+                changed = true;
+            }
+            else
+            {
+                changed |= Encrypt(value, protect);
+            }
+        }
+
+        return changed;
     }
 
     private static void Hide(JsonNode node, string path, List<string> saved)

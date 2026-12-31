@@ -36,6 +36,19 @@ public sealed class DocumentExportStatuses
         return (await _jobs.StatesAsync(null, cancellationToken)).GroupBy(state => state.DocumentId).ToDictionary(group => group.Key, group => Combine(group, paused));
     }
 
+    /// <summary>The documents of one page; those without an export are left out.</summary>
+    public async Task<IReadOnlyDictionary<Guid, DocumentExportDto>> ForManyAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken cancellationToken = default)
+    {
+        var paused = await PausedAsync(cancellationToken);
+        var result = new Dictionary<Guid, DocumentExportDto>();
+        foreach (var id in documentIds.Distinct())
+        {
+            if (await _jobs.StatesAsync(id, cancellationToken) is { Count: > 0 } states) result[id] = Combine(states, paused);
+        }
+
+        return result;
+    }
+
     public static readonly DocumentExportDto None = new() { Status = ExportQueryService.NotExported };
 
     private async Task<IReadOnlyDictionary<string, bool>> PausedAsync(CancellationToken cancellationToken) =>

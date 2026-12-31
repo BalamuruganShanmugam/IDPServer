@@ -12,13 +12,17 @@ namespace BoldIdp.Application.Extraction;
 /// The rows stop at the first line that is not such a row, or at a footer line (subtotal, tax, total, ...). The header is split into exactly as
 /// many column labels as the rows have values; two-word headers such as "Unit Price" or "Item Code" are kept together. Pure.
 /// </para>
+/// <para>
+/// Receipts also print items without a header, with the quantity marked by an x: "Burger x2 25.00" or "2 x Flat white 7.60". Two or more such
+/// lines in a row are a table of Description, Quantity and Amount. The amount is the one printed; whether it is per piece is not decided here.
+/// </para>
 /// </summary>
 internal static class TextTableReader
 {
     /// <summary>One table: its column labels, and its rows (one value per label, in label order) with the index of the line each row came from.</summary>
     public sealed record TextTable(IReadOnlyList<string> Columns, IReadOnlyList<(int Line, IReadOnlyList<string> Cells)> Rows);
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
 
     private static readonly Regex Numeric = new(
         @"^\(?[-+]?(?:[$€£₹¥]|USD|EUR|GBP|INR)?\s?[-+]?\d[\d,]*(?:\.\d+)?%?\)?$",
@@ -28,6 +32,14 @@ internal static class TextTableReader
     private static readonly Regex UnitWord = new(@"^[a-z]{1,4}\.?$", RegexOptions.CultureInvariant, Timeout);
 
     private static readonly Regex ItemNumber = new(@"^\d{1,4}$", RegexOptions.CultureInvariant, Timeout);
+
+    private const string PrintedAmount = @"(?<amount>[$€£₹¥]?\s?\d[\d,]*\.\d{2})";
+
+    private static readonly Regex ItemThenQuantity = new(@"^(?<item>\p{L}.*?[^\d\s])\s+[xX×]\s?(?<quantity>\d{1,3})\s+" + PrintedAmount + "$", RegexOptions.CultureInvariant, Timeout);
+
+    private static readonly Regex QuantityThenItem = new(@"^(?<quantity>\d{1,3})\s?[xX×]\s+(?<item>\p{L}.*?\S)\s+" + PrintedAmount + "$", RegexOptions.CultureInvariant, Timeout);
+
+    private static readonly string[] QuantityColumns = ["Description", "Quantity", "Amount"];
 
     private static readonly Regex HeaderWord = new(@"^[\p{L}][\p{L}.#/&()%-]*$|^#$", RegexOptions.CultureInvariant, Timeout);
 
@@ -53,7 +65,13 @@ internal static class TextTableReader
         {
             if (!IsHeader(lines[i]))
             {
-                i++;
+                var marked = lines.Skip(i).Select(ParseQuantityLine).TakeWhile(cells => cells is not null).Select((cells, offset) => (Line: i + offset, Cells: cells!)).ToList();
+                if (marked.Count >= 2)
+                {
+                    tables.Add(new TextTable(QuantityColumns, marked));
+                }
+
+                i += Math.Max(marked.Count, 1);
                 continue;
             }
 
@@ -108,6 +126,16 @@ internal static class TextTableReader
         }
 
         return tables;
+    }
+
+    /// <summary>"Burger x2 25.00" or "2 x Flat white 7.60": the item, its quantity and the amount; null for any other line.</summary>
+    private static IReadOnlyList<string>? ParseQuantityLine(string line)
+    {
+        var text = line.Trim();
+        if (text.Contains(':') || LayoutTableReader.FooterLabel.IsMatch(text)) return null;
+        var match = ItemThenQuantity.Match(text);
+        if (!match.Success) match = QuantityThenItem.Match(text);
+        return match.Success ? [match.Groups["item"].Value, match.Groups["quantity"].Value, match.Groups["amount"].Value] : null;
     }
 
     private static TextTable? Build(string headerLine, List<(int Line, string Lead, List<string> Numbers)> rows)

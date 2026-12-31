@@ -59,7 +59,10 @@ Client document flow
 
 ## Platform summary
 
-The server is designed as a cloud-native, multi-tenant backend architecture with explicit service boundaries for identity, tenancy, processing orchestration, workflow state, integrations, reporting, and future AI-ready extension points.
+The server is designed as a cloud-native backend with explicit service boundaries for identity, tenancy, processing orchestration, workflow state, integrations, reporting, and future AI-ready extension points.
+
+Each customer has a separate installation. Several customers sharing one installation is not part of the initial release, so nothing
+separates the data of two customers inside one installation.
 
 ## Core responsibilities
 
@@ -123,7 +126,7 @@ bold-idp-server
 
 ### Security
 
-- multi-tenant isolation
+- one installation per customer: each has its own server, web app, database and document storage
 - RBAC enforcement
 - API authorization
 - audit logging

@@ -30,11 +30,11 @@ Not fixed in the pilot; planned for the full release. "T" numbers are rows of th
 - A damaged file from a watched folder is moved to "Processed", not to a failed folder.
 
 ## For the administrator
-- **Automatic approval:** a document that meets the conditions is approved without a person, also on an upgraded server: see "Automatic approval"
-  in `DEPLOYMENT.md`.
-- **Passwords, keys and tokens typed into a destination** (SFTP, REST, database) **are stored unencrypted** in the database. So are those of
-  sources created through `/integrations/sources`; the SFTP, Email and REST API source pages encrypt theirs. Anyone who can read the database or a
-  backup of it can read them, so restrict access to both. An Environment Variable chosen in the destination is stored encrypted.
+- **Automatic approval:** stays off while "Require manual review" is on, which is the start value. After an upgrade, run
+  `Set-ManualReview.ps1 -CheckOnly`: see "Automatic approval" in `DEPLOYMENT.md`.
+- **Backups made before this release can still hold unencrypted passwords** of destinations and of sources created through
+  `/integrations/sources`. Restrict access to these backups, and delete them when they are no longer needed.
+- **One installation per customer:** two customers must not share an installation, because nothing separates their data there.
 - **Google Fonts:** the web app loads fonts from fonts.googleapis.com. If the network drops these requests silently, the first page takes about
   25 seconds. Allow the address, or make the firewall reject it instead of dropping it.
 - **AI:** keep it off in the pilot. If settings were saved for OpenRouter or Custom before, the provider box is empty: choose a provider and enter the key again.
@@ -58,5 +58,5 @@ Accepted for the pilot: the 10-minute wait after a server stop. Still to be deci
 | 14 | Restore the tests for AI retries, timeouts and cancelling that were removed with the old AI client? | Yes, before AI is turned on |
 
 ## Not tested
-JPG files (T038), scanned PDFs (T040), receiving from a real mailbox (T092), AI with a real provider (T118), and separation between two
-organisations (T124).
+JPG files (T038), scanned PDFs (T040), receiving from a real mailbox (T092), and AI with a real provider (T118).
+Separation between two organisations (T124) is not part of this release: each customer has an own installation.

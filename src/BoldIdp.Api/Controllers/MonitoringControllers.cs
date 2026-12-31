@@ -112,7 +112,7 @@ public sealed class MonitorController : MonitoringControllerBase
     {
     }
 
-    /// <summary>Documents in each stage right now: Ingest, Classify, Extract, Validate, Review, Export. Any signed-in user: Home shows it to every role.</summary>
+    /// <summary>Documents in each stage right now: Ingest, OCR, Classify, Extract, Validate, Review, Export. Any signed-in user: Home shows it to every role.</summary>
     [HttpGet("pipeline")]
     [ProducesResponseType(typeof(IReadOnlyList<PipelineStageCountDto>), StatusCodes.Status200OK)]
     public Task<ActionResult> Pipeline(CancellationToken cancellationToken) =>

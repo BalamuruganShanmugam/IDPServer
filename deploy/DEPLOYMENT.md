@@ -9,6 +9,10 @@ docker build -t boldidp-api .
 All settings come from environment variables. Use `__` in place of `:` (`Database:Provider` becomes `Database__Provider`).
 The image ships `appsettings.json` defaults; `appsettings.Development.json` is not included.
 
+## One installation per customer
+Every customer gets an own installation: server, web app, database and document storage. Never connect two customers to the same installation or
+database: nothing separates their data there. Several customers on one installation is not part of the initial release (decided 30 December 2026).
+
 ## Build the images for a client (internal)
 Clients get finished images, never the source. Their installation guide is the user guide page "Deploy on an Azure Linux VM"
 (`bold-idp-docs`, `admin-guide/deployment/azure-linux-vm.md`). It expects exactly these image and file names.
@@ -34,7 +38,8 @@ Send the client: both `.tar` files, the version number and the Syncfusion licenc
 ## Database
 | Variable | Notes |
 |---|---|
-| `Database__Provider` | `InMemory` (default, data lost on restart), `SqlServer` or `PostgreSql` |
+| `Database__Provider` | **Required.** `SqlServer` or `PostgreSql`. The API does not start without it, because the default `InMemory` loses all data on restart. |
+| `Database__AllowInMemory` | `true` lets the API start with `InMemory`, for a short test only. |
 | `Database__ConnectionString` | Required for `SqlServer` and `PostgreSql` |
 
 ## Storage
@@ -49,14 +54,16 @@ Send the client: both `.tar` files, the version number and the Syncfusion licenc
 |---|---|
 | `Integrations__SecretEncryptionKey` | **Required.** 32-byte key, base64 (`openssl rand -base64 32`). The API does not start without it (only in `Development` a fixed key is used). Back it up: if it changes or is lost, every secret it encrypts must be entered again, and audit entries signed with the key derived from it (see "Licence and audit key") no longer verify. |
 
-It encrypts Environment Variables and the AI API key.
+It encrypts Environment Variables, the AI API key, and the passwords, keys and tokens typed into a **destination** or into a **source** created through `/integrations/sources`.
+
+Destinations and sources saved by an earlier version in plain text are encrypted at the first start of this version. Afterwards:
+- An older version cannot use these passwords any more. Back up the database before the upgrade; that is also the way back.
+- Database backups made before the upgrade still contain the passwords in plain text. Delete them when they are no longer needed, or change the passwords.
+- With several servers, stop the old ones before starting the new version.
+- If the key changes, connections of these destinations and sources fail until the old key is back or the password is entered again.
 
 The passwords and keys of SFTP sources, mailbox tokens, IMAP passwords and API source signing secrets are encrypted with a **separate key ring**: files
 in the folder `ApiIntake__DataProtectionKeysPath` (see "Document sources"). Backing up only `Integrations__SecretEncryptionKey` does not save these.
-
-Neither key encrypts a password, key or token typed into a **destination**, or into a source created through `/integrations/sources`: these are
-stored in plain text in the database. Restrict access to the database and to its backups. To keep such a secret encrypted, save it as an
-Environment Variable and choose that variable in the destination.
 
 AI settings (provider, model, API key) are set only in the app, under Admin > AI. There are no environment variables for them.
 
@@ -90,7 +97,7 @@ A new installation has no other way to sign in, so set all three for the first s
 | Variable | Notes |
 |---|---|
 | `App__PublicUrl` | The address people use to open Bold IDP, for example `https://idp.company.com`. Used for invitation and password-reset links, for Microsoft or Google mailbox sign-in and for the addresses shown for API sources. The server starts without it and logs a warning, but those links then point to `http://localhost:5173` and mailbox sign-in is refused. **Set it.** |
-| `Email__Host`, `Email__Port` (587) | SMTP server for invitation and password-reset emails. The connection always uses TLS (STARTTLS); port 465 is not supported. If `Email__Host` or `Email__Username` is empty, no email is sent and the links are written to the log. |
+| `Email__Host`, `Email__Port` (587) | SMTP server for invitation and password-reset emails. The connection always uses TLS (STARTTLS); port 465 is not supported. If `Email__Host` or `Email__Username` is empty, no email is sent: a Tenant Administrator copies the link in Admin > Users (Copy Invite Link, Copy Reset Link). Links are written to the log only in Development. |
 | `Email__Username`, `Email__Password` | Sign-in to the mail server. The user name must be an email address: emails are also **sent from it**. Gmail and Microsoft 365 need an app password. Leave the password empty for an internal server without sign-in. |
 
 ## Cross-origin access
@@ -129,6 +136,7 @@ the redirect address. The web app must forward `/api` to the server, as its imag
 | Variable | Notes |
 |---|---|
 | `Processing__Workers` | Documents processed at the same time, up to 16. `0` (default) uses half the CPU cores, between 1 and 4. |
+| `Processing__MaxAttempts` | How often one document may be started when the server crashes or stops before it is finished. `3` (default). After that the document is marked Failed and can be reprocessed by hand. |
 
 ## Example
 ```bash
@@ -152,11 +160,18 @@ Health endpoints: `/health/live`, `/health/ready`, `/health/details`.
 
 ## Automatic approval
 A document is approved without a person when its required fields have values, their confidence reaches the threshold (85 unless the field sets
-another), no Error rule fails, its schema was chosen with certainty, and AI filled in no value. Every other document goes to review.
+another), no Error rule fails, its schema was chosen with certainty, AI filled in no value, and its schema does not have "Require manual review" on.
+Every other document goes to review. Approved documents are exported to the active destinations.
 
-There is no setting that sends every document to review. **A server upgraded from an earlier version, where "Require manual review" was on, starts
-to approve such documents automatically**, and approved documents are exported to the active destinations. To keep a person involved, raise the
-confidence threshold of the required fields.
+"Require manual review" is on for the built-in schemas of a new installation and for every new, imported, duplicated or reset schema. A schema
+that is already stored keeps its setting. A schema saved by a version without this setting counts as **off**, so check once after an upgrade:
+
+```powershell
+.\deploy\Set-ManualReview.ps1 -Server https://<server name> -CheckOnly   # only lists
+.\deploy\Set-ManualReview.ps1 -Server https://<server name>              # turns it on where it is off
+```
+
+For a pilot, the check must report 0 schemas without manual review.
 
 ## Backup and restore
 Back up these together, with the API stopped (or from snapshots taken at the same moment):
@@ -164,8 +179,9 @@ Back up these together, with the API stopped (or from snapshots taken at the sam
 - the database (it also holds the SFTP and Email sources and the mailbox sign-ins);
 - the document files (`Storage__RootPath`, or the bucket or container);
 - the keys: `Integrations__SecretEncryptionKey`, `Audit__Integrity__Keys__*` when they are set, and the folder in `ApiIntake__DataProtectionKeysPath`.
-  Keep them apart from the database backup: together they reveal every saved secret. Destination passwords can be read from the database backup
-  alone, so protect it like a password.
+  Keep them apart from the database backup: together they reveal every saved secret. Passwords typed into a source created through
+  `/integrations/sources` can be read from the database backup alone, and so can destination passwords in a backup made before they were
+  encrypted, so protect it like a password.
 
 PostgreSQL:
 

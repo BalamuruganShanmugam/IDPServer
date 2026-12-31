@@ -23,15 +23,15 @@
     <!-- S-009F SFTP sources. SSH.NET is MIT licensed; reads OpenSSH, PEM, PKCS#8 and PuTTY keys. One version only: 2025.1.0 has known
          vulnerabilities (GHSA-mggc-4xg6-vcxf, GHSA-q939-rpr3-3284). Microsoft.Extensions.Configuration/Options come from Microsoft.AspNetCore.App. -->
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
-    <PackageReference Include="Syncfusion.Pdf.Imaging.Net.Core" Version="35.1.43" />
+    <PackageReference Include="Syncfusion.Pdf.Imaging.Net.Core" Version="36.1.28" />
     <PackageReference Include="Syncfusion.AI.Core" Version="36.1.29" />
     <PackageReference Include="Syncfusion.AI.Governance" Version="36.1.29" />
     <PackageReference Include="Syncfusion.AI.Providers" Version="36.1.29" />
-    <PackageReference Include="Syncfusion.Pdf.Net.Core" Version="35.1.43" />
-    <PackageReference Include="Syncfusion.PDF.OCR.Net.Core" Version="35.1.43" />
-    <PackageReference Include="Syncfusion.SmartDataExtractor.Net.Core" Version="35.1.43" />
-    <!-- Syncfusion 35.1.43 depends on SkiaSharp 4.150.1 but ships no Linux native library; without it extraction fails in Linux containers. Keep this version equal to SkiaSharp's. -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.150.1" />
+    <PackageReference Include="Syncfusion.Pdf.Net.Core" Version="36.1.28" />
+    <PackageReference Include="Syncfusion.PDF.OCR.Net.Core" Version="36.1.28" />
+    <PackageReference Include="Syncfusion.SmartDataExtractor.Net.Core" Version="36.1.28" />
+    <!-- Syncfusion 36.1.28 depends on SkiaSharp 4.157.0 but ships no Linux native library; without it extraction fails in Linux containers. Keep this version equal to SkiaSharp's. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
     <!-- Persistence: one EF Core model, two providers selected by configuration (Database:Provider). -->
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.*" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.*" />

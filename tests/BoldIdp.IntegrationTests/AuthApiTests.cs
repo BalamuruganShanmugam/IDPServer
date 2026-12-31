@@ -258,6 +258,7 @@ public sealed class AuthApiTests : IClassFixture<WebApplicationFactory<Program>>
         using var factory = _factory.WithWebHostBuilder(b =>
         {
             b.UseEnvironment("Staging");
+            b.UseSetting("Database:AllowInMemory", "true");
             b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Identity:AllowPlaceholderAuthentication"] = "true",
@@ -279,6 +280,7 @@ public sealed class AuthApiTests : IClassFixture<WebApplicationFactory<Program>>
         using var factory = _factory.WithWebHostBuilder(b =>
         {
             b.UseEnvironment("Staging");
+            b.UseSetting("Database:AllowInMemory", "true");
             b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 // Plain text: enough for the encryption setting, but no audit key is derived from it.

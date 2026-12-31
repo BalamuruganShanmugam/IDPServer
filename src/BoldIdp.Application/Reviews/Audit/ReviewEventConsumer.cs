@@ -79,6 +79,7 @@ public sealed class ReviewEventProcessor
 /// </summary>
 public sealed class ReviewEventConsumerHostedService : BackgroundService
 {
+    private static readonly TimeSpan ReadRetryDelay = TimeSpan.FromSeconds(2);
     private readonly IReviewEventSource _source;
     private readonly IServiceScopeFactory _scopes;
     private readonly IReviewEventRetryPolicy _retry;
@@ -96,15 +97,28 @@ public sealed class ReviewEventConsumerHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        try
+        while (!stoppingToken.IsCancellationRequested)
         {
-            await foreach (var e in _source.ReadAllAsync(stoppingToken))
+            try
             {
-                await HandleWithRetryAsync(e, stoppingToken);
+                await foreach (var e in _source.ReadAllAsync(stoppingToken))
+                {
+                    await HandleWithRetryAsync(e, stoppingToken);
+                }
+
+                return;
             }
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                // For example a database outage that outlasts EF Core's own retries. An exception that leaves this method stops the whole
+                // server. An event that was not finished stays in the store and is read again.
+                _logger.LogError(ex, "Reading the review events failed; retrying.");
+                await Task.Delay(ReadRetryDelay, stoppingToken).ContinueWith(_ => { }, TaskScheduler.Default);
+            }
         }
     }
 

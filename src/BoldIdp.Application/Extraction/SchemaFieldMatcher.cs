@@ -39,12 +39,13 @@ public static class SchemaFieldMatcher
         ["ph"] = "phone",
     };
 
-    private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
 
-    private static readonly Regex Bracketed = new(@"\([^()]*\)", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex Bracketed = new(@"\([^()]*\)", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
-    /// <summary>One label to match. <c>TableId</c> groups the header cells of one grid table on the document; null outside tables.</summary>
-    public sealed record Label(string Text, string? TableId);
+    /// <summary>One label to match. <c>TableId</c> groups the header cells of one grid table on the document; null outside tables.
+    /// <c>Value</c> is the text read beside the label, when known.</summary>
+    public sealed record Label(string Text, string? TableId, string? Value = null);
 
     /// <summary>The schema path for each label (null when nothing matches), and the labels left unmatched because they were ambiguous.</summary>
     public sealed record Result(IReadOnlyList<string?> Paths, IReadOnlyList<string> Ambiguous);
@@ -84,8 +85,27 @@ public static class SchemaFieldMatcher
             else if (found.Count > 1) ambiguous.Add(label.Text);
         }
 
+        // Documents often print only "Total" or "Subtotal" where the schema says TotalAmount or SubtotalAmount. Tried last, only outside tables,
+        // and only for a field that no other label filled, so a label that names the field itself always wins. A value that is not one amount,
+        // such as the subtotal and the tax read together ("4,690.00 844.20"), is left alone, so the AI step can still fill the field.
+        var filled = paths.Where(p => p is not null).ToHashSet(StringComparer.Ordinal);
+        var amounts = Enumerable.Range(0, labels.Count)
+            .Where(i => paths[i] is null && labels[i].TableId is null && IsOneAmount(labels[i].Value))
+            .Select(i => (Index: i, Key: Key(labels[i].Text, abbr)))
+            .Where(x => x.Key.Length > 0)
+            .Select(x => (x.Index, Found: outside.Where(t => t.Key == x.Key + "amount").ToList()))
+            .Where(x => x.Found.Count == 1 && !filled.Contains(x.Found[0].Path))
+            .GroupBy(x => x.Found[0].Path);
+        foreach (var group in amounts.Where(g => g.Count() == 1))
+        {
+            paths[group.Single().Index] = group.Key;
+        }
+
         return new Result(paths, ambiguous.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
     }
+
+    private static bool IsOneAmount(string? value) =>
+        value is null || Regex.Count(value, @"\d[\d.,']*", RegexOptions.CultureInvariant, Timeout) == 1;
 
     // Field name first; descriptions only when no field name matches.
     // For a table header only, a last step accepts a near miss ("Descriptin", "Unit Prce") when exactly one column is clearly the closest.
@@ -136,11 +156,13 @@ public static class SchemaFieldMatcher
             .SelectMany(h => h.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             .Select(part => Key(part, abbr)).Where(k => k.Length > 0).Distinct().ToList());
 
-    /// <summary>Comparison key: words split at spaces, punctuation and camelCase, lower-cased, abbreviations expanded, joined.</summary>
+    /// <summary>Comparison key: words split at spaces, punctuation and camelCase ("PONumber" is PO Number), lower-cased, abbreviations expanded, joined.</summary>
     public static string Key(string text, IReadOnlyDictionary<string, string>? abbreviations = null)
     {
         var abbr = abbreviations ?? DefaultAbbreviations;
-        var spaced = Regex.Replace(text ?? string.Empty, "(?<=[a-z0-9])(?=[A-Z])", " ", RegexOptions.None, Timeout).Replace("#", " # ");
+        // "P.O." is the abbreviation PO, not two words.
+        var initials = Regex.Replace(text ?? string.Empty, @"\b(\p{L})\.(?=\p{L}\b)", "$1", RegexOptions.None, Timeout);
+        var spaced = Regex.Replace(initials, "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", RegexOptions.None, Timeout).Replace("#", " # ");
         var words = Regex.Split(spaced, @"[^\p{L}\p{N}#]+", RegexOptions.None, Timeout)
             .Where(w => w.Length > 0)
             .Select(w => w.ToLowerInvariant())
@@ -155,7 +177,7 @@ public static class SchemaFieldMatcher
     public static IReadOnlyList<string> Apply(IReadOnlyList<ExtractedField> fields, SchemaDefinition schema, IReadOnlyDictionary<string, string>? abbreviations = null)
     {
         ArgumentNullException.ThrowIfNull(fields);
-        var result = Match(fields.Select(f => new Label(f.Name, f.TableId)).ToList(), schema, abbreviations);
+        var result = Match(fields.Select(f => new Label(f.Name, f.TableId, f.Value ?? string.Empty)).ToList(), schema, abbreviations);
         var defined = new Dictionary<string, FieldDefinition>(StringComparer.Ordinal);
         Flatten(schema.Fields, null, defined);
         var abbr = abbreviations ?? DefaultAbbreviations;
@@ -223,6 +245,42 @@ public static class SchemaFieldMatcher
         }
 
         return placed;
+    }
+
+    private static readonly string[] GivenNameKeys = ["givennames", "givenname", "firstname", "firstnames", "forename", "forenames"];
+    private static readonly string[] SurnameKeys = ["surname", "surnames", "lastname", "familyname"];
+
+    /// <summary>
+    /// Passports and ID cards print the surname and the given names apart, but the schema asks for one FullName. When the document gave no full
+    /// name and exactly one value for each part, the parts are joined, given names first. Call after <see cref="Apply"/>. Returns true when added.
+    /// </summary>
+    public static bool JoinNameParts(List<ExtractedField> fields, SchemaDefinition schema)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        ArgumentNullException.ThrowIfNull(schema);
+        var target = schema.Fields.FirstOrDefault(f => f.DataType is not (FieldDataType.Table or FieldDataType.Object) && Key(f.Name) == "fullname");
+        if (target is null || fields.Any(f => f.Name == target.Name && !string.IsNullOrWhiteSpace(f.Value))) return false;
+
+        ExtractedField? Single(string[] keys)
+        {
+            var found = fields.Where(f => f.TableId is null && !string.IsNullOrWhiteSpace(f.Value) && keys.Contains(Key(f.Name))).ToList();
+            return found.Select(f => f.Value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 ? found[0] : null;
+        }
+
+        if (Single(GivenNameKeys) is not { } given || Single(SurnameKeys) is not { } surname) return false;
+        fields.RemoveAll(f => f.Name == target.Name);
+        fields.Add(new ExtractedField
+        {
+            Name = target.Name,
+            Value = $"{given.Value.Trim()} {surname.Value.Trim()}",
+            Confidence = Score(RulesEngineScore, 0.90m),
+            PageNumber = given.PageNumber,
+            Source = given.Source,
+            LocationMetadata = given.LocationMetadata,
+            ConfidenceSource = "engine x schema match",
+            SourceLabel = $"{given.SourceLabel ?? given.Name} + {surname.SourceLabel ?? surname.Name}",
+        });
+        return true;
     }
 
     private static readonly IReadOnlyDictionary<string, string> NoAbbreviations = new Dictionary<string, string>();

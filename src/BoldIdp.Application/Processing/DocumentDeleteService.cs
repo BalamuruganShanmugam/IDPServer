@@ -25,7 +25,7 @@ public sealed record DocumentDeleteResult(IReadOnlyList<Guid> Deleted, IReadOnly
 /// Its exports that still wait are stopped and never sent; one that is being sent at that moment finishes.
 /// Kept: the review audit entries (append-only and signed by design, with no update or delete), export and delivery history,
 /// and data already delivered to destinations (owned by those systems). Each delete writes one admin audit event.
-/// Documents still processing or being reviewed are skipped with a reason, as are documents of another tenant.
+/// Documents still processing or being reviewed are skipped with a reason, as are documents of another tenant or outside the caller's schemas.
 /// </summary>
 public sealed class DocumentDeleteService
 {
@@ -46,13 +46,15 @@ public sealed class DocumentDeleteService
     private readonly IExportEventRepository? _exportEvents;
     private readonly IExportExecutionLock? _exportLock;
     private readonly TimeProvider _time;
+    private readonly ICallerSchemaScope? _scope;
     private readonly BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? _records;
 
     public DocumentDeleteService(IDocumentRepository documents, IDocumentExtractionRepository extractions, IReviewRepository reviews, StorageService storage,
         AdminAuditLog? audit = null, ILogger<DocumentDeleteService>? logger = null,
         IExportJobRepository? exports = null, IExportEventRepository? exportEvents = null, IExportExecutionLock? exportLock = null, TimeProvider? time = null,
-        BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? records = null)
+        ICallerSchemaScope? scope = null, BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? records = null)
     {
+        _scope = scope;
         _documents = documents;
         _extractions = extractions;
         _reviews = reviews;
@@ -98,11 +100,16 @@ public sealed class DocumentDeleteService
         return new DocumentDeleteResult(deleted, skipped, filesNotRemoved);
     }
 
+    /// <summary>The schemas the caller may delete documents of. Documents outside them are treated as not existing (D-06).</summary>
+    private async Task<BoldIdp.Application.Identity.SchemaAccess> AccessAsync(CancellationToken ct) =>
+        _scope is null ? BoldIdp.Application.Identity.SchemaAccess.All : await _scope.ForAsync(BoldIdp.Application.Identity.DocumentPermissions.Upload, ct);
+
     private async Task<(string? Reason, bool FileRemoved)> DeleteOneAsync(Guid tenantId, Guid documentId, AdminActor actor, CancellationToken ct)
     {
         var document = await _documents.GetByIdAsync(documentId, ct);
         // Another tenant's document is reported as not found, so its existence is not revealed.
         if (document is null || TenantGuard.EnsureTenant(document.TenantId) != tenantId) return (NotFoundReason, false);
+        if (!BoldIdp.Application.Documents.DocumentScope.Covers(await AccessAsync(ct), document)) return (NotFoundReason, false);
         if (document.Status is DocumentStatus.Processing or DocumentStatus.Uploaded) return (ProcessingReason, false);
 
         var reviews = await _reviews.GetByDocumentIdAsync(tenantId, documentId, ct);

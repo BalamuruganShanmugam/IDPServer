@@ -56,7 +56,7 @@ public sealed class ClientContractRoundTripTests : IClassFixture<WebApplicationF
             new { fieldName = "InvoiceNumber", required = true, validationType = "Regex", rule = "^INV-[0-9]+$", minimumConfidence = (int?)90 },
             new { fieldName = "InvoiceDate", required = false, validationType = "Date", rule = "", minimumConfidence = (int?)null }
         },
-        reviewSettings = new { highlightFailedFields = true, blockExportOnValidationFailure = true }
+        reviewSettings = new { requireManualReview = true, highlightFailedFields = true, blockExportOnValidationFailure = true }
     };
 
     private static async Task AssertContractAsync(HttpClient c, string id)
@@ -88,7 +88,7 @@ public sealed class ClientContractRoundTripTests : IClassFixture<WebApplicationF
         Assert.Equal(("Regex", "^INV-[0-9]+$", true, 90), (inv.GetProperty("validationType").GetString(), inv.GetProperty("rule").GetString(), inv.GetProperty("required").GetBoolean(), inv.GetProperty("minimumConfidence").GetInt32()));
         Assert.Equal("Date", rules.Single(r => r.GetProperty("fieldName").GetString() == "InvoiceDate").GetProperty("validationType").GetString());
         var review = client.GetProperty("reviewSettings");
-        Assert.False(review.TryGetProperty("requireManualReview", out _));
+        Assert.True(review.GetProperty("requireManualReview").GetBoolean());
         Assert.True(review.GetProperty("highlightFailedFields").GetBoolean());
         Assert.True(review.GetProperty("blockExportOnValidationFailure").GetBoolean());
     }

@@ -46,7 +46,7 @@ public sealed class DocumentsController : ControllerBase
     /// <param name="schema">Optional schema filter.</param>
     /// <param name="page">Optional page number.</param>
     /// <param name="pageSize">Optional page size.</param>
-    /// <param name="stage">Optional pipeline stage: Ingest, Classify, Extract, Validate or Review.</param>
+    /// <param name="stage">Optional pipeline stage: Ingest, OCR, Classify, Extract, Validate or Review.</param>
     /// <param name="from">Optional earliest upload time.</param>
     /// <param name="to">Optional latest upload time.</param>
     /// <returns>The current inbox view.</returns>
@@ -94,18 +94,59 @@ public sealed class DocumentsController : ControllerBase
     }
 
     /// <summary>
-    /// Gets the current document repository view.
+    /// Gets the document repository view: one page with its counts when <paramref name="page"/> is given, otherwise every document.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="page">The page, starting at 1.</param>
+    /// <param name="pageSize">Documents per page, at most 200.</param>
+    /// <param name="status">Processing, ReviewRequired, InReview, Completed, Rejected or Failed.</param>
+    /// <param name="searchText">Part of the name, id, type, schema or uploader.</param>
+    /// <param name="documentType">The document type.</param>
+    /// <param name="schemaName">The schema name.</param>
+    /// <param name="source">The source.</param>
+    /// <param name="approval">auto or reviewed: only documents approved that way.</param>
     /// <returns>The current document repository view.</returns>
     [HttpGet("repository")]
     [ProducesResponseType(typeof(ApiResponse<DocumentRepositoryViewDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<ApiResponse<DocumentRepositoryViewDto>>> GetRepository(CancellationToken cancellationToken)
+    public async Task<ActionResult<ApiResponse<DocumentRepositoryViewDto>>> GetRepository(
+        CancellationToken cancellationToken,
+        [FromQuery] int? page = null,
+        [FromQuery] int? pageSize = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string? searchText = null,
+        [FromQuery] string? documentType = null,
+        [FromQuery] string? schemaName = null,
+        [FromQuery] string? source = null,
+        [FromQuery] string? approval = null)
     {
         var viewerContext = _viewerContextResolver.Resolve(User);
-        var response = await _mediator.Send(new GetDocumentRepositoryQuery(viewerContext.TenantId), cancellationToken);
+        var wanted = page is null ? null : new DocumentPageRequest(Math.Clamp(page.Value, 1, 1_000_000), Math.Clamp(pageSize ?? 10, 1, DocumentPageRequest.MaxPageSize), status, searchText, documentType, schemaName, source, approval);
+        var response = await _mediator.Send(new GetDocumentRepositoryQuery(viewerContext.TenantId, wanted), cancellationToken);
         return Ok(response);
     }
+
+    /// <summary>
+    /// Gets the documents of the home page: the newest that need review, failed or are being processed, and how many arrived per day.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="firstDay">The start of the first day to count, in the caller's time zone.</param>
+    /// <param name="days">How many days to count.</param>
+    /// <returns>The documents and the counts, oldest day first.</returns>
+    [HttpGet("home")]
+    [ProducesResponseType(typeof(ApiResponse<HomeDocumentsDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<HomeDocumentsDto>>> GetHome(CancellationToken cancellationToken, [FromQuery] DateTimeOffset? firstDay = null, [FromQuery] int days = 7) =>
+        Ok(await _mediator.Send(new GetHomeDocumentsQuery(firstDay, days), cancellationToken));
+
+    /// <summary>
+    /// Gets the confidence of some documents, at most 100.
+    /// </summary>
+    /// <param name="ids">The document ids, separated by commas.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The documents the caller may see.</returns>
+    [HttpGet("confidences")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<DocumentConfidenceDto>>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<DocumentConfidenceDto>>>> GetConfidences([FromQuery] string? ids, CancellationToken cancellationToken) =>
+        Ok(await _mediator.Send(new GetDocumentConfidencesQuery((ids ?? string.Empty).Split(',').Select(id => Guid.TryParse(id, out var value) ? value : Guid.Empty).Where(id => id != Guid.Empty).ToList()), cancellationToken));
 
     /// <summary>
     /// Gets the recent documents view.
@@ -320,6 +361,8 @@ public sealed class DocumentsController : ControllerBase
     {
         var viewerContext = _viewerContextResolver.Resolve(User);
 
+        // The /download address is always a download, also without ?download=true.
+        download |= Request.Path.Value?.EndsWith("/download", StringComparison.OrdinalIgnoreCase) == true;
         if (download && !viewerContext.CanDownload)
         {
             return Forbid();

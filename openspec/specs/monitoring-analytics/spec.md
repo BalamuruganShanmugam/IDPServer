@@ -22,7 +22,7 @@ stages, document history, reviews and field corrections) for the caller's tenant
 - `/api/v1/monitor/overview`: one row per schema with queue, throughput per hour, STP, accuracy, health (`Healthy` | `Stuck`) and `generatedAt`.
 - `/api/v1/monitor/errors?q=&level=&schema=&from=&to=&page=&pageSize=` and `format=csv`: error/warning events, newest first. CSV is capped at 10,000 rows (`X-Truncated: true` when cut) and cells starting with `= + - @` are escaped.
 - `GET /api/v1/documents` items gain an optional `failureReason` (Failed documents: the newest Error-category history message).
-- `GET /api/v1/documents` gains optional `stage` (Ingest, Classify, Extract, Validate, Review), `from`, `to` filters; `schema` already existed (additive; existing calls unchanged).
+- `GET /api/v1/documents` gains optional `stage` (Ingest, OCR, Classify, Extract, Validate, Review), `from`, `to` filters; `schema` already existed (additive; existing calls unchanged).
 
 ### Metric definitions (one place: `MetricDefinitions`)
 - Rates are 0-100 with one decimal, or `null` when the denominator is 0.
@@ -59,6 +59,7 @@ AI insights and recommendations, Cancel/Restart of transactions, executive and S
 
 ### Known limitations
 - Documents that fail validation rules or are auto-approved are counted by the same definitions; an auto-approved document counts as straight-through.
+- Pipeline order in the answer is Ingest, OCR, Classify, Extract, Validate, Review, Export; the client shows the same order.
 - Pipeline counts are snapshots of stored stages. OCR counts `OCRProcessing` and `OCRCompleted`; Validate counts `ValidationRequired`. A stage that starts and finishes between requests may not appear on the card.
 - The documents list (`GET /documents`) still filters in memory, as before this change; the new filters follow the existing ones.
 - `appsettings.Development.json` points at a developer SQL Server; tests run with `Database__Provider=InMemory`.

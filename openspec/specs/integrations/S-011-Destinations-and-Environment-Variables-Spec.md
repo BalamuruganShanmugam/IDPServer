@@ -332,7 +332,7 @@ if (document.Status == DocumentStatus.Completed && document.ReviewStatus == Revi
 | **AC-07** | Database Step 2 provides Create New Table (hides raw DDL) and Existing Table with Auto Column Discovery and column mapping. | UI interaction test |
 | **AC-08** | SFTP modal provides JSON, XML, CSV, and Excel formats; Original PDF is a companion toggle, not a standalone format. | UI interaction test |
 | **AC-09** | SFTP naming pattern evaluates variables `{docType}`, `{id}`, `{date:yyyyMMdd_HHmmss}`, `{ext}` in real-time. | String evaluation unit test |
-| **AC-10** | Environment variables store secrets encrypted at rest; read operations return masked values (`••••••••`). A secret typed into a destination itself is stored in plain text (accepted risk, see `spec.md`). | Server security test |
+| **AC-10** | Environment variables store secrets encrypted at rest; read operations return masked values (`••••••••`). A secret typed into a destination itself is encrypted in the same way (see `spec.md`). | Server security test |
 | **AC-11** | Deletion of an environment variable referenced by any destination (`env:VAR`) is rejected with HTTP 409 Conflict naming the connectors. | API integration test |
 | **AC-12** | Test connection actions verify host/credentials with simulated/live handshake feedback. | UI & API integration test |
 | **AC-13** | Outbound export initiates automatically upon document approval and completion without human intervention. | End-to-end integration test |

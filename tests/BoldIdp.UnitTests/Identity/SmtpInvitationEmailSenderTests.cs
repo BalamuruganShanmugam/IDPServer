@@ -114,6 +114,25 @@ public sealed class SmtpInvitationEmailSenderTests
         Assert.NotNull(outbox.LatestFor("marco@contoso.example"));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task The_Link_Is_Logged_Only_In_Development(bool development, bool serverConfigured)
+    {
+        var log = new CapturingLogger();
+        // Port 1 refuses the connection, so a configured server fails.
+        var settings = serverConfigured ? new EmailSettings { Host = "127.0.0.1", Port = 1, Username = "noreply@bold-idp.example" } : new EmailSettings();
+        var result = await new SmtpInvitationEmailSender(new InMemoryInvitationOutbox(), new StaticOptions(settings), log, logLinks: development).SendAsync(Email());
+
+        Assert.Equal(serverConfigured ? InvitationDelivery.Failed : InvitationDelivery.NotConfigured, result);
+        var message = Assert.Single(log.Messages);
+        Assert.Contains("marco@contoso.example", message);
+        Assert.Equal(development, message.Contains("token=abc"));
+        Assert.Equal(!development, message.Contains("Admin > Users"));
+    }
+
     [Fact]
     public void Configured_Needs_Host_And_An_Email_Address_As_Username()
     {
@@ -186,7 +205,8 @@ public sealed class SmtpInvitationEmailSenderTests
         var warning = Assert.Single(logger.Messages, m => m.Contains("could not be sent"));
         Assert.Contains("Reason:", warning);
         Assert.Contains("Email:Username", warning);
-        Assert.Contains("https://idp.example/accept-invitation?token=abc", warning);
+        Assert.DoesNotContain("token=abc", warning);
+        Assert.Contains("Admin > Users", warning);
         Assert.DoesNotContain("wrong-secret", warning);
     }
 

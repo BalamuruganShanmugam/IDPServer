@@ -15,4 +15,10 @@ public interface IBackgroundJobQueue
     /// another server is still running.
     /// </summary>
     bool ReclaimsUnfinishedJobs => false;
+
+    /// <summary>
+    /// True when a failed <see cref="DequeueAsync"/> cannot succeed on a retry, such as a database that lacks this release's migrations.
+    /// The worker then stops with the error. Any other failure is treated as an outage, and the worker keeps trying.
+    /// </summary>
+    bool IsPermanentFailure(Exception exception) => false;
 }

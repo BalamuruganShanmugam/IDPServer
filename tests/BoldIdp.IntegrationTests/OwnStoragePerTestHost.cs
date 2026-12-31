@@ -16,6 +16,7 @@ public sealed class OwnStoragePerTestHost : IHostingStartup
     [ModuleInitializer]
     internal static void Register()
     {
+        IgnoreSettingsOfTheLocalInstallation();
         Environment.SetEnvironmentVariable("ASPNETCORE_HOSTINGSTARTUPASSEMBLIES", typeof(OwnStoragePerTestHost).Assembly.GetName().Name);
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
@@ -23,6 +24,22 @@ public sealed class OwnStoragePerTestHost : IHostingStartup
             catch (IOException) { /* a host still holds a file: it is only a temporary folder */ }
             catch (UnauthorizedAccessException) { }
         };
+    }
+
+    /// <summary>
+    /// A Command Prompt that was used to start the server still has its database and licence settings. Without this, the tests run against
+    /// that database: they fill it with test data and fail. Only this test process is changed.
+    /// </summary>
+    private static void IgnoreSettingsOfTheLocalInstallation()
+    {
+        foreach (var name in Environment.GetEnvironmentVariables().Keys.Cast<string>().ToList())
+        {
+            var setting = name.Replace("__", ":", StringComparison.Ordinal);
+            if (setting.StartsWith("Database:", StringComparison.OrdinalIgnoreCase) || setting.StartsWith("Syncfusion:", StringComparison.OrdinalIgnoreCase))
+            {
+                Environment.SetEnvironmentVariable(name, null);
+            }
+        }
     }
 
     public void Configure(IWebHostBuilder builder) =>

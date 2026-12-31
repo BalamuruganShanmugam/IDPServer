@@ -408,7 +408,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
 
     /// <summary>Labels of a page number: "Page", "Pg", "Page No", "Page Number", "Sheet".</summary>
     private static readonly System.Text.RegularExpressions.Regex PageNumberLabel = new(@"^\s*(page|pg|sheet)(\s*(no\.?|number|#))?\s*$",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     /// <summary>Page numbers and objects classed with them: read for "Label: value" lines only, a page number's own label excepted.</summary>
     private static bool IsNumberObject(JsonElement pageObject) =>
@@ -615,7 +615,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// paired (not footers, headings or page numbers), and order is by position, so the result does not depend on the listing order.
     /// </summary>
     private static readonly System.Text.RegularExpressions.Regex Bracketed = new(@"\([^()]*\)",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     private static List<ExtractedField> PairSplitLabels(List<(string Text, decimal[] Bounds, decimal Confidence)> texts, int pageNumber, decimal? pageWidth, decimal? pageHeight, string source)
     {
@@ -918,7 +918,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
             .Where(line => !string.IsNullOrWhiteSpace(line));
     }
 
-    private static readonly System.Text.RegularExpressions.Regex FillInLine = new("_{2,}", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+    private static readonly System.Text.RegularExpressions.Regex FillInLine = new("_{2,}", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     private static bool TryExtractField(string text, out string fieldName, out string fieldValue)
     {
@@ -957,10 +957,10 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// </summary>
     private static readonly System.Text.RegularExpressions.Regex TrailingLabel = new(
         @"\s+(?=\S.{0,30}:$)\p{Lu}[\p{L}.&/#-]*(?:\s+(?:\p{Lu}[\p{L}.&/#-]*|of|to|and|for|&|/))*\s*:$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     private static readonly System.Text.RegularExpressions.Regex LabelOnly = new(
-        @"^\p{L}[\p{L} .&/#-]{0,30}:$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"^\p{L}[\p{L} .&/#-]{0,30}:$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// Removes a label with no value of its own that a side-by-side box glued onto the end of a value: on a scan, "PO Number: PO-2024-56789"
@@ -997,7 +997,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// Manager / Trustee)"). A value that only starts with a bracket, such as a phone number "(303) 555-0147", is not matched.
     /// </summary>
     private static readonly System.Text.RegularExpressions.Regex FormCaption = new(
-        @"^\([^()]*\p{L}[^()]*/[^()]*\p{L}[^()]*\)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"^\([^()]*\p{L}[^()]*/[^()]*\p{L}[^()]*\)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     private static bool IsNoise(string fieldName, string fieldValue)
     {
@@ -1022,7 +1022,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     }
 
     private static readonly System.Text.RegularExpressions.Regex StrayMarks = new(
-        @"^\s*(?:[\p{Ll}|\[\]\.,;:'`~]\s*)+(?=\p{Lu}\p{Ll})", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"^\s*(?:[\p{Ll}|\[\]\.,;:'`~]\s*)+(?=\p{Lu}\p{Ll})", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     private static string NormalizeLabel(string value)
     {
@@ -1043,7 +1043,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// </summary>
     private static readonly System.Text.RegularExpressions.Regex TrailingCaption = new(
         @"\s*\((?:the\s[^()]*|the|(?:[mdy]{1,4}[/.\-]){1,2}[mdy]{2,4})\)?\s*$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// A line of check boxes ("Apartment O Single-family 0 Condominium O Townhome"): an empty box is read as "O" or "0" and the engine drops a
@@ -1051,7 +1051,7 @@ public sealed class SyncfusionLayoutFieldExtractor : ISyncfusionLayoutFieldExtra
     /// </summary>
     private static readonly System.Text.RegularExpressions.Regex CheckBoxChoice = new(
         @"^(?<choice>\p{L}[\p{L}-]*(?:\s\p{L}[\p{L}-]*)?)(?:\s(?:[O0]{1,2}|\[\s?\]?)\s\p{L}[\p{L}-]*(?:\s\p{L}[\p{L}-]*)?)+(?:\s(?:[O01]+|\[\s?\]?))?$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     private static string NormalizeValue(string value)
     {

@@ -640,7 +640,7 @@ public sealed class ImportPackageCommandHandler : IRequestHandler<ImportPackageC
             package.Classifier, package.Documentation, package.Mappings,
             // Tests name the schema they expect, so they follow the new name when the import is renamed.
             package.Tests.Select(t => new TestDefinition(t.SampleFile, t.ExpectedClassification, schemaName, t.ExpectedFields, t.ExpectedJson, t.Id, t.Name, t.Description, t.ExpectedConfidence, t.Tags, t.Enabled)).ToList(),
-            package.ValidationRules, package.TestAssetFiles, package.ReviewSettings);
+            package.ValidationRules, package.TestAssetFiles, ReviewSettingsDefinition.ForNewSchema(package.ReviewSettings));
 
         await _packages.AddAsync(package, ct);
         PackageRules.AuditClassifier(_logger, _context, package.PackageId.Value, "Imported", package.UpdatedDate);

@@ -4,16 +4,16 @@ using BoldIdp.Domain.Exports;
 
 namespace BoldIdp.Application.Monitoring;
 
-/// <summary>The stages shown on Home and Monitor.</summary>
+/// <summary>The seven stages shown on Home and Monitor, in pipeline order.</summary>
 public enum PipelineStage
 {
     Ingest = 0,
-    Classify = 1,
-    Extract = 2,
-    Validate = 3,
-    Review = 4,
-    Export = 5,
-    OCR = 6
+    OCR = 1,
+    Classify = 2,
+    Extract = 3,
+    Validate = 4,
+    Review = 5,
+    Export = 6
 }
 
 public enum MonitorHealth
@@ -123,9 +123,9 @@ public static class MetricDefinitions
             case DocumentStatus.Processing:
                 return stage switch
                 {
+                    ProcessingStage.OCRProcessing or ProcessingStage.OCRCompleted => PipelineStage.OCR,
                     ProcessingStage.ClassificationProcessing or ProcessingStage.ClassificationCompleted => PipelineStage.Classify,
                     ProcessingStage.ExtractionProcessing or ProcessingStage.ExtractionCompleted => PipelineStage.Extract,
-                    ProcessingStage.OCRProcessing or ProcessingStage.OCRCompleted => PipelineStage.OCR,
                     ProcessingStage.ValidationRequired => PipelineStage.Validate,
                     _ => PipelineStage.Ingest
                 };
@@ -142,7 +142,7 @@ public static class MetricDefinitions
         exportJobs.Contains(ExportStatus.Exported);
 
     /// <summary>Queue = received or processing, not yet in review or finished.</summary>
-    public static bool IsQueued(PipelineStage stage) => stage == PipelineStage.OCR || stage <= PipelineStage.Validate;
+    public static bool IsQueued(PipelineStage stage) => stage <= PipelineStage.Validate;
 
     public static DateTimeOffset StuckWindowStart(DateTimeOffset now, MonitoringOptions options) =>
         now.AddMinutes(-Math.Max(options.StuckWindowMinutes, 1));

@@ -46,6 +46,7 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         services.AddSingleton<ISchemaPackageSource>(_ => new SystemSchemaPackageLibrary());
         services.AddSingleton<ISchemaPackageRepository, DatabaseSchemaPackageRepository>();
         services.AddSingleton<IIntegrationSourceRepository, DatabaseIntegrationSourceRepository>();
+        services.AddSingleton<BoldIdp.Application.Abstractions.ISecretProtector>(new BoldIdp.Infrastructure.Integrations.AesGcmSecretProtector(new byte[32]));
         services.AddSingleton<IIntegrationDestinationRepository, DatabaseIntegrationDestinationRepository>();
         services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IDocumentRepository, DatabaseDocumentRecordRepository>();
         services.AddSingleton<BoldIdp.Domain.IDocumentExtractionRepository, DatabaseDocumentExtractionRepository>();
@@ -608,6 +609,25 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
     }
 
     [PostgresFact]
+    public async Task Job_Attempts_Are_Stored_And_An_Older_Copy_Cannot_Lower_Them()
+    {
+        var jobs = _services!.GetRequiredService<IProcessingJobRepository>();
+        var job = new DocumentProcessingJob { DocumentId = Guid.NewGuid(), Status = "Processing", CurrentStage = "OCRProcessing" };
+        await jobs.SaveAsync(job);
+
+        var stale = (await jobs.GetAsync(job.JobId))!;
+        var current = (await jobs.GetAsync(job.JobId))!;
+        current.AttemptCount = 2;
+        await jobs.UpdateAsync(current);
+        stale.Progress = 50;
+        await jobs.UpdateAsync(stale);
+
+        var stored = (await jobs.GetAsync(job.JobId))!;
+        Assert.Equal(2, stored.AttemptCount);
+        Assert.Equal(50, stored.Progress);
+    }
+
+    [PostgresFact]
     public async Task Schema_Maintenance_Time_Survives_And_Is_Shared()
     {
         var one = Instance((c, s, st) => new DatabaseSchemaAdministrationState(c, st));
@@ -825,6 +845,65 @@ public sealed class DatabaseRepositoryTests : IAsyncLifetime
         loadedDestination.LastTestResult = ConnectionTestResult.Success; loadedDestination.Notes = "n3"; loadedDestination.IsEnabled = false; loadedDestination.UpdatedBy = "u3";
         await destinations.UpdateAsync(loadedDestination);
         AssertSameValues(loadedDestination, (await destinations.GetByIdAsync(destination.Id, tenant))!);
+    }
+
+    private async Task<string> StoredConfigurationAsync(Guid destinationId)
+    {
+        await using var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync();
+        return await db.IntegrationDestinations.Where(x => x.Id == destinationId).Select(x => x.ConfigurationJson).SingleAsync();
+    }
+
+    [PostgresFact]
+    public async Task Destination_Secrets_Are_Encrypted_In_The_Database_And_Readable_Through_The_Repository()
+    {
+        const string Configuration = """{"host":"sftp.company.com","username":"u","secret":"Pa55-word"}""";
+        var tenant = Guid.NewGuid();
+        var destinations = _services!.GetRequiredService<IIntegrationDestinationRepository>();
+        var destination = new IntegrationDestination { TenantId = tenant, Name = "Files", DestinationType = IntegrationDestinationType.SFTP, Status = IntegrationConfigStatus.Active, IsEnabled = true, ConfigurationJson = Configuration };
+
+        Assert.Equal(Configuration, (await destinations.CreateAsync(destination)).ConfigurationJson);
+        Assert.DoesNotContain("Pa55-word", await StoredConfigurationAsync(destination.Id));
+        Assert.Contains("sftp.company.com", await StoredConfigurationAsync(destination.Id));
+        Assert.Equal(Configuration, (await destinations.GetAllByTenantAsync(tenant)).Single().ConfigurationJson);
+        Assert.Equal(Configuration, (await destinations.GetActiveAsync(tenant)).Single().ConfigurationJson);
+        Assert.Equal(Configuration, (await destinations.GetByTypeAsync(tenant, IntegrationDestinationType.SFTP)).Single().ConfigurationJson);
+
+        var loaded = (await destinations.GetByIdAsync(destination.Id, tenant))!;
+        loaded.ConfigurationJson = Configuration.Replace("Pa55-word", "Changed-1");
+        Assert.Contains("Changed-1", (await destinations.UpdateAsync(loaded)).ConfigurationJson);
+        Assert.DoesNotContain("Changed-1", await StoredConfigurationAsync(destination.Id));
+
+        // Only the configuration that was read may be replaced, although the stored text is different every time.
+        var current = (await destinations.GetByIdAsync(destination.Id, tenant))!.ConfigurationJson;
+        Assert.False(await destinations.TryReplaceConfigurationAsync(destination.Id, tenant, Configuration, "{}"));
+        Assert.True(await destinations.TryReplaceConfigurationAsync(destination.Id, tenant, current, current.Replace("Changed-1", "Changed-2")));
+        Assert.DoesNotContain("Changed-2", await StoredConfigurationAsync(destination.Id));
+        Assert.Contains("Changed-2", (await destinations.GetByIdAsync(destination.Id, tenant))!.ConfigurationJson);
+    }
+
+    [PostgresFact]
+    public async Task Destination_Secrets_Saved_In_Plain_Text_By_An_Earlier_Version_Are_Encrypted_Once()
+    {
+        const string Configuration = """{"url":"https://erp.company.com","authType":"None","headers":{"X-Api-Key":"old-key-1"}}""";
+        var destination = new IntegrationDestination { Id = Guid.NewGuid(), TenantId = Guid.NewGuid(), Name = "Old", DestinationType = IntegrationDestinationType.RESTWebhook, ConfigurationJson = Configuration, Version = 4 };
+        await using (var db = await _services!.GetRequiredService<IDbContextFactory<BoldIdpDbContext>>().CreateDbContextAsync())
+        {
+            db.IntegrationDestinations.Add(destination);
+            await db.SaveChangesAsync();
+        }
+
+        var destinations = (DatabaseIntegrationDestinationRepository)_services!.GetRequiredService<IIntegrationDestinationRepository>();
+        Assert.Equal(Configuration, (await destinations.GetByIdAsync(destination.Id, destination.TenantId))!.ConfigurationJson);
+
+        Assert.Equal(1, await destinations.EncryptSavedSecretsAsync());
+        var stored = await StoredConfigurationAsync(destination.Id);
+        Assert.DoesNotContain("old-key-1", stored);
+        Assert.Equal(0, await destinations.EncryptSavedSecretsAsync());
+        Assert.Equal(stored, await StoredConfigurationAsync(destination.Id));
+
+        var loaded = (await destinations.GetByIdAsync(destination.Id, destination.TenantId))!;
+        Assert.Equal(Configuration, loaded.ConfigurationJson);
+        Assert.Equal(4, loaded.Version);
     }
 
     [PostgresFact]

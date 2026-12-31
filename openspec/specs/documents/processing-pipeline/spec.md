@@ -78,9 +78,8 @@ Completed without a review when all of these hold:
 - with no required field: at least one field was found and all found fields meet their threshold;
 - AI did not fail, did not ask for a review and filled in no value;
 - no rule of Error severity fails, and no table column that should have values is empty in every row;
-- the schema choice does not need a person (SV schema-selection, requirement 5).
-
-No setting turns automatic approval off.
+- the schema choice does not need a person (SV schema-selection, requirement 5);
+- the schema does not have "require manual review" on.
 
 The status goes through Ready to Completed, history gets AutoApproved, and exports are created.
 
@@ -98,3 +97,4 @@ Tests in `tests/BoldIdp.UnitTests/`: `BackgroundDocumentProcessorTests`, `Classi
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
 | 2026-12-30 | T-901 | not assigned | change | The "require manual review" setting is removed. The conditions are corrected to what the code does (default threshold 85, error rules, empty columns, AI values) | 6 |
+| 2026-12-31 | T-901 | not assigned | change | The "require manual review" setting is back: a schema that has it on is never approved automatically | 6 |

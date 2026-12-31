@@ -9,14 +9,24 @@ namespace BoldIdp.Application.Reviews.Assignment;
 /// <summary>One person a review can be assigned to, with the number of open (Needs Review or In Review) reviews assigned to them now.</summary>
 public sealed record AssignableReviewerDto(Guid UserId, string Name, string Email, IReadOnlyList<string> Roles, int OpenReviews);
 
+/// <summary>Who a review can be assigned to. The Assign dialog and the check of an assignment use the same rule.</summary>
+public sealed class ReviewerRoleLookup(ITenantUserRepository users) : Authorization.IReviewerRoleLookup
+{
+    /// <summary>The roles that grant Review.Work (see <see cref="RolePermissionMap"/>).</summary>
+    private static readonly HashSet<UserRole> ReviewRoles = new() { UserRole.TenantAdmin, UserRole.ManualReviewOperator, UserRole.ProcessingSupervisor };
+
+    public static bool CanReview(TenantUser user) =>
+        !user.IsDeleted && user.Status is UserStatus.Accepted or UserStatus.Active && user.Roles.Any(r => ReviewRoles.Contains(r.Role));
+
+    public async Task<bool> IsReviewerAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken = default) =>
+        await users.GetAsync(tenantId, userId, cancellationToken) is { } user && user.TenantId == tenantId && CanReview(user);
+}
+
 /// <summary>Active users of the tenant who can work reviews, for the Assign / Reassign dialog.</summary>
 public sealed record GetAssignableReviewersQuery(Guid TenantId) : IRequest<IReadOnlyList<AssignableReviewerDto>>;
 
 public sealed class GetAssignableReviewersQueryHandler : IRequestHandler<GetAssignableReviewersQuery, IReadOnlyList<AssignableReviewerDto>>
 {
-    /// <summary>The roles that grant Review.Work (see <see cref="RolePermissionMap"/>).</summary>
-    private static readonly HashSet<UserRole> ReviewRoles = new() { UserRole.TenantAdmin, UserRole.ManualReviewOperator, UserRole.ProcessingSupervisor };
-
     private readonly ITenantUserRepository _users;
     private readonly IReviewRepository _reviews;
 
@@ -29,8 +39,7 @@ public sealed class GetAssignableReviewersQueryHandler : IRequestHandler<GetAssi
     public async Task<IReadOnlyList<AssignableReviewerDto>> Handle(GetAssignableReviewersQuery request, CancellationToken cancellationToken)
     {
         var people = (await _users.ListAsync(request.TenantId, cancellationToken))
-            .Where(u => u.TenantId == request.TenantId && !u.IsDeleted && u.Status is UserStatus.Accepted or UserStatus.Active)
-            .Where(u => u.Roles.Any(r => ReviewRoles.Contains(r.Role)))
+            .Where(u => u.TenantId == request.TenantId && ReviewerRoleLookup.CanReview(u))
             .ToList();
         if (people.Count == 0)
         {

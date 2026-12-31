@@ -206,6 +206,17 @@ builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>
 
 var app = builder.Build();
 
+// The in-memory database loses every document on restart. Outside development it is refused, so a missing Database:Provider is noticed
+// at the first start and not after the first restart. Database:AllowInMemory=true permits it on purpose, for example for an image test.
+var databaseOptions = app.Configuration.GetSection("Database").Get<BoldIdp.Infrastructure.DatabaseOptions>() ?? new BoldIdp.Infrastructure.DatabaseOptions();
+if (app.Environment.EnvironmentName is not ("Development" or "Testing")
+    && BoldIdp.Infrastructure.Persistence.DatabaseProviderResolver.Resolve(databaseOptions) == BoldIdp.Infrastructure.Persistence.DatabaseProvider.InMemory
+    && !app.Configuration.GetValue("Database:AllowInMemory", false))
+{
+    throw new InvalidOperationException(
+        "Database:Provider is not set, so all data would be lost on every restart. Set it to PostgreSql or SqlServer, together with Database:ConnectionString.");
+}
+
 // Created now and not when the first secret is saved: outside development it throws without an encryption key, so the server does not start.
 app.Services.GetRequiredService<BoldIdp.Application.Abstractions.ISecretProtector>();
 
@@ -237,7 +248,7 @@ if (emailSettings.IsConfigured)
 }
 else
 {
-    emailLogger.LogWarning("Email sending is off: set Email:Host, and Email:Username to an email address, which is also the sender (environment {Environment}). Invitation and reset links are only written to this log.",
+    emailLogger.LogWarning("Email sending is off: set Email:Host, and Email:Username to an email address, which is also the sender (environment {Environment}). Administrators copy invitation and reset links in Admin > Users.",
         app.Environment.EnvironmentName);
 }
 
@@ -254,12 +265,8 @@ app.UseRouting();
 app.UseCors("ClientApp");
 app.UseRateLimiter();
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger(o => o.OpenApiVersion = Microsoft.OpenApi.OpenApiSpecVersion.OpenApi3_1);
-    app.UseSwaggerUI();
-}
-else
+// The API description lists every endpoint and needs no sign-in, so production does not serve it.
+if (!app.Environment.IsProduction())
 {
     app.UseSwagger(o => o.OpenApiVersion = Microsoft.OpenApi.OpenApiSpecVersion.OpenApi3_1);
     app.UseSwaggerUI();
@@ -287,7 +294,7 @@ app.MapHealthChecks("/health/details", new HealthCheckOptions
 }).AllowAnonymous();
 
 
-app.MapGet("/", () => Results.Redirect("/swagger")).AllowAnonymous();
+app.MapGet("/", () => app.Environment.IsProduction() ? Results.Text("Bold IDP server is running.") : Results.Redirect("/swagger")).AllowAnonymous();
 
 app.Run();
 

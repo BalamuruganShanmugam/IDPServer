@@ -8,8 +8,9 @@ using Microsoft.Extensions.Options;
 namespace BoldIdp.Infrastructure.Identity;
 
 /// <summary>
-/// Sends invitation emails through the SMTP server in the "Email" settings. When no server is configured it only logs
-/// the link (as before). Every email is also kept in the in-memory outbox (tests, local development).
+/// Sends invitation emails through the SMTP server in the "Email" settings. When no server is configured nothing is sent.
+/// The link lets anyone who reads it set the password, so it is written to the log only in Development; everywhere else an administrator
+/// uses "Copy Invite Link" or "Copy Reset Link" in Admin > Users. Every email is also kept in the in-memory outbox (tests, local development).
 /// Never throws for delivery problems: the result tells the administrator what happened.
 /// </summary>
 public sealed class SmtpInvitationEmailSender : IInvitationEmailSender
@@ -17,9 +18,11 @@ public sealed class SmtpInvitationEmailSender : IInvitationEmailSender
     private readonly InMemoryInvitationOutbox _outbox;
     private readonly IOptionsMonitor<EmailSettings> _settings;
     private readonly ILogger<SmtpInvitationEmailSender> _logger;
+    private readonly bool _logLinks;
 
-    public SmtpInvitationEmailSender(InMemoryInvitationOutbox outbox, IOptionsMonitor<EmailSettings> settings, ILogger<SmtpInvitationEmailSender> logger)
+    public SmtpInvitationEmailSender(InMemoryInvitationOutbox outbox, IOptionsMonitor<EmailSettings> settings, ILogger<SmtpInvitationEmailSender> logger, bool logLinks = false)
     {
+        _logLinks = logLinks;
         _outbox = outbox;
         _settings = settings;
         _logger = logger;
@@ -32,7 +35,7 @@ public sealed class SmtpInvitationEmailSender : IInvitationEmailSender
 
         if (!settings.IsConfigured)
         {
-            _logger.LogInformation("Email is not configured. \"{Subject}\" for {Email}. Link: {AcceptUrl}", email.Subject, email.ToEmail, email.AcceptUrl);
+            _logger.LogInformation("Email is not configured. \"{Subject}\" for {Email}. {Link}", email.Subject, email.ToEmail, LinkText(email));
             return InvitationDelivery.NotConfigured;
         }
 
@@ -64,12 +67,14 @@ public sealed class SmtpInvitationEmailSender : IInvitationEmailSender
                 throw;
             }
 
-            // The password is never logged. The link is, so an administrator can still reach the user.
-            _logger.LogWarning(ex, "Email \"{Subject}\" to {Email} could not be sent via {Host}:{Port}. Reason: {Reason} Check: {Hint} Link: {AcceptUrl}",
-                email.Subject, email.ToEmail, settings.Host, settings.Port, Reason(ex), Hint(ex, settings), email.AcceptUrl);
+            // The password is never logged, and the link only in Development.
+            _logger.LogWarning(ex, "Email \"{Subject}\" to {Email} could not be sent via {Host}:{Port}. Reason: {Reason} Check: {Hint} {Link}",
+                email.Subject, email.ToEmail, settings.Host, settings.Port, Reason(ex), Hint(ex, settings), LinkText(email));
             return InvitationDelivery.Failed;
         }
     }
+
+    private string LinkText(InvitationEmail email) => _logLinks ? $"Link: {email.AcceptUrl}" : "The link can be copied in Admin > Users.";
 
     /// <summary>The innermost message, which carries the SMTP server's own answer (e.g. "5.7.8 Username and Password not accepted").</summary>
     private static string Reason(Exception ex)

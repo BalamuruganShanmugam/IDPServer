@@ -238,7 +238,7 @@ internal static class LayoutTableReader
     /// <summary>Footer lines of an item table (subtotal, tax, total, ...). Also used by <see cref="TextTableReader"/>.</summary>
     internal static readonly System.Text.RegularExpressions.Regex FooterLabel = new(
         @"^\s*(sub\s*-?\s*total|grand\s+total|total(\s+(due|amount|tax))?|(sales\s+)?tax|vat|gst|balance(\s+due)?|amount\s+due|discount|shipping|freight)\b",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// The engine can join the headings of neighbouring columns into one cell while the values below stay apart: a bank statement came back
@@ -335,7 +335,7 @@ internal static class LayoutTableReader
     }
 
     private static readonly System.Text.RegularExpressions.Regex NumericToken = new(
-        @"^\(?[-+]?(?:[$€£₹¥])?[-+]?\d[\d,]*(?:\.\d+)?%?\)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"^\(?[-+]?(?:[$€£₹¥])?[-+]?\d[\d,]*(?:\.\d+)?%?\)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// A scan can merge neighbouring cells into one: on an insurance claim the first row's Claimed and Approved amounts came back as one cell
@@ -462,7 +462,7 @@ internal static class LayoutTableReader
     private static bool IsOptionLine(string text) => OptionGlyph.Matches(text).Count >= 2;
 
     private static readonly System.Text.RegularExpressions.Regex OptionGlyph = new(
-        @"(?<=\s)(?:[O0]{1,2}|\[)(?=\s\p{L})", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        @"(?<=\s)(?:[O0]{1,2}|\[)(?=\s\p{L})", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// The full label of a "Label: value" cell. A scan can return a row twice, as whole cells and as pieces: "Lease No:" beside
