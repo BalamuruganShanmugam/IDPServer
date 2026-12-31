@@ -19,7 +19,7 @@ Let a .NET 10 application use every Bold IDP feature through C# methods from one
 
 | Group | Methods built |
 |---|---|
-| `Documents` | `UploadAsync`, `ListAsync`, `GetAsync`, `GetRepositoryAsync`, `GetRecentAsync`, `GetStatusAsync`, `GetFieldsAsync`, `GetFieldListAsync`, `GetSummaryAsync`, `GetDetailsAsync`, `GetClassificationAsync`, `ChangeTypeAsync`, `GetOcrTextAsync`, `GetContentInfoAsync`, `OpenFileAsync`, `GetHistoryAsync`, `ExportHistoryAsync`, `ExportDataAsync`, `ReprocessAsync`, `ReprocessManyAsync`, `ReprocessGroupAsync`, `CountReprocessGroupAsync`, `DeleteAsync`, `DeleteManyAsync`, `GetViewerMetadataAsync`, `GetViewerWorkspaceAsync`, `GetReviewWorkspaceAsync`, `GetDashboardSummaryAsync`, `GetDashboardAsync`, `GetJobProgressAsync` |
+| `Documents` | `UploadAsync`, `ListAsync`, `GetAsync`, `GetRepositoryAsync`, `GetHomeAsync`, `GetConfidencesAsync`, `GetRecentAsync`, `GetStatusAsync`, `GetFieldsAsync`, `GetFieldListAsync`, `GetSummaryAsync`, `GetDetailsAsync`, `GetClassificationAsync`, `ChangeTypeAsync`, `GetOcrTextAsync`, `GetContentInfoAsync`, `OpenFileAsync`, `GetHistoryAsync`, `ExportHistoryAsync`, `ExportDataAsync`, `ReprocessAsync`, `ReprocessManyAsync`, `ReprocessGroupAsync`, `CountReprocessGroupAsync`, `DeleteAsync`, `DeleteManyAsync`, `GetViewerMetadataAsync`, `GetViewerWorkspaceAsync`, `GetReviewWorkspaceAsync`, `GetDashboardSummaryAsync`, `GetDashboardAsync`, `GetJobProgressAsync` |
 | `Reviews` | `ListAsync`, `GetStatsAsync`, `GetAsync`, `ValidateAsync`, `LockAsync`, `KeepLockAsync`, `UnlockAsync`, `SaveDraftAsync`, `ChooseSchemaAsync`, `ApproveAsync`, `RejectAsync`, `ListReviewersAsync`, `AssignAsync`, `ReassignAsync`, `GetHistoryAsync`, `GetAuditAsync`, `ExportAuditAsync` |
 | `Exports` | `ListAsync`, `GetAsync`, `GetHistoryAsync`, `GetAttemptsAsync`, `GetDocumentStatusAsync`, `GetMonitoringAsync`, `ExportDocumentAsync`, `RetryAsync` |
 | `Destinations` | `ListAsync`, `ListByTypeAsync`, `GetAsync`, `CreateAsync`, `UpdateAsync`, `CountWaitingExportsAsync`, `DeleteAsync`, `TestAsync`, `TestUnsavedAsync`, `SendSampleAsync`, `ListPreviewDocumentsAsync`, `GetPreviewValuesAsync`, `DiscoverColumnsAsync`, `ListTablesAsync`, `InspectTablesAsync`, `ListInboxAsync`, `DeliverAsync`, `ListTypesAsync`, `ListDeliveryModesAsync` |
@@ -136,7 +136,7 @@ The server checks permissions on its web addresses. The library does not pass th
 
 - `RolePermissionMap` stays the only place that says what a role may do.
 - Every library method names its permission. It is the permission of the matching route in `openspec/architecture/Server-Api-Map.md`, or "signed in" where the route says so.
-- Files, and the history of a document as a file, may be downloaded only by a Tenant Administrator, as in the server (`ViewerRights`).
+- Files, and the history of a document as a file, may be downloaded only by a Tenant Administrator, a Manual Review Operator and a Processing Supervisor, as in the server (`ViewerRights`).
 - Schema limits work as in S-MR. An item outside the caller's schemas is reported as not found.
 
 ### 5. Methods

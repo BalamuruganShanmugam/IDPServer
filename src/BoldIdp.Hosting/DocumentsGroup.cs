@@ -44,8 +44,20 @@ internal sealed class DocumentsGroup(BoldIdpRuntime runtime) : Group(runtime, na
     public Task<DocumentRepositoryDto> GetAsync(BoldIdpCaller caller, Guid documentId, CancellationToken cancellationToken = default) =>
         RunAsync(caller, async call => Data(await SendAsync(call, new GetDocumentDetailQuery(documentId, Tenant(call)))), cancellationToken);
 
-    public Task<DocumentRepositoryViewDto> GetRepositoryAsync(BoldIdpCaller caller, CancellationToken cancellationToken = default) =>
-        RunAsync(caller, async call => Data(await SendAsync(call, new GetDocumentRepositoryQuery(Tenant(call)))), cancellationToken);
+    public Task<DocumentRepositoryViewDto> GetRepositoryAsync(BoldIdpCaller caller, RepositoryFilter? filter = null, CancellationToken cancellationToken = default) =>
+        RunAsync(caller, async call =>
+        {
+            var page = filter is null
+                ? null
+                : new DocumentPageRequest(Math.Clamp(filter.Page, 1, 1_000_000), Math.Clamp(filter.PageSize, 1, DocumentPageRequest.MaxPageSize), filter.Status, filter.Search, filter.DocumentType, filter.Schema, filter.Source, filter.Approval);
+            return Data(await SendAsync(call, new GetDocumentRepositoryQuery(Tenant(call), page)));
+        }, cancellationToken);
+
+    public Task<HomeDocumentsDto> GetHomeAsync(BoldIdpCaller caller, DateTimeOffset? firstDay = null, int days = 7, CancellationToken cancellationToken = default) =>
+        RunAsync(caller, async call => Data(await SendAsync(call, new GetHomeDocumentsQuery(firstDay, days))), cancellationToken);
+
+    public Task<IReadOnlyList<DocumentConfidenceDto>> GetConfidencesAsync(BoldIdpCaller caller, IReadOnlyCollection<Guid> documentIds, CancellationToken cancellationToken = default) =>
+        RunAsync(caller, async call => Data(await SendAsync(call, new GetDocumentConfidencesQuery(documentIds.ToList()))), cancellationToken);
 
     public Task<DocumentRepositoryViewDto> GetRecentAsync(BoldIdpCaller caller, CancellationToken cancellationToken = default) =>
         RunAsync(caller, async call => Data(await SendAsync(call, new GetRecentDocumentsQuery(Tenant(call)))), cancellationToken);

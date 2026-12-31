@@ -56,11 +56,13 @@ public sealed class DocumentReprocessService
     private readonly IProcessingJobRepository _jobs;
     private readonly IBackgroundJobQueue _queue;
     private readonly ILogger<DocumentReprocessService> _logger;
-    private readonly ICallerSchemaScope? _scope;
+    private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
     public DocumentReprocessService(BoldIdp.Domain.IDocumentRepository documents, IReviewRepository reviews, ReviewLockService locks, ReviewEventDrain drain,
-        IProcessingJobRepository jobs, IBackgroundJobQueue queue, ILogger<DocumentReprocessService>? logger = null, ICallerSchemaScope? scope = null)
+        IProcessingJobRepository jobs, IBackgroundJobQueue queue, ILogger<DocumentReprocessService>? logger = null,
+        BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
+        _scope = scope;
         _documents = documents;
         _reviews = reviews;
         _locks = locks;
@@ -68,16 +70,19 @@ public sealed class DocumentReprocessService
         _jobs = jobs;
         _queue = queue;
         _logger = logger ?? NullLogger<DocumentReprocessService>.Instance;
-        _scope = scope;
     }
 
-    /// <summary>The documents of a scope that can be reprocessed now (in review, failed or rejected; never approved or processing), of the caller's schemas.</summary>
+    /// <summary>The schemas the caller may reprocess documents of. Documents outside them are treated as not existing (D-06).</summary>
+    private async Task<BoldIdp.Application.Identity.SchemaAccess> AccessAsync(CancellationToken ct) =>
+        _scope is null ? BoldIdp.Application.Identity.SchemaAccess.All : await _scope.ForAsync(BoldIdp.Application.Identity.DocumentPermissions.Classify, ct);
+
+    /// <summary>The documents of a scope that can be reprocessed now (in review, failed or rejected; never approved or processing).</summary>
     public async Task<IReadOnlyList<Guid>> CandidatesAsync(Guid tenantId, string scope, CancellationToken ct)
     {
-        var access = _scope is null ? SchemaAccess.All : await _scope.ForAsync(DocumentPermissions.Classify, ct);
+        var access = await AccessAsync(ct);
         var documents = (await _documents.GetAllAsync(ct))
+            .Where(d => BoldIdp.Application.Documents.DocumentScope.Covers(access, d))
             .Where(d => TenantGuard.EnsureTenant(d.TenantId) == tenantId)
-            .Where(d => DocumentScope.Covers(access, d))
             .Where(d => d.Status is DocumentStatus.ReviewRequired or DocumentStatus.Failed)
             .Where(d => DocumentFailureInfo.FileLevelReason(d) is null);
         documents = scope.ToLowerInvariant() switch
@@ -125,8 +130,7 @@ public sealed class DocumentReprocessService
     private async Task<string?> RequestOneAsync(Guid tenantId, Guid documentId, bool reextract, string? actor, string? viewerId, CancellationToken ct)
     {
         var document = await _documents.GetByIdAsync(documentId, ct);
-        // A document outside the caller's schemas is reported as not found, so its existence is not revealed (D-06).
-        if (document is null || !await DocumentScope.AllowsAsync(_scope, DocumentPermissions.Classify, document, ct)) return NotFoundReason;
+        if (document is null || !BoldIdp.Application.Documents.DocumentScope.Covers(await AccessAsync(ct), document)) return NotFoundReason;
         switch (document.Status)
         {
             case DocumentStatus.Completed or DocumentStatus.Archived:

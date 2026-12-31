@@ -93,7 +93,7 @@ With a database the job table is the queue: a job is claimed with a 10 minute le
 | `Integrations:SecretEncryptionKey` | start-up fails. Covers Environment Variables and the AI key only; intake secrets use the Data Protection key ring below |
 | `Identity:BootstrapAdmin` | nobody can sign in to an empty database |
 | `App:PublicUrl` (full http or https address) | start-up logs a warning; links point to `http://localhost:5173` and Microsoft or Google mailbox sign-in is refused. Also the return address of the mailbox sign-in, an allowed origin and the address shown for API sources. Never taken from the request |
-| `Email:Host`, `Email:Username` (an email address, also the sender) | no mail is sent; links are only written to the log |
+| `Email:Host`, `Email:Username` (an email address, also the sender) | no mail is sent; an administrator copies the link (logged only in Development) |
 | `EmailIntake:ConnectorMode` (development only) | `Live`; `appsettings.Development.json` sets `Fake` (simulated mailboxes), which every other environment ignores |
 | `ApiIntake:DataProtectionKeysPath` | encrypted intake secrets may be unreadable after a redeploy |
 | `Cors:AllowedOrigins` | only for client origins other than `App:PublicUrl`; wildcards stop start-up |

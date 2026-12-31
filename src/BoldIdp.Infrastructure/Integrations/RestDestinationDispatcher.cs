@@ -47,6 +47,7 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
 
         try
         {
+            EnsureReadable(request.Url, request.Headers);
             var secret = await _secrets.ResolveSecretAsync(tenantId, request.SecretReference, cancellationToken);
             var client = _httpClientFactory.CreateClient(nameof(RestDestinationDispatcher));
             if (request.AuthType == OAuthClientCredentials)
@@ -93,6 +94,7 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
 
         try
         {
+            EnsureReadable(request.Url, request.Headers);
             var secret = await _secrets.ResolveSecretAsync(tenantId, request.SecretReference, cancellationToken);
             var client = _httpClientFactory.CreateClient(nameof(RestDestinationDispatcher));
             string? bearer = null;
@@ -148,6 +150,15 @@ public sealed class RestDestinationDispatcher : IRestDestinationDispatcher
     }
 
     public const string OAuthClientCredentials = "OAuth 2.0 Client Credentials";
+
+    /// <summary>A header or URL that could not be decrypted is never sent.</summary>
+    private static void EnsureReadable(string? url, IReadOnlyDictionary<string, string>? headers)
+    {
+        if (BoldIdp.Application.Integrations.SavedSecrets.IsEncrypted(url) || headers?.Values.Any(BoldIdp.Application.Integrations.SavedSecrets.IsEncrypted) == true)
+        {
+            throw new InvalidOperationException(BoldIdp.Application.Integrations.SavedSecrets.Unreadable);
+        }
+    }
 
     private async Task<(string? Value, string? Error)> FetchOAuthTokenAsync(HttpClient client, string? tokenUrl, string? clientId, string clientSecret, CancellationToken cancellationToken)
     {

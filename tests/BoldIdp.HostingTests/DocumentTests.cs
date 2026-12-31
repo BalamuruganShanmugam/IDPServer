@@ -74,20 +74,32 @@ public sealed partial class DocumentTests(ServerFixture server) : IClassFixture<
         Assert.Equal(2, page.TotalCount);
         Assert.Empty((await app.Idp.Documents.ListAsync(admin, new DocumentFilter { Search = "no-such-name" })).Items);
         Assert.Equal(new[] { first, second }.Order(), (await app.Idp.Documents.GetRepositoryAsync(admin)).Items.Select(d => d.DocumentId).Order());
+        var tab = await app.Idp.Documents.GetRepositoryAsync(admin, new RepositoryFilter { Page = 2, PageSize = 1 });
+        Assert.Single(tab.Items);
+        Assert.Equal((2, 2, 2), (tab.Page, tab.TotalItems, tab.Metrics!.TotalDocuments));
+        Assert.Equal(0, (await app.Idp.Documents.GetRepositoryAsync(admin, new RepositoryFilter { Search = "no-such-name" })).TotalItems);
         Assert.Equal(2, (await app.Idp.Documents.GetRecentAsync(admin)).TotalCount);
+
+        await WaitForAsync(async () => Finished((await app.Idp.Documents.GetStatusAsync(admin, first)).DocumentStatus));
+        await WaitForAsync(async () => Finished((await app.Idp.Documents.GetStatusAsync(admin, second)).DocumentStatus));
+        var home = await app.Idp.Documents.GetHomeAsync(admin, days: 2);
+        Assert.Equal(new[] { first, second }.Order(), home.Documents.Select(d => d.DocumentId).Order());
+        Assert.Equal(2, home.ReceivedPerDay.Count);
+        Assert.Equal(2, home.ReceivedPerDay.Sum());
+        Assert.Equal([second], (await app.Idp.Documents.GetConfidencesAsync(admin, [second, Guid.NewGuid()])).Select(c => c.DocumentId));
         Assert.Equal(2, (await app.Idp.Documents.GetDashboardSummaryAsync(admin)).Total);
         Assert.Equal(2, (await app.Idp.Documents.GetDashboardAsync(admin)).TotalDocuments);
     }
 
     [Fact]
-    public async Task Everyone_signed_in_may_view_the_file_but_only_an_administrator_may_download_it()
+    public async Task Everyone_signed_in_may_view_the_file_but_only_review_staff_may_download_it()
     {
         await using var app = await TestApp.StartAsync();
         var admin = TestApp.Caller(BoldIdpRole.TenantAdmin());
-        var operatorCaller = TestApp.Caller(BoldIdpRole.ManualReviewOperator());
+        var processor = TestApp.Caller(BoldIdpRole.DocumentProcessor());
         var id = await UploadAsync(app, admin);
 
-        var file = await app.Idp.Documents.OpenFileAsync(operatorCaller, id);
+        var file = await app.Idp.Documents.OpenFileAsync(processor, id);
         await using (file.Content)
         {
             using var copy = new MemoryStream();
@@ -96,8 +108,13 @@ public sealed partial class DocumentTests(ServerFixture server) : IClassFixture<
         }
 
         Assert.Equal(("invoice.pdf", "application/pdf"), (file.FileName, file.ContentType));
-        await Assert.ThrowsAsync<BoldIdpForbiddenException>(() => app.Idp.Documents.OpenFileAsync(operatorCaller, id, download: true));
-        await Assert.ThrowsAsync<BoldIdpForbiddenException>(() => app.Idp.Documents.ExportHistoryAsync(operatorCaller, id, "csv"));
+        await Assert.ThrowsAsync<BoldIdpForbiddenException>(() => app.Idp.Documents.OpenFileAsync(processor, id, download: true));
+        await Assert.ThrowsAsync<BoldIdpForbiddenException>(() => app.Idp.Documents.ExportHistoryAsync(processor, id, "csv"));
+        foreach (var role in new[] { BoldIdpRole.ManualReviewOperator(), BoldIdpRole.ProcessingSupervisor() })
+        {
+            await (await app.Idp.Documents.OpenFileAsync(TestApp.Caller(role), id, download: true)).Content.DisposeAsync();
+        }
+
         await (await app.Idp.Documents.OpenFileAsync(admin, id, download: true)).Content.DisposeAsync();
         await Assert.ThrowsAsync<BoldIdpNotFoundException>(() => app.Idp.Documents.OpenFileAsync(admin, Guid.NewGuid()));
         await Assert.ThrowsAsync<BoldIdpValidationException>(() => app.Idp.Documents.ExportHistoryAsync(admin, id, "docx"));

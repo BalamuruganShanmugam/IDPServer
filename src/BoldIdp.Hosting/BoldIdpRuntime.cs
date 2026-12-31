@@ -7,6 +7,7 @@ using BoldIdp.Application.Health;
 using BoldIdp.Application.Identity;
 using BoldIdp.Application.Processing;
 using BoldIdp.Application.Reviews.Audit;
+using BoldIdp.Application.Reviews.Authorization;
 using BoldIdp.Infrastructure;
 using BoldIdp.Infrastructure.Persistence;
 using BoldIdp.SharedKernel;
@@ -232,6 +233,7 @@ internal sealed class BoldIdpRuntime : IHostedService, IAsyncDisposable
         services.AddSingleton<CallerContext>();
         services.AddSingleton<ICallerPrincipalAccessor>(sp => sp.GetRequiredService<CallerContext>());
         services.AddSingleton<IAuditRequestContext>(sp => sp.GetRequiredService<CallerContext>());
+        if (_options.SignIn == BoldIdpSignIn.App) services.AddSingleton<IReviewerRoleLookup, AppReviewers>();
         if (!_environment.IsDevelopment())
         {
             // As in the server: a random key for the review history is for development only.
@@ -245,6 +247,12 @@ internal sealed class BoldIdpRuntime : IHostedService, IAsyncDisposable
     private void WatchForFailure(IHostedService worker, Task work) => _ = work.ContinueWith(
         t => _logger.LogCritical(t.Exception, "Bold IDP background work {Worker} has stopped after an error. Restart the app.", worker.GetType().Name),
         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+}
+
+/// <summary>When the app signs users in, Bold IDP does not know them. The app checks who may get a review.</summary>
+internal sealed class AppReviewers : IReviewerRoleLookup
+{
+    public Task<bool> IsReviewerAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken = default) => Task.FromResult(true);
 }
 
 /// <summary>One checked call: the core's services and the resolved caller.</summary>

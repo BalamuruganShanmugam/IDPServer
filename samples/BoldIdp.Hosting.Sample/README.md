@@ -40,7 +40,7 @@ dotnet user-secrets set "BoldIdp:DatabaseProvider" "PostgreSql"
 ```
 
 ```powershell
-dotnet user-secrets set "BoldIdp:ConnectionString" "Host=localhost;Database=my_app_bold_idp;Username=...;Password=..."
+dotnet user-secrets set "BoldIdp:ConnectionString" "Host=localhost;Database=my_app_bold_idp;Username=<user>;Password=<password>"
 ```
 
 ```powershell

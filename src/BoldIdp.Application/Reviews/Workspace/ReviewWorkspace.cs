@@ -109,6 +109,7 @@ public sealed record ReviewWorkspaceValidationIssueDto(string FieldName, string 
 /// is the flag an export step must honor.
 /// </summary>
 public sealed record ReviewWorkspaceValidationDto(
+    bool RequireManualReview,
     bool HighlightFailedFields,
     bool BlockExportOnValidationFailure,
     bool ExportBlocked,
@@ -308,7 +309,7 @@ public sealed class GetReviewWorkspaceQueryHandler : IRequestHandler<GetReviewWo
         var settings = package.ReviewSettings;
         var hasError = issues.Any(i => i.Severity == "error");
         return new ReviewWorkspaceValidationDto(
-            settings.HighlightFailedFields, settings.BlockExportOnValidationFailure,
+            settings.RequireManualReview, settings.HighlightFailedFields, settings.BlockExportOnValidationFailure,
             // An override approval accepted the failures, so it does not block export (same rule as the export step).
             settings.BlockExportOnValidationFailure && hasError && !overridden, issues.Count, issues.Concat(notEvaluated).ToList());
     }

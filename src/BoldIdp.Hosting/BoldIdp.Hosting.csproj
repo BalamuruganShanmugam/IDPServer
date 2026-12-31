@@ -56,15 +56,15 @@
     <PackageReference Include="Microsoft.Graph" Version="5.105.0" PrivateAssets="none" />
     <PackageReference Include="Microsoft.Kiota.Abstractions" Version="1.22.2" PrivateAssets="none" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.*" PrivateAssets="none" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.150.1" PrivateAssets="none" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" PrivateAssets="none" />
     <PackageReference Include="SSH.NET" Version="2026.0.1" PrivateAssets="none" />
     <PackageReference Include="Syncfusion.AI.Core" Version="36.1.29" PrivateAssets="none" />
     <PackageReference Include="Syncfusion.AI.Governance" Version="36.1.29" PrivateAssets="none" />
     <PackageReference Include="Syncfusion.AI.Providers" Version="36.1.29" PrivateAssets="none" />
-    <PackageReference Include="Syncfusion.Pdf.Imaging.Net.Core" Version="35.1.43" PrivateAssets="none" />
-    <PackageReference Include="Syncfusion.Pdf.Net.Core" Version="35.1.43" PrivateAssets="none" />
-    <PackageReference Include="Syncfusion.PDF.OCR.Net.Core" Version="35.1.43" PrivateAssets="none" />
-    <PackageReference Include="Syncfusion.SmartDataExtractor.Net.Core" Version="35.1.43" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.Pdf.Imaging.Net.Core" Version="36.1.28" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.Pdf.Net.Core" Version="36.1.28" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.PDF.OCR.Net.Core" Version="36.1.28" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.SmartDataExtractor.Net.Core" Version="36.1.28" PrivateAssets="none" />
   </ItemGroup>
 
 </Project>

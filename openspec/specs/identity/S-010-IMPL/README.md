@@ -9,7 +9,7 @@ This spec adds built-in sign-in to the Bold IDP server. Every file is given in f
 | Email and password sign-in | `POST /auth/login` returns an opaque bearer token (8 hours). Only a SHA-256 hash of the token is stored. Passwords are hashed with PBKDF2 (310 000 iterations). |
 | Roles and permissions | Five roles: Tenant Administrator, Schema Designer, Document Processor, Manual Review Operator, Processing Supervisor. The three operational roles can be limited to selected schemas. Permissions are sent to the client at sign-in. |
 | User administration | Admin › Users: invite, edit, disable, enable, delete, resend invitation, copy invitation link. The last active Tenant Administrator cannot be removed, disabled or demoted. |
-| Invitations by email | The invitation (valid 14 days) is sent by SMTP when `Email` is configured. Without SMTP the link is written to the log and can be copied in the UI. |
+| Invitations by email | The invitation (valid 14 days) is sent by SMTP when `Email` is configured. Without SMTP an administrator copies the link in the UI; it is written to the log only in Development. |
 | Forgot password / admin reset | Self-service link valid 1 hour, admin-issued link valid 24 hours, 1 minute between requests. The answer never reveals whether an email exists. |
 | Admin audit log | Records user changes, sign-in and sign-out, password resets and schema Created / Updated / Cloned / Published / Deleted. |
 | Bootstrap administrator | Created at start-up from `Identity:BootstrapAdmin` when no user exists. Development: john@bold-idp.local / demo1234. |

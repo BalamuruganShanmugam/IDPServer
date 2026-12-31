@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using BoldIdp.Application.Reviews.Authorization;
 
 namespace BoldIdp.Application.Identity;
 
@@ -9,7 +10,9 @@ public static class ViewerRights
     public static string? ViewerId(ClaimsPrincipal user) =>
         user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub") ?? user.Identity?.Name;
 
-    public static bool CanDownload(ClaimsPrincipal user) => user.IsInRole("TenantAdmin") || user.IsInRole("Reviewer");
+    /// <summary>Tenant Administrators and everyone who can work reviews (Manual Review Operator, Processing Supervisor).</summary>
+    public static bool CanDownload(ClaimsPrincipal user) => user.IsInRole("TenantAdmin") || user.HasClaim(ReviewPermissions.ClaimType, ReviewPermissions.Work);
 
-    public static bool CanReview(ClaimsPrincipal user) => user.IsInRole("TenantAdmin") || user.IsInRole("Reviewer");
+    /// <summary>Only for the older review view of a document. Reviewers use the reviews, which check permissions and schema scope.</summary>
+    public static bool CanReview(ClaimsPrincipal user) => user.IsInRole("TenantAdmin");
 }

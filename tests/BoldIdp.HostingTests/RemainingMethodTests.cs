@@ -125,6 +125,10 @@ public sealed class RemainingMethodTests
         Assert.Equal(("Mei Lin", "ManualReviewOperator"), (saved.Name, Assert.Single(saved.Roles).Role));
         // A reviewer now, so a review can be given to this person.
         Assert.Contains(await app.Idp.Reviews.ListReviewersAsync(admin), r => r.UserId == user.Id && r.Name == "Mei Lin" && r.OpenReviews == 0);
+        var review = await ReviewOfAsync(app, admin, await UploadAsync(app, admin));
+        var rowVersion = (await app.Idp.Reviews.GetAsync(admin, review)).Review.RowVersion;
+        await Assert.ThrowsAsync<BoldIdpValidationException>(() => app.Idp.Reviews.AssignAsync(admin, review, Guid.NewGuid(), rowVersion));
+        Assert.Equal(user.Id, (await app.Idp.Reviews.AssignAsync(admin, review, user.Id, rowVersion)).AssignedTo);
 
         Assert.Equal("Sent", (await users.SendPasswordResetAsync(admin, user.Id)).Delivery);
         await app.Idp.Auth.InspectPasswordResetAsync(Token(mail.Sent[2].AcceptUrl), Address);

@@ -51,6 +51,8 @@ public sealed class PermissionTests(ServerFixture server) : IClassFixture<Server
         ["Documents.ListAsync"] = (idp, c) => idp.Documents.ListAsync(c),
         ["Documents.GetAsync"] = (idp, c) => idp.Documents.GetAsync(c, Guid.NewGuid()),
         ["Documents.GetRepositoryAsync"] = (idp, c) => idp.Documents.GetRepositoryAsync(c),
+        ["Documents.GetHomeAsync"] = (idp, c) => idp.Documents.GetHomeAsync(c),
+        ["Documents.GetConfidencesAsync"] = (idp, c) => idp.Documents.GetConfidencesAsync(c, [Guid.NewGuid()]),
         ["Documents.GetRecentAsync"] = (idp, c) => idp.Documents.GetRecentAsync(c),
         ["Documents.GetClassificationAsync"] = (idp, c) => idp.Documents.GetClassificationAsync(c, Guid.NewGuid()),
         ["Documents.ChangeTypeAsync"] = (idp, c) => idp.Documents.ChangeTypeAsync(c, Guid.NewGuid(), "Invoice", "wrong type"),
@@ -296,7 +298,7 @@ public sealed class PermissionTests(ServerFixture server) : IClassFixture<Server
                 var error = await Record.ExceptionAsync(() => call(app.Idp, caller));
                 var operation = Operations.All[name];
                 var allowed = operation.Permissions.All(permissions.Contains)
-                    && (!operation.NeedsDownload || role == UserRole.TenantAdmin);
+                    && (!operation.NeedsDownload || role is UserRole.TenantAdmin or UserRole.ManualReviewOperator or UserRole.ProcessingSupervisor);
 
                 Assert.True(allowed != error is BoldIdpForbiddenException, $"{role} calling {name}: {error?.GetType().Name ?? "no error"}: {error?.Message}");
                 Assert.True(error is null or BoldIdpException, $"{role} calling {name}: {error}");

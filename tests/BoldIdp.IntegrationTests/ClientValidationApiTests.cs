@@ -43,7 +43,6 @@ public sealed class ClientValidationApiTests : IClassFixture<WebApplicationFacto
         var put = await SendAsync(HttpMethod.Put, $"{Base}/{id}/validation/client", new
         {
             rules = new[] { new { fieldName = "InvoiceNumber", required = true, validationType = "Regex", rule = "^INV-[0-9]+$", minimumConfidence = 90 } },
-            // requireManualReview was removed; a caller that still sends it is not refused, and it is not kept.
             reviewSettings = new { requireManualReview = true, highlightFailedFields = true, blockExportOnValidationFailure = true }
         }, $"\"{version}\"");
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
@@ -56,7 +55,7 @@ public sealed class ClientValidationApiTests : IClassFixture<WebApplicationFacto
         Assert.Equal("^INV-[0-9]+$", rule.GetProperty("rule").GetString());
         Assert.Equal(90, rule.GetProperty("minimumConfidence").GetInt32());
         var settings = client.GetProperty("reviewSettings");
-        Assert.False(settings.TryGetProperty("requireManualReview", out _));
+        Assert.True(settings.GetProperty("requireManualReview").GetBoolean());
         Assert.True(settings.GetProperty("highlightFailedFields").GetBoolean());
         Assert.True(settings.GetProperty("blockExportOnValidationFailure").GetBoolean());
 

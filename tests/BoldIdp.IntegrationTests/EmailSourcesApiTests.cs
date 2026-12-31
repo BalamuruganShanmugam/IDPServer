@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 
@@ -11,7 +12,9 @@ public sealed class EmailSourcesApiTests : IClassFixture<WebApplicationFactory<P
 {
     private readonly WebApplicationFactory<Program> _factory;
 
-    public EmailSourcesApiTests(WebApplicationFactory<Program> factory) => _factory = factory;
+    // Set here, because a developer's own user secrets can switch the mailboxes to Live.
+    public EmailSourcesApiTests(WebApplicationFactory<Program> factory) =>
+        _factory = factory.WithWebHostBuilder(b => b.UseSetting("EmailIntake:ConnectorMode", "Fake"));
 
     private static object Gmail(string name = "Purchase orders", string account = "orders@example.com") => new
     {

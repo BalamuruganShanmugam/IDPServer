@@ -52,7 +52,7 @@ Any field change triggers this, also aliases, thresholds, required, display name
 - Data types: string, number, decimal, integer, date, boolean, currency, table, address, array, object. The client offers fewer (S-005R).
 - `ValidationRuleEngine` runs required, pattern, length, min, max, range, date, list, minimum confidence, column totals, and the table rules `minRows`, `maxRows`, `rowFormula`; plus the schema's expression rules. `crossField` and other custom rules are stored, not run.
 - A rule on a column runs per row. A required table without rows is an error. A rule whose field has no value is reported as not evaluated, except required.
-- Review settings: `highlightFailedFields`, `blockExportOnValidationFailure`.
+- Review settings: `requireManualReview`, `highlightFailedFields`, `blockExportOnValidationFailure`.
 
 ## 5. Classifier settings and their effect
 
@@ -88,3 +88,4 @@ Tests: `SchemaPackages*ApiTests`, `SchemaPackageArtifactContractTests`, `ClientC
 | 2026-12-29 | T-remove-never-send-ai | not assigned | feature | Removed `neverSendToAi` from classifier.json: a document type can no longer be kept out of AI. Tests NOT RUN | 5 |
 | 2026-12-30 | T-901 | not assigned | change | `requireManualReview` is removed from the review settings; it is ignored when sent or stored | 4 |
 | 2026-12-30 | TBD | not assigned | bugfix | A save accepted two top-level fields with the same name and a confidence threshold outside 50 to 100 | 2 |
+| 2026-12-31 | T-901 | not assigned | change | `requireManualReview` is back in the review settings, on for new schemas | 4 |

@@ -85,7 +85,7 @@ public sealed class SchemaDesignerConfigurationTests
             new DesignerValidationDto(
                 [new ValidationRuleDefinition("inv-regex", "Invoice format", null, "InvoiceNumber", ValidationRuleType.Pattern,
                     new Dictionary<string, JsonElement> { ["pattern"] = JsonSerializer.SerializeToElement("^INV-\\d+$") }, null, true, ValidationSeverity.Error, 90)],
-                new ReviewSettingsDefinition(true, true)),
+                new ReviewSettingsDefinition(true, true, true)),
             new DesignerExportMappingDto("CustomApi", new DesignerApiConfigurationDto("https://erp.example.com/api/invoices", "PUT"),
                 [new DesignerFieldMappingDto("InvoiceNumber", "invoiceNo", "Trim", true, "N/A")]));
 
@@ -158,17 +158,17 @@ public sealed class SchemaDesignerConfigurationTests
 
         var current = ValidationArtifactDefinition.Parse(JsonDocument.Parse("{\"rules\":[" + rule + "],\"reviewSettings\":{\"requireManualReview\":true,\"highlightFailedFields\":true}}").RootElement, Web);
         Assert.Single(current.Rules);
-        // requireManualReview was removed; a file or stored schema that still has it is read and the value is ignored.
-        Assert.Equal(new ReviewSettingsDefinition(true, false), current.ReviewSettings);
+        Assert.Equal(new ReviewSettingsDefinition(true, true, false), current.ReviewSettings);
     }
 
     [Fact]
     public void Validation_Save_Keeps_Review_Settings_When_An_Old_Array_Is_Sent()
     {
-        var p = Invoice().WithReviewSettings(new ReviewSettingsDefinition(false, true));
+        var p = Invoice().WithReviewSettings(new ReviewSettingsDefinition(true, false, true));
         var saved = new ValidationDocumentArtifactChange(JsonDocument.Parse("[]").RootElement);
         var result = saved.GetType().GetMethod("Apply", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(saved, [p, p.Metadata]) as SchemaPackage;
         Assert.True(result!.ReviewSettings.BlockExportOnValidationFailure);
+        Assert.True(result.ReviewSettings.RequireManualReview);
     }
 
     [Theory]
@@ -205,7 +205,7 @@ public sealed class SchemaDesignerConfigurationTests
     public void Engine_Counts_Extracted_Classification_Fields_And_Honours_AutoAssign()
     {
         var weakKeyword = new KeywordDefinition("zzz-unmatched", 0.8);
-        SchemaPackage Pkg(bool auto) => Invoice() is var inv
+        SchemaPackage Pkg(bool auto) => Invoice().WithReviewSettings(null) is var inv
             ? new SchemaPackage(inv.Metadata, inv.DocumentType, inv.SchemaName,
                 new SchemaDefinition(inv.SchemaName, inv.DocumentType, [new FieldDefinition("InvoiceNumber", FieldDataType.String, false, null, 1, "Invoice Number"), new FieldDefinition("VendorName", FieldDataType.String, false, null, 2, "Vendor Name")]),
                 new ClassifierDefinition([weakKeyword], [], [], 0.5, [], LlmEscalationDefinition.Disabled, null, auto,

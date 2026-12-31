@@ -37,7 +37,18 @@ public sealed record GetDocumentsQuery(
     DateTimeOffset? From = null,
     DateTimeOffset? To = null) : IRequest<ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>>;
 
-public sealed record GetDocumentRepositoryQuery(Guid? TenantId = null) : IRequest<ApiResponse<DocumentRepositoryViewDto>>;
+/// <param name="Page">One page with its counts; null returns every document (kept for older clients, slow with many documents).</param>
+public sealed record GetDocumentRepositoryQuery(Guid? TenantId = null, DocumentPageRequest? Page = null) : IRequest<ApiResponse<DocumentRepositoryViewDto>>;
+
+/// <summary>The confidence of the given documents, for the rows of the review queue. Documents the caller may not see are left out.</summary>
+public sealed record GetDocumentConfidencesQuery(IReadOnlyList<Guid> DocumentIds) : IRequest<ApiResponse<IReadOnlyList<DocumentConfidenceDto>>>
+{
+    public const int MaxIds = 100;
+}
+
+/// <summary>The documents the home page shows: the newest that need review, failed or are being processed, and how many arrived per day.</summary>
+/// <param name="FirstDay">The start of the first of the days to count, in the time zone of the caller.</param>
+public sealed record GetHomeDocumentsQuery(DateTimeOffset? FirstDay = null, int Days = 7) : IRequest<ApiResponse<HomeDocumentsDto>>;
 
 public sealed record GetRecentDocumentsQuery(Guid? TenantId = null, int Limit = 5) : IRequest<ApiResponse<DocumentRepositoryViewDto>>;
 
@@ -46,26 +57,50 @@ public sealed record GetDocumentDetailQuery(Guid DocumentId, Guid? TenantId = nu
     public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
 }
 
-public sealed record GetDocumentStatusQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentStatusDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentStatusQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentStatusDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
-public sealed record GetDocumentClassificationQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentClassificationDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentClassificationQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<DocumentClassificationDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
 public sealed record OverrideDocumentClassificationCommand(Guid DocumentId, string DocumentType, string Reason, Guid? TenantId = null, string? ViewerId = null) : IRequest<DocumentClassificationDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
 {
     public string ScopePermission => BoldIdp.Application.Identity.DocumentPermissions.Classify;
 }
 
-public sealed record GetDocumentOcrQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<ApiResponse<OcrResultResponse>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentOcrQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<ApiResponse<OcrResultResponse>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
-public sealed record GetDocumentExtractionQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null) : IRequest<DocumentExtractionDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentExtractionQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null) : IRequest<DocumentExtractionDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
-public sealed record GetDocumentContentQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool Download = false) : IRequest<DocumentViewerContentResult?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentContentQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool Download = false) : IRequest<DocumentViewerContentResult?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
-public sealed record GetDocumentContentInfoQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentContentInfoDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentContentInfoQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentContentInfoDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
-public sealed record GetDocumentViewerMetadataQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentViewerMetadataDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentViewerMetadataQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentViewerMetadataDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
-public sealed record GetDocumentViewerWorkspaceQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentViewerWorkspaceDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentViewerWorkspaceQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentViewerWorkspaceDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
 public sealed record GetDocumentReviewQuery(Guid DocumentId, string? ViewerId = null, Guid? TenantId = null, bool CanDownload = true) : IRequest<DocumentViewerAccessResult<DocumentReviewDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
 {
@@ -662,10 +697,6 @@ public static class DocumentScope
     public static async Task<BoldIdp.Application.Identity.SchemaAccess> ForCallerAsync(BoldIdp.Application.Identity.ICallerSchemaScope? scope, CancellationToken cancellationToken) =>
         scope is null ? BoldIdp.Application.Identity.SchemaAccess.All : await scope.ForAsync(BoldIdp.Application.Identity.PermissionScopes.Any, cancellationToken);
 
-    /// <summary>Whether the caller may use this document with this permission. Always true outside a request (<paramref name="scope"/> is null or has no caller).</summary>
-    public static async Task<bool> AllowsAsync(BoldIdp.Application.Identity.ICallerSchemaScope? scope, string permission, DocumentContext document, CancellationToken cancellationToken) =>
-        scope is null || Covers(await scope.ForAsync(permission, cancellationToken), document);
-
     /// <summary>A document not yet classified has no schema and stays visible, so an uploader can follow it.</summary>
     public static bool Covers(BoldIdp.Application.Identity.SchemaAccess access, DocumentContext document) =>
         string.IsNullOrWhiteSpace(document.SchemaName) || access.Covers(document.SchemaName);
@@ -683,9 +714,11 @@ public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
     private readonly ApplicationExportJobRepository? _exportJobs;
+    private readonly IDocumentListStore? _lists;
 
-    public GetDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, ApplicationExportJobRepository? exportJobs = null)
+    public GetDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, ApplicationExportJobRepository? exportJobs = null, IDocumentListStore? lists = null)
     {
+        _lists = lists;
         _documentRepository = documentRepository;
         _scope = scope;
         _exportJobs = exportJobs;
@@ -697,7 +730,13 @@ public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery
         var exportStatuses = !string.Equals(request.Stage?.Trim(), nameof(PipelineStage.Export), StringComparison.OrdinalIgnoreCase) || _exportJobs is null
             ? new Dictionary<Guid, List<ExportStatus>>()
             : (await _exportJobs.GetAllAsync(cancellationToken)).GroupBy(job => job.DocumentId).ToDictionary(group => group.Key, group => group.Select(job => job.Status).ToList());
-        var matches = (await _documentRepository.GetAllAsync(cancellationToken))
+        // A page is chosen from the plain columns, and only its rows are read completely. A confidence filter needs the extracted values.
+        var paged = request.Page is > 0 && request.PageSize is > 0;
+        var byHeaders = paged && _lists is not null && !request.Confidence.HasValue;
+        IEnumerable<DocumentContext> source = byHeaders
+            ? await _lists!.GetHeadersAsync(request.From, request.To, null, cancellationToken)
+            : await _documentRepository.GetAllAsync(cancellationToken);
+        var matches = source
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
             .Where(document => DocumentScope.Covers(access, document))
             .Where(document => DocumentInboxSearch.MatchesStatus(document, request.Status))
@@ -712,14 +751,19 @@ public sealed class GetDocumentsQueryHandler : IRequestHandler<GetDocumentsQuery
             .Where(document => request.To is null || document.UploadedAtUtc <= request.To)
             .OrderByDescending(x => x.UploadedAtUtc)
             .ToArray();
-        var documents = matches.Select(DocumentMappingProfile.ToInboxItemDto);
+        IEnumerable<DocumentContext> documents = matches;
 
-        if (request.Page is > 0 && request.PageSize is > 0)
+        if (paged)
         {
-            documents = documents.Skip((request.Page.Value - 1) * request.PageSize.Value).Take(Math.Min(request.PageSize.Value, 200));
+            documents = documents.Skip((request.Page!.Value - 1) * request.PageSize!.Value).Take(Math.Min(request.PageSize.Value, 200));
         }
 
-        return ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>.Success(documents.ToArray(), totalCount: matches.Length);
+        if (byHeaders)
+        {
+            documents = await _lists!.GetManyAsync(documents.Select(document => document.Id).ToList(), cancellationToken);
+        }
+
+        return ApiResponse<IReadOnlyCollection<DocumentInboxItemDto>>.Success(documents.Select(DocumentMappingProfile.ToInboxItemDto).ToArray(), totalCount: matches.Length);
     }
 }
 
@@ -730,8 +774,11 @@ public sealed class GetDocumentRepositoryQueryHandler : IRequestHandler<GetDocum
     private readonly BoldIdp.Application.Exports.DocumentExportStatuses? _exports;
     private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
-    public GetDocumentRepositoryQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, BoldIdp.Application.Exports.DocumentExportStatuses? exports = null)
+    private readonly IDocumentListStore? _lists;
+
+    public GetDocumentRepositoryQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, BoldIdp.Application.Exports.DocumentExportStatuses? exports = null, IDocumentListStore? lists = null)
     {
+        _lists = lists;
         _exports = exports;
         _documentRepository = documentRepository;
         _reviewRepository = reviewRepository;
@@ -741,6 +788,11 @@ public sealed class GetDocumentRepositoryQueryHandler : IRequestHandler<GetDocum
     public async Task<ApiResponse<DocumentRepositoryViewDto>> Handle(GetDocumentRepositoryQuery request, CancellationToken cancellationToken)
     {
         var access = await DocumentScope.ForCallerAsync(_scope, cancellationToken);
+        if (request.Page is not null && _lists is not null)
+        {
+            return ApiResponse<DocumentRepositoryViewDto>.Success(await PageAsync(_lists, request.Page, access, cancellationToken));
+        }
+
         var allDocuments = (await _documentRepository.GetAllAsync(cancellationToken))
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
             .Where(document => DocumentScope.Covers(access, document))
@@ -764,6 +816,64 @@ public sealed class GetDocumentRepositoryQueryHandler : IRequestHandler<GetDocum
 
         return ApiResponse<DocumentRepositoryViewDto>.Success(response);
     }
+
+    private async Task<DocumentRepositoryViewDto> PageAsync(IDocumentListStore lists, DocumentPageRequest request, BoldIdp.Application.Identity.SchemaAccess access, CancellationToken cancellationToken)
+    {
+        var page = await lists.GetPageAsync(request, access, cancellationToken);
+        var exports = _exports is null ? null : await _exports.ForManyAsync(page.Documents.Select(document => document.Id).ToList(), cancellationToken);
+        int Count(DocumentListState state) => page.States.GetValueOrDefault(state);
+
+        return new DocumentRepositoryViewDto
+        {
+            Items = page.Documents.Select(document => RepositoryInvestigation.WithReview(
+                DocumentMappingProfile.ToRepositoryDto(document) with { Export = exports?.GetValueOrDefault(document.Id, BoldIdp.Application.Exports.DocumentExportStatuses.None) }, page.Reviews)).ToArray(),
+            TotalCount = page.Total,
+            LastUpdated = page.Documents.Count == 0 ? null : page.Documents.Max(document => document.UpdatedAtUtc),
+            Page = request.Page,
+            PageSize = request.PageSize,
+            TotalItems = page.Total,
+            PageCount = Math.Max(1, (page.Total + request.PageSize - 1) / request.PageSize),
+            Metrics = new DocumentListMetricsDto(page.States.Values.Sum(), Count(DocumentListState.Processing), Count(DocumentListState.ReviewRequired), Count(DocumentListState.InReview),
+                Count(DocumentListState.Completed), Count(DocumentListState.Rejected), Count(DocumentListState.Failed)),
+            ApprovalCounts = new DocumentApprovalCountsDto(page.ApprovedAutomatically + page.ApprovedByReview, page.ApprovedAutomatically, page.ApprovedByReview),
+            FilterOptions = new DocumentFilterOptionsDto(page.Types, page.Schemas, page.Sources)
+        };
+    }
+}
+
+public sealed class GetDocumentConfidencesQueryHandler(IDocumentListStore lists, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
+    : IRequestHandler<GetDocumentConfidencesQuery, ApiResponse<IReadOnlyList<DocumentConfidenceDto>>>
+{
+    public async Task<ApiResponse<IReadOnlyList<DocumentConfidenceDto>>> Handle(GetDocumentConfidencesQuery request, CancellationToken cancellationToken)
+    {
+        var access = await DocumentScope.ForCallerAsync(scope, cancellationToken);
+        var documents = await lists.GetManyAsync(request.DocumentIds.Distinct().Take(GetDocumentConfidencesQuery.MaxIds).ToList(), cancellationToken);
+        return ApiResponse<IReadOnlyList<DocumentConfidenceDto>>.Success(documents.Where(document => DocumentScope.Covers(access, document))
+            .Select(DocumentMappingProfile.ToRepositoryDto)
+            .Select(document => new DocumentConfidenceDto(document.DocumentId, document.DisplayFileName, document.ClassificationConfidence, document.Confidence)).ToArray());
+    }
+}
+
+public sealed class GetHomeDocumentsQueryHandler(IDocumentListStore lists, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
+    : IRequestHandler<GetHomeDocumentsQuery, ApiResponse<HomeDocumentsDto>>
+{
+    /// <summary>As many as the home page shows of each kind.</summary>
+    private const int PerStatus = 10;
+
+    public async Task<ApiResponse<HomeDocumentsDto>> Handle(GetHomeDocumentsQuery request, CancellationToken cancellationToken)
+    {
+        var access = await DocumentScope.ForCallerAsync(scope, cancellationToken);
+        var documents = new List<DocumentContext>();
+        foreach (var status in new[] { DocumentStatus.ReviewRequired, DocumentStatus.Failed, DocumentStatus.Processing, DocumentStatus.Uploaded })
+        {
+            documents.AddRange(await lists.GetNewestAsync(status, PerStatus, access, cancellationToken));
+        }
+
+        var days = Math.Clamp(request.Days, 1, 31);
+        var first = request.FirstDay ?? new DateTimeOffset(DateTime.UtcNow.Date.AddDays(1 - days), TimeSpan.Zero);
+        var counts = await lists.CountPerDayAsync(Enumerable.Range(0, days).Select(day => first.AddDays(day)).ToList(), access, cancellationToken);
+        return ApiResponse<HomeDocumentsDto>.Success(new HomeDocumentsDto(documents.Select(DocumentMappingProfile.ToInboxItemDto).ToArray(), counts));
+    }
 }
 
 public sealed class GetRecentDocumentsQueryHandler : IRequestHandler<GetRecentDocumentsQuery, ApiResponse<DocumentRepositoryViewDto>>
@@ -771,24 +881,27 @@ public sealed class GetRecentDocumentsQueryHandler : IRequestHandler<GetRecentDo
     private readonly IDocumentRepository _documentRepository;
     private readonly BoldIdp.Application.Abstractions.Repositories.IReviewRepository _reviewRepository;
     private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
+    private readonly IDocumentListStore? _lists;
 
-    public GetRecentDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
+    public GetRecentDocumentsQueryHandler(IDocumentRepository documentRepository, BoldIdp.Application.Abstractions.Repositories.IReviewRepository reviewRepository, BoldIdp.Application.Identity.ICallerSchemaScope? scope = null, IDocumentListStore? lists = null)
     {
         _documentRepository = documentRepository;
         _reviewRepository = reviewRepository;
         _scope = scope;
+        _lists = lists;
     }
 
     public async Task<ApiResponse<DocumentRepositoryViewDto>> Handle(GetRecentDocumentsQuery request, CancellationToken cancellationToken)
     {
         var access = await DocumentScope.ForCallerAsync(_scope, cancellationToken);
-        var allDocuments = (await _documentRepository.GetAllAsync(cancellationToken))
+        var allDocuments = (_lists is null ? await _documentRepository.GetAllAsync(cancellationToken) : await _lists.GetHeadersAsync(null, null, null, cancellationToken))
             .Where(document => DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
             .Where(document => DocumentScope.Covers(access, document))
             .OrderByDescending(document => document.CreatedAt)
             .ToArray();
 
-        var recent = allDocuments.Take(Math.Max(request.Limit, 0)).ToArray();
+        IReadOnlyCollection<DocumentContext> recent = allDocuments.Take(Math.Max(request.Limit, 0)).ToArray();
+        if (_lists is not null) recent = await _lists.GetManyAsync(recent.Select(document => document.Id).ToList(), cancellationToken);
         var reviews = await RepositoryInvestigation.ReviewIdsByDocumentAsync(_reviewRepository, recent, cancellationToken);
         var documents = recent
             .Select(document => RepositoryInvestigation.WithReview(DocumentMappingProfile.ToRepositoryDto(document), reviews))
@@ -820,12 +933,7 @@ public sealed class GetDocumentOcrQueryHandler : IRequestHandler<GetDocumentOcrQ
     public async Task<ApiResponse<OcrResultResponse>> Handle(GetDocumentOcrQuery request, CancellationToken cancellationToken)
     {
         var document = await _documentRepository.GetByIdAsync(request.DocumentId, cancellationToken);
-        if (document is null)
-        {
-            return ApiResponse<OcrResultResponse>.Failure($"Document '{request.DocumentId}' was not found.");
-        }
-
-        if (!DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
+        if (document is null || !DocumentViewerSecurity.HasTenantAccess(document, request.TenantId))
         {
             return ApiResponse<OcrResultResponse>.Failure($"Document '{request.DocumentId}' was not found.");
         }
@@ -1637,7 +1745,7 @@ internal static class DocumentInboxSearch
         };
     }
 
-    /// <summary>The Home/Monitor pipeline stage (Ingest, Classify, Extract, Validate, Review), ST-011.</summary>
+    /// <summary>The Home/Monitor pipeline stage (Ingest, OCR, Classify, Extract, Validate, Review), ST-011.</summary>
     public static bool MatchesStage(DocumentContext document, string stage, IReadOnlyCollection<ExportStatus> exportJobs)
     {
         if (string.Equals(stage.Trim(), nameof(PipelineStage.Export), StringComparison.OrdinalIgnoreCase))

@@ -1,5 +1,4 @@
 using BoldIdp.Application.Reviews;
-using BoldIdp.Application.Reviews.Authorization;
 using BoldIdp.Application.Reviews.Creation;
 
 namespace BoldIdp.Infrastructure.Repositories.InMemory;
@@ -25,15 +24,4 @@ public sealed class DefaultTenantReviewConfigurationProvider : ITenantReviewConf
 
     public Task<ReviewThresholds> GetAsync(Guid tenantId, CancellationToken cancellationToken) =>
         Task.FromResult(new ReviewThresholds());
-}
-
-/// <summary>Phase 1 placeholder: no user/role store exists, so every user is treated as a Reviewer of its tenant.</summary>
-public sealed class PlaceholderReviewerRoleLookup : IReviewerRoleLookup, IPlaceholderReviewDependency
-{
-    public string Name => "PlaceholderReviewerRoleLookup";
-
-    public string Description => "Every user is accepted as a Reviewer; no user/role management source is connected.";
-
-    public Task<bool> IsReviewerAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(true);
 }

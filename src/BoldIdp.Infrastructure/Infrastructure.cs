@@ -62,6 +62,7 @@ public static class DependencyInjection
         // restored from the database at first use and changes are written back (see Persistence/).
         services.AddSingleton<InMemoryDocumentRepository>(sp => sp.RestorePersistentState(new InMemoryDocumentRepository()));
         services.AddSingleton<IDocumentRepository>(sp => sp.GetRequiredService<InMemoryDocumentRepository>());
+        services.AddSingleton<BoldIdp.Application.Documents.IDocumentListStore, BoldIdp.Application.Documents.InMemoryDocumentListStore>();
         services.AddSingleton<InMemoryDocumentExtractionRepository>(sp => sp.RestorePersistentState(ActivatorUtilities.CreateInstance<InMemoryDocumentExtractionRepository>(sp)));
         services.AddSingleton<IDocumentExtractionRepository>(sp => sp.GetRequiredService<InMemoryDocumentExtractionRepository>());
         services.AddSingleton<IExtractionStorageService, ExtractionStorageService>();
@@ -107,10 +108,9 @@ public static class DependencyInjection
         services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IExportJobRepository, BoldIdp.Infrastructure.Repositories.InMemory.InMemoryExportJobRepository>();
         services.AddSingleton<BoldIdp.Application.Reviews.Creation.IExtractionSchemaService, BoldIdp.Infrastructure.Repositories.InMemory.PlaceholderExtractionSchemaService>();
         services.AddSingleton<BoldIdp.Application.Reviews.Creation.ITenantReviewConfigurationProvider, BoldIdp.Infrastructure.Repositories.InMemory.DefaultTenantReviewConfigurationProvider>();
-        services.AddSingleton<BoldIdp.Application.Reviews.Authorization.IReviewerRoleLookup, BoldIdp.Infrastructure.Repositories.InMemory.PlaceholderReviewerRoleLookup>();
+        services.AddSingleton<BoldIdp.Application.Reviews.Authorization.IReviewerRoleLookup, BoldIdp.Application.Reviews.Assignment.ReviewerRoleLookup>();
         services.AddSingleton<BoldIdp.Application.Reviews.IPlaceholderReviewDependency>(sp => (BoldIdp.Application.Reviews.IPlaceholderReviewDependency)sp.GetRequiredService<BoldIdp.Application.Reviews.Creation.IExtractionSchemaService>());
         services.AddSingleton<BoldIdp.Application.Reviews.IPlaceholderReviewDependency>(sp => (BoldIdp.Application.Reviews.IPlaceholderReviewDependency)sp.GetRequiredService<BoldIdp.Application.Reviews.Creation.ITenantReviewConfigurationProvider>());
-        services.AddSingleton<BoldIdp.Application.Reviews.IPlaceholderReviewDependency>(sp => (BoldIdp.Application.Reviews.IPlaceholderReviewDependency)sp.GetRequiredService<BoldIdp.Application.Reviews.Authorization.IReviewerRoleLookup>());
         services.AddSingleton<BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewEventPublisher>();
         services.AddSingleton<BoldIdp.Application.Reviews.Audit.IReviewEventPublisher>(sp => sp.GetRequiredService<BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewEventPublisher>());
         services.AddSingleton<BoldIdp.Application.Reviews.Audit.IReviewEventSource>(sp => sp.GetRequiredService<BoldIdp.Infrastructure.Repositories.InMemory.InMemoryReviewEventPublisher>());
@@ -182,6 +182,7 @@ public static class DependencyInjection
         {
             // Documents and reviews are read from and written to their own tables on every call (no in-process copy).
             services.AddSingleton<IDocumentRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseDocumentRepository>();
+            services.AddSingleton<BoldIdp.Application.Documents.IDocumentListStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseDocumentListStore>();
             services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IDocumentRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseDocumentRecordRepository>();
             services.AddSingleton<BoldIdp.Application.Abstractions.Repositories.IReviewRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseReviewRepository>();
             services.AddSingleton<IDocumentExtractionRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseDocumentExtractionRepository>();
@@ -213,7 +214,9 @@ public static class DependencyInjection
             services.AddSingleton<BoldIdp.Application.EmailIntake.IEmailIntakeRunStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseEmailIntakeRunStore>();
             BoldIdp.Infrastructure.ApiIntake.ApiIntakeInfrastructureRegistration.UseApiIntakeDatabase(services);
             BoldIdp.Infrastructure.EmailIntake.EmailIntakeInfrastructureRegistration.UseEmailIntakeDatabase(services);
-            services.AddSingleton<IIntegrationDestinationRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationDestinationRepository>();
+            services.AddSingleton<BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationDestinationRepository>();
+            services.AddSingleton<IIntegrationDestinationRepository>(sp => sp.GetRequiredService<BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationDestinationRepository>());
+            services.AddHostedService<BoldIdp.Infrastructure.Repositories.Database.DestinationSecretUpgrade>();
             services.AddSingleton<IEnvironmentVariableRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseEnvironmentVariableRepository>();
             // AI settings and usage, on the generic entity table (no migration).
             BoldIdp.Infrastructure.Ai.AiInfrastructureRegistration.UseAiDatabase(services);
@@ -222,6 +225,7 @@ public static class DependencyInjection
             services.AddSingleton<BoldIdp.Application.Identity.IAuthSessionStore, BoldIdp.Infrastructure.Repositories.Database.DatabaseAuthSessionStore>();
             services.AddSingleton<BoldIdp.Application.Identity.IAdminAuditEventRepository, BoldIdp.Infrastructure.Repositories.Database.DatabaseAdminAuditEventRepository>();
             services.AddSingleton<BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationSourceRepository>();
+            services.AddHostedService<BoldIdp.Infrastructure.Repositories.Database.SourceSecretUpgrade>();
             services.AddSingleton<IIntegrationSourceRepository>(sp =>
             {
                 var repository = sp.GetRequiredService<BoldIdp.Infrastructure.Repositories.Database.DatabaseIntegrationSourceRepository>();

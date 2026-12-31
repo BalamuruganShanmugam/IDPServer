@@ -56,10 +56,27 @@ public interface IBoldIdpDocuments
     /// <exception cref="BoldIdpNotFoundException">There is no such document.</exception>
     Task<DocumentRepositoryDto> GetAsync(BoldIdpCaller caller, Guid documentId, CancellationToken cancellationToken = default);
 
-    /// <summary>All documents the caller may see, with their reviews and exports. For long lists use <see cref="ListAsync"/>, which has pages. Needs a signed-in caller.</summary>
+    /// <summary>
+    /// The documents the caller may see, with their reviews and exports. With a filter: one page, with the counts for the tabs and the
+    /// values for the filters of a documents page. Needs a signed-in caller.
+    /// </summary>
     /// <param name="caller">Who asks.</param>
+    /// <param name="filter">Which page, and which documents. Leave it out for every document, which is slow for many.</param>
     /// <param name="cancellationToken">Stops the call.</param>
-    Task<DocumentRepositoryViewDto> GetRepositoryAsync(BoldIdpCaller caller, CancellationToken cancellationToken = default);
+    Task<DocumentRepositoryViewDto> GetRepositoryAsync(BoldIdpCaller caller, RepositoryFilter? filter = null, CancellationToken cancellationToken = default);
+
+    /// <summary>For a home page: the newest documents that need review, failed or are being processed, and how many arrived per day. Needs a signed-in caller.</summary>
+    /// <param name="caller">Who asks.</param>
+    /// <param name="firstDay">The start of the first day to count, in the time zone of the caller. Leave it out to count up to today, in UTC.</param>
+    /// <param name="days">How many days to count, from 1 to 31.</param>
+    /// <param name="cancellationToken">Stops the call.</param>
+    Task<HomeDocumentsDto> GetHomeAsync(BoldIdpCaller caller, DateTimeOffset? firstDay = null, int days = 7, CancellationToken cancellationToken = default);
+
+    /// <summary>How sure Bold IDP is about some documents. Documents that do not exist or that the caller may not see are left out. Needs a signed-in caller.</summary>
+    /// <param name="caller">Who asks.</param>
+    /// <param name="documentIds">The documents. Only the first 100 are answered.</param>
+    /// <param name="cancellationToken">Stops the call.</param>
+    Task<IReadOnlyList<DocumentConfidenceDto>> GetConfidencesAsync(BoldIdpCaller caller, IReadOnlyCollection<Guid> documentIds, CancellationToken cancellationToken = default);
 
     /// <summary>The five newest documents, and how many there are. Needs a signed-in caller.</summary>
     /// <param name="caller">Who asks.</param>
@@ -102,7 +119,7 @@ public interface IBoldIdpDocuments
     /// <summary>Opens the file for viewing or downloading. Images are given as PDF for viewing. Dispose the content afterwards. It is written to the history. Needs a signed-in caller.</summary>
     /// <param name="caller">Who asks.</param>
     /// <param name="documentId">The document.</param>
-    /// <param name="download">True for the original file, as a download. Only a Tenant Administrator may do this.</param>
+    /// <param name="download">True for the original file, as a download. Only a Tenant Administrator, a Manual Review Operator and a Processing Supervisor may do this.</param>
     /// <param name="cancellationToken">Stops the call.</param>
     /// <exception cref="BoldIdpNotFoundException">There is no such document.</exception>
     /// <exception cref="BoldIdpForbiddenException">The caller may not download files.</exception>
@@ -137,7 +154,7 @@ public interface IBoldIdpDocuments
     /// <exception cref="BoldIdpNotFoundException">There is no such document.</exception>
     Task<IReadOnlyList<DocumentHistoryEventDto>> GetHistoryAsync(BoldIdpCaller caller, Guid documentId, HistoryFilter? filter = null, CancellationToken cancellationToken = default);
 
-    /// <summary>The history as a file. Only for a Tenant Administrator, as every download.</summary>
+    /// <summary>The history as a file. Only for a Tenant Administrator, a Manual Review Operator and a Processing Supervisor, as every download.</summary>
     /// <param name="caller">Who asks.</param>
     /// <param name="documentId">The document.</param>
     /// <param name="format"><c>csv</c> or <c>json</c>.</param>

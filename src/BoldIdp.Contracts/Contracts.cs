@@ -558,7 +558,43 @@ namespace BoldIdp.Contracts.Documents
         public int TotalCount { get; init; }
 
         public DateTimeOffset? LastUpdated { get; init; }
+
+        // Sent only with a paged answer. A client that sees "page" does not page the items itself.
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? Page { get; init; }
+
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? PageSize { get; init; }
+
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? TotalItems { get; init; }
+
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? PageCount { get; init; }
+
+        /// <summary>Counts over every document the caller may see, before the filters.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public DocumentListMetricsDto? Metrics { get; init; }
+
+        /// <summary>The completed documents among the matching ones, by how they were approved.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public DocumentApprovalCountsDto? ApprovalCounts { get; init; }
+
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public DocumentFilterOptionsDto? FilterOptions { get; init; }
     }
+
+    public sealed record DocumentListMetricsDto(int TotalDocuments, int ProcessingDocuments, int NeedsReviewDocuments, int InReviewDocuments, int CompletedDocuments, int RejectedDocuments, int FailedDocuments);
+
+    public sealed record DocumentApprovalCountsDto(int All, int Auto, int Reviewed);
+
+    /// <summary>The values the Documents page offers in its filters.</summary>
+    public sealed record DocumentFilterOptionsDto(IReadOnlyList<string> DocumentTypes, IReadOnlyList<string> SchemaNames, IReadOnlyList<string> Sources);
+
+    public sealed record DocumentConfidenceDto(Guid DocumentId, string DisplayFileName, decimal? ClassificationConfidence, double Confidence);
+
+    /// <summary>The documents of the home page and how many arrived on each day, oldest first.</summary>
+    public sealed record HomeDocumentsDto(IReadOnlyList<DocumentInboxItemDto> Documents, IReadOnlyList<int> ReceivedPerDay);
 
     public sealed record OcrResultResponse
     {

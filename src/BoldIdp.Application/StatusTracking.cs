@@ -7,7 +7,10 @@ using MediatR;
 
 namespace BoldIdp.Application.StatusTracking;
 
-public sealed record GetDocumentStatusTrackingQuery(Guid DocumentId) : IRequest<DocumentStatusDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+public sealed record GetDocumentStatusTrackingQuery(Guid DocumentId) : IRequest<DocumentStatusDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
 public sealed record GetProcessingJobProgressQuery(Guid JobId) : IRequest<ProcessingJobProgressDto?>;
 
@@ -80,19 +83,19 @@ public sealed class GetProcessingJobProgressQueryHandler : IRequestHandler<GetPr
 {
     private readonly IProcessingJobRepository _processingJobRepository;
     private readonly IDocumentRepository _documentRepository;
-    private readonly BoldIdp.Domain.IDocumentRepository _documents;
+    private readonly BoldIdp.Domain.IDocumentRepository? _contexts;
     private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
     public GetProcessingJobProgressQueryHandler(
         IProcessingJobRepository processingJobRepository,
         IDocumentRepository documentRepository,
-        BoldIdp.Domain.IDocumentRepository documents,
+        BoldIdp.Domain.IDocumentRepository? contexts = null,
         BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
+        _contexts = contexts;
+        _scope = scope;
         _processingJobRepository = processingJobRepository;
         _documentRepository = documentRepository;
-        _documents = documents;
-        _scope = scope;
     }
 
     public async Task<ProcessingJobProgressDto?> Handle(GetProcessingJobProgressQuery request, CancellationToken cancellationToken)
@@ -109,9 +112,9 @@ public sealed class GetProcessingJobProgressQueryHandler : IRequestHandler<GetPr
             return null;
         }
 
-        // A job of a document outside the caller's schemas looks like one that does not exist (D-06).
-        if (await _documents.GetByIdAsync(job.DocumentId, cancellationToken) is { } current
-            && !await BoldIdp.Application.Documents.DocumentScope.AllowsAsync(_scope, BoldIdp.Application.Identity.PermissionScopes.Any, current, cancellationToken))
+        // A job is addressed by its own id, so its document's schema is checked here instead of by the scope behavior (D-06).
+        if (_contexts is not null && await _contexts.GetByIdAsync(job.DocumentId, cancellationToken) is { } context
+            && !BoldIdp.Application.Documents.DocumentScope.Covers(await BoldIdp.Application.Documents.DocumentScope.ForCallerAsync(_scope, cancellationToken), context))
         {
             return null;
         }

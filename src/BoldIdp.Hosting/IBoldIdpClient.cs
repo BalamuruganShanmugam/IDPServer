@@ -224,7 +224,7 @@ public interface IBoldIdpReviews
     /// <param name="cancellationToken">Stops the call.</param>
     /// <exception cref="BoldIdpNotFoundException">There is no such review.</exception>
     /// <exception cref="BoldIdpConflictException">The RowVersion is old, or the review is already finished.</exception>
-    /// <exception cref="BoldIdpValidationException">This user cannot review documents of this schema.</exception>
+    /// <exception cref="BoldIdpValidationException">This user cannot review documents of this schema. When Bold IDP signs users in: there is no such user, or it may not review.</exception>
     Task<AssignReviewResponse> AssignAsync(BoldIdpCaller caller, Guid reviewId, Guid reviewerId, string? rowVersion, string? notes = null, Guid? correlationId = null, CancellationToken cancellationToken = default);
 
     /// <summary>Moves an assigned review to another user. When your app signs users in, it must check that this user exists and may review. Permission: Review.Assign.</summary>
@@ -238,7 +238,7 @@ public interface IBoldIdpReviews
     /// <param name="cancellationToken">Stops the call.</param>
     /// <exception cref="BoldIdpNotFoundException">There is no such review.</exception>
     /// <exception cref="BoldIdpConflictException">The RowVersion is old, or the review is already finished.</exception>
-    /// <exception cref="BoldIdpValidationException">The reason is missing, or this user cannot review documents of this schema.</exception>
+    /// <exception cref="BoldIdpValidationException">The reason is missing, or this user cannot review documents of this schema. When Bold IDP signs users in: there is no such user, or it may not review.</exception>
     Task<ReassignReviewResponse> ReassignAsync(BoldIdpCaller caller, Guid reviewId, Guid reviewerId, string reason, string? rowVersion, string? notes = null, Guid? correlationId = null, CancellationToken cancellationToken = default);
 }
 
@@ -534,6 +534,34 @@ public sealed record DocumentFilter
 
     /// <summary>Only documents uploaded up to this time.</summary>
     public DateTimeOffset? To { get; init; }
+}
+
+/// <summary>Which page of the documents to show, and which documents. Type, schema and source are compared as whole values.</summary>
+public sealed record RepositoryFilter
+{
+    /// <summary>The page, starting at 1.</summary>
+    public int Page { get; init; } = 1;
+
+    /// <summary>How many documents on a page, at most 200.</summary>
+    public int PageSize { get; init; } = 10;
+
+    /// <summary>Processing, ReviewRequired, InReview, Completed, Rejected or Failed. Any other value shows all.</summary>
+    public string? Status { get; init; }
+
+    /// <summary>Part of the file name, ID, type, schema or uploader.</summary>
+    public string? Search { get; init; }
+
+    /// <summary>Only documents of this type.</summary>
+    public string? DocumentType { get; init; }
+
+    /// <summary>Only documents of this schema, by its name.</summary>
+    public string? Schema { get; init; }
+
+    /// <summary>Only documents from this source.</summary>
+    public string? Source { get; init; }
+
+    /// <summary>"auto" or "reviewed": only documents approved that way.</summary>
+    public string? Approval { get; init; }
 }
 
 /// <summary>One page of documents.</summary>

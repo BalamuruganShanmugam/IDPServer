@@ -18,7 +18,7 @@ public static class OcrLineFields
 
     private static readonly Regex LabelAmount = new(
         @"^(?<label>\p{L}[\p{L} &/.'-]{1,40}?)\s+(?<value>[$€£₹¥]\s?-?[\d,]+(?:\.\d+)?|-?[\d,]*\d\.\d{2})$",
-        RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     /// <summary>
     /// Adds the fields found only in OCR lines to <paramref name="fields"/> and returns how many were added. <paramref name="pageSizes"/> is

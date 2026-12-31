@@ -54,6 +54,11 @@ RUN lib="$(ls /lib/*-linux-gnu/libdl.so.2 /usr/lib/*-linux-gnu/libdl.so.2 2>/dev
     && ln -sf "$lib" "$(dirname "$lib")/libdl.so" \
     && ldconfig
 
+# Same for Leptonica (OCR): the package only has liblept.so.5, but it is looked up as liblept.so.
+RUN lib="$(ls /lib/*-linux-gnu/liblept.so.5 /usr/lib/*-linux-gnu/liblept.so.5 2>/dev/null | head -n1)" \
+    && test -n "$lib" \
+    && ln -sf "$lib" /app/liblept.so
+
 # Local file storage lives on a volume; the app runs as the image's non-root user.
 RUN mkdir -p /var/lib/boldidp/files && chown -R "$APP_UID" /var/lib/boldidp
 VOLUME ["/var/lib/boldidp/files"]

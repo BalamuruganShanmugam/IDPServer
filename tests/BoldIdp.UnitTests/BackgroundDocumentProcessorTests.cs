@@ -756,6 +756,92 @@ public sealed class BackgroundDocumentProcessorTests
         Assert.False(snapshot.Running);
     }
 
+    // ---- release audit B1: an outage of the queue does not end the worker; B2: a job that never finishes is not started forever ----
+
+    /// <summary>A queue whose first reads fail, as during a database outage.</summary>
+    private sealed class FailingQueue(int failures, bool permanent = false) : ApplicationBackgroundJobQueue
+    {
+        private readonly TestQueue _inner = new();
+        private int _reads;
+
+        public int Reads => Volatile.Read(ref _reads);
+
+        public Task QueueAsync(Guid jobId, CancellationToken cancellationToken = default) => _inner.QueueAsync(jobId, cancellationToken);
+
+        public Task<Guid> DequeueAsync(CancellationToken cancellationToken) =>
+            Interlocked.Increment(ref _reads) <= failures ? throw new InvalidOperationException("database unavailable") : _inner.DequeueAsync(cancellationToken);
+
+        public bool IsPermanentFailure(Exception exception) => permanent;
+    }
+
+    private static BackgroundDocumentProcessor ProcessorOn(Rig rig, ApplicationBackgroundJobQueue queue) =>
+        new(rig.Documents, rig.Jobs, rig.Storage, queue, rig.Legacy, new TestOcrProvider(), new TestExtractionProvider(), new TestExtractionStorageService(rig.Legacy),
+            new KeywordEngine(), RealResolver(), new NoopLogger<BackgroundDocumentProcessor>(), new RecordingReviewRecordService(), rig.State);
+
+    [Fact]
+    public async Task The_Worker_Keeps_Trying_While_The_Queue_Cannot_Be_Read()
+    {
+        var rig = new Rig();
+        var queue = new FailingQueue(failures: 2);
+        rig.Processor = ProcessorOn(rig, queue);
+        var (_, documentId) = await SeedInto(rig, rig.Jobs, "Invoice Number: 1");
+
+        // Startup recovery puts the waiting job on the queue.
+        await WithRunningWorker(rig.Processor, async () =>
+        {
+            await WaitUntilAsync(async () => (await rig.Legacy.GetByIdAsync(documentId))!.Status == DocumentStatus.ReviewRequired);
+            return 0;
+        });
+
+        Assert.True(queue.Reads >= 3);
+    }
+
+    [Fact]
+    public async Task The_Worker_Stops_When_The_Queue_Failure_Is_Permanent()
+    {
+        var rig = new Rig();
+        var queue = new FailingQueue(failures: int.MaxValue, permanent: true);
+        rig.Processor = ProcessorOn(rig, queue);
+
+        await rig.Processor.StartAsync(CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Processor.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(rig.State.Snapshot().Running);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Job_That_Never_Finishes_Is_Failed_After_The_Allowed_Number_Of_Starts(bool rematch)
+    {
+        var rig = Rig.Create();
+        var (jobId, documentId) = await rig.SeedAsync();
+        var job = (await rig.Jobs.GetAsync(jobId))!;
+        job.AttemptCount = ProcessingOptions.DefaultMaxAttempts;
+
+        await (rematch ? rig.Processor.RematchJobAsync(jobId) : rig.Processor.ProcessJobAsync(jobId));
+
+        var document = (await rig.Legacy.GetByIdAsync(documentId))!;
+        Assert.Equal("Failed", (await rig.Jobs.GetAsync(jobId))!.Status);
+        Assert.Equal("Failed", (await rig.Documents.GetAsync(documentId))!.Status);
+        Assert.Equal(DocumentStatus.Failed, document.Status);
+        Assert.DoesNotContain(HistoryEventTypes.ExtractionStarted, AuditActions(document));
+        Assert.Contains(document.AuditTrail, a => a.Metadata.TryGetValue(HistoryEventTypes.ErrorMetadata.ErrorCode, out var code) && code == nameof(ProcessingAttemptsExceededException));
+    }
+
+    [Fact]
+    public async Task The_Last_Allowed_Start_Still_Processes_The_Document_And_Every_Start_Is_Counted_First()
+    {
+        var rig = Rig.Create();
+        var (jobId, documentId) = await rig.SeedAsync();
+        (await rig.Jobs.GetAsync(jobId))!.AttemptCount = ProcessingOptions.DefaultMaxAttempts - 1;
+
+        await rig.Processor.ProcessJobAsync(jobId);
+
+        Assert.Equal(DocumentStatus.ReviewRequired, (await rig.Legacy.GetByIdAsync(documentId))!.Status);
+        Assert.Equal(ProcessingOptions.DefaultMaxAttempts, (await rig.Jobs.GetAsync(jobId))!.AttemptCount);
+    }
+
     // ---- memory: the file bytes are released once a job ends ----
 
     [Theory]

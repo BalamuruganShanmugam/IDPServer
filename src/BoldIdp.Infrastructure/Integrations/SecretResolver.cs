@@ -37,6 +37,11 @@ public sealed class SecretResolver : ISecretResolver
             return _protector.Unprotect(variable.EncryptedValue);
         }
 
+        if (BoldIdp.Application.Integrations.SavedSecrets.IsEncrypted(secretReference))
+        {
+            throw new InvalidOperationException(BoldIdp.Application.Integrations.SavedSecrets.Unreadable);
+        }
+
         return secretReference;
     }
 }

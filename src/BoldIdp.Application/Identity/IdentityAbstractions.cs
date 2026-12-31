@@ -73,7 +73,7 @@ public enum InvitationDelivery
     /// <summary>The mail server accepted the email.</summary>
     Sent,
 
-    /// <summary>No mail server is configured (Email section empty); the link was only written to the log.</summary>
+    /// <summary>No mail server is configured (Email section empty); an administrator copies the link in Admin > Users.</summary>
     NotConfigured,
 
     /// <summary>A mail server is configured but sending failed; the user and the link still exist.</summary>

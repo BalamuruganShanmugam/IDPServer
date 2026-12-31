@@ -161,7 +161,7 @@ public sealed class ReviewStabilizationTests : IClassFixture<WebApplicationFacto
         Assert.Equal("Degraded", body);
         var placeholders = _factory.Services.GetServices<IPlaceholderReviewDependency>().Select(p => p.Name).ToList();
         Assert.Contains("PlaceholderExtractionSchemaService", placeholders);
-        Assert.Contains("PlaceholderReviewerRoleLookup", placeholders);
+        Assert.DoesNotContain(placeholders, name => name.Contains("ReviewerRoleLookup"));
     }
 
     [Fact]

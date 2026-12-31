@@ -26,7 +26,10 @@ public sealed record GetDocumentReviewWorkspaceQuery(
     bool CanReview = false,
     bool CanApprove = false,
     bool CanReject = false,
-    bool CanEditFields = false) : IRequest<DocumentViewerAccessResult<DocumentReviewWorkspaceDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
+    bool CanEditFields = false) : IRequest<DocumentViewerAccessResult<DocumentReviewWorkspaceDto>>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest
+{
+    public string ScopePermission => BoldIdp.Application.Identity.PermissionScopes.Any;
+}
 
 public interface IReviewWorkspaceService
 {

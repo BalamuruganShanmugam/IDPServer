@@ -344,6 +344,7 @@ public abstract class BoldIdpDbContext : DbContext
             e.Property(x => x.Status).HasColumnName("status").HasMaxLength(64).IsRequired();
             e.Property(x => x.CurrentStage).HasColumnName("current_stage").HasMaxLength(64).IsRequired();
             e.Property(x => x.Progress).HasColumnName("progress");
+            e.Property(x => x.AttemptCount).HasColumnName("attempt_count");
             e.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
             e.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
             // Queue lease: shadow columns, never part of the domain object.

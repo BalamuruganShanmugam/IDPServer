@@ -80,7 +80,8 @@ public sealed class SystemSchemaPackageLibrary : ISchemaPackageSource
         var metadata = new PackageMetadata(new PackageId(r.Id), new PackageVersion("1.0.0"), new SchemaVersion("1.0"),
             Created, Created, SchemaSource.System, true);
 
-        return new SchemaPackage(metadata, r.Type, r.Schema, schema, classifier, Docs(r), Mappings(r), [Test(r)]);
+        return new SchemaPackage(metadata, r.Type, r.Schema, schema, classifier, Docs(r), Mappings(r), [Test(r)],
+            reviewSettings: ReviewSettingsDefinition.ForNewSchema());
     }
 
     /// <summary>

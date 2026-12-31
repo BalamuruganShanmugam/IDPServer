@@ -22,6 +22,7 @@ public sealed class MailboxModeTests
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseEnvironment(environment);
+            b.UseSetting("Database:AllowInMemory", "true");
             b.UseSetting("Integrations:SecretEncryptionKey", Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray()));
             if (mode is not null)
             {

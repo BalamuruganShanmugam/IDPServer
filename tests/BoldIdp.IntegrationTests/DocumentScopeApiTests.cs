@@ -40,10 +40,13 @@ public sealed class DocumentScopeApiTests : IClassFixture<WebApplicationFactory<
         var wrong = new List<string>();
         foreach (var route in Reads.Select(r => $"/api/v1/documents/{id}{r}").Append($"/api/v1/processing/jobs/{job}/progress"))
         {
-            if (await StatusAsync(outsider, HttpMethod.Get, route) is var no && no != HttpStatusCode.NotFound) wrong.Add($"outsider GET {route}: {no}");
-            // The review page is closed to this role in any schema; the limit must not change that.
+            // The review page and the download are closed to this role in any schema; the limit must not change that. The download is refused
+            // before the document is looked up, so the answer is the same for every ID.
+            var download = route.EndsWith("/download", StringComparison.Ordinal);
+            var closed = download || route.EndsWith("/review-workspace", StringComparison.Ordinal);
+            if (await StatusAsync(outsider, HttpMethod.Get, route) is var no && no != (download ? HttpStatusCode.Forbidden : HttpStatusCode.NotFound)) wrong.Add($"outsider GET {route}: {no}");
             var expected = await StatusAsync(unlimited, HttpMethod.Get, route);
-            if (expected != (route.EndsWith("/review-workspace", StringComparison.Ordinal) ? HttpStatusCode.Forbidden : HttpStatusCode.OK)) wrong.Add($"unlimited GET {route}: {expected}");
+            if (expected != (closed ? HttpStatusCode.Forbidden : HttpStatusCode.OK)) wrong.Add($"unlimited GET {route}: {expected}");
             if (await StatusAsync(insider, HttpMethod.Get, route) is var yes && yes != expected) wrong.Add($"insider GET {route}: {yes}");
         }
 
@@ -73,8 +76,13 @@ public sealed class DocumentScopeApiTests : IClassFixture<WebApplicationFactory<
         // SG-29: checking values on a review of another schema.
         var review = (await _factory.Services.CreateScope().ServiceProvider.GetRequiredService<IReviewRepository>().ListAsync(BoldIdp.Application.DefaultTenant.Id, null)).First(r => r.DocumentId == id).Id;
         var check = new { modifiedFields = Array.Empty<object>() };
-        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(await UserAsync(client, admin, other, "ManualReviewOperator"), HttpMethod.Post, $"/api/v1/reviews/{review}/validate", check));
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(await UserAsync(client, admin, own, "ManualReviewOperator"), HttpMethod.Post, $"/api/v1/reviews/{review}/validate", check));
+        var (otherReviewer, ownReviewer) = (await UserAsync(client, admin, other, "ManualReviewOperator"), await UserAsync(client, admin, own, "ManualReviewOperator"));
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(otherReviewer, HttpMethod.Post, $"/api/v1/reviews/{review}/validate", check));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(ownReviewer, HttpMethod.Post, $"/api/v1/reviews/{review}/validate", check));
+
+        // Reviewers may download, but only documents of their schemas.
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(otherReviewer, HttpMethod.Get, $"/api/v1/documents/{id}/download"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(ownReviewer, HttpMethod.Get, $"/api/v1/documents/{id}/download"));
 
         var group = await JsonAsync(outsider, HttpMethod.Post, "/api/v1/documents/delete", new { documentIds = new[] { id } });
         Assert.Equal("Document not found.", Assert.Single(group.GetProperty("skipped").EnumerateArray()).GetProperty("reason").GetString());

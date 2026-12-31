@@ -21,6 +21,12 @@ public sealed class AuthService
     private readonly UserMutationGate _gate;
     private readonly ITenantProvider _tenant;
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(8);
+
+    /// <summary>Password checks are slow on purpose. They run side by side, but never on more than half of the processors, so sign-ins cannot stop the server.</summary>
+    private static readonly SemaphoreSlim PasswordChecks = new(Math.Max(2, Environment.ProcessorCount / 2));
+
+    /// <summary>Checked when there is no password to check, so an email without an account takes as long as one with an account.</summary>
+    private static string? _noPasswordHash;
     private readonly TimeProvider _clock;
     private readonly ILogger<AuthService> _logger;
     private readonly AuthenticationCache? _authenticationCache;
@@ -60,20 +66,27 @@ public sealed class AuthService
             throw new UserValidationException(new[] { new UserValidationError("general", UserMessages.LoginFailed) });
         }
 
-        using var _ = await _gate.EnterAsync(cancellationToken);
-        var now = _clock.GetUtcNow();
+        // The slow password check runs before the gate, so sign-ins do not wait for each other. It always runs exactly once, whatever the
+        // account looks like: the time of the answer must not show which emails exist.
         var user = await _users.FindByEmailAsync(TenantId, UserRules.NormalizeEmail(request.Email), cancellationToken);
+        var checkedHash = user?.PasswordHash;
+        var passwordMatches = await CheckPasswordAsync(request.Password, checkedHash, cancellationToken);
         if (user is null)
         {
             await _audit.WriteAsync(AdminAuditActions.LoginFailure, new AdminActor(null, "Unknown user"), AuditTarget.None, "Unknown email", cancellationToken);
             throw new LoginFailedException();
         }
 
+        using var _ = await _gate.EnterAsync(cancellationToken);
+        var now = _clock.GetUtcNow();
+        // Read again: the user may have been disabled, deleted or given a new password during the check.
+        user = await _users.GetAsync(TenantId, user.Id, cancellationToken) ?? throw new LoginFailedException();
+        passwordMatches &= string.Equals(user.PasswordHash, checkedHash, StringComparison.Ordinal);
         var actor = new AdminActor(user.Id, user.Name);
         if (!user.CanSignIn)
         {
             // D-02: the disabled message is shown only to someone who knows the password, so it reveals nothing about which emails exist.
-            if (user.Status == UserStatus.Disabled && user.PasswordHash is not null && _hasher.Verify(request.Password, user.PasswordHash))
+            if (user.Status == UserStatus.Disabled && passwordMatches)
             {
                 await _audit.WriteAsync(AdminAuditActions.LoginFailure, actor, AuditTarget.ForUser(user), "Account disabled", cancellationToken);
                 throw new LoginFailedException(UserMessages.AccountDisabled);
@@ -83,7 +96,7 @@ public sealed class AuthService
             throw new LoginFailedException();
         }
 
-        if (!_hasher.Verify(request.Password, user.PasswordHash!))
+        if (!passwordMatches)
         {
             await _audit.WriteAsync(AdminAuditActions.LoginFailure, actor, AuditTarget.ForUser(user), "Incorrect password", cancellationToken);
             throw new LoginFailedException();
@@ -100,6 +113,22 @@ public sealed class AuthService
         _logger.LogInformation("User {UserId} signed in.", user.Id);
 
         return new LoginResponse(token.Token, session.ExpiresOn, SessionUserDto.From(user), Tenant);
+    }
+
+    /// <summary>Always does the work of one password check; without a stored password the result is false.</summary>
+    private async Task<bool> CheckPasswordAsync(string password, string? storedHash, CancellationToken cancellationToken)
+    {
+        await PasswordChecks.WaitAsync(cancellationToken);
+        try
+        {
+            // Prepared at the first sign-in of any kind, so it does not make the first unknown email slower than a known one.
+            var other = _noPasswordHash ??= _hasher.Hash(Guid.NewGuid().ToString("N"));
+            return _hasher.Verify(password, storedHash ?? other) && storedHash is not null;
+        }
+        finally
+        {
+            PasswordChecks.Release();
+        }
     }
 
     public async Task LogoutAsync(Guid sessionId, CancellationToken cancellationToken = default)

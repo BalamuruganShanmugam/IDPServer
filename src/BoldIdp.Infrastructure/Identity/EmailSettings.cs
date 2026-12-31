@@ -4,7 +4,7 @@ namespace BoldIdp.Infrastructure.Identity;
 
 /// <summary>
 /// Configuration section "Email": the SMTP server used to send invitation emails.
-/// Emails are sent from Username. Leave Host or Username empty to disable sending (the invitation link is then only written to the log).
+/// Emails are sent from Username. Leave Host or Username empty to disable sending (an administrator then copies the link in Admin > Users).
 /// In Docker set them as environment variables, e.g. Email__Host, Email__Port, Email__Username, Email__Password.
 /// </summary>
 public sealed class EmailSettings

@@ -26,7 +26,6 @@ Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Server` (bef
 | SG-14 | `ViewerContextResolver` tests the role "Reviewer", which does not exist | Api `Services/ViewerContextResolver.cs` | Review operators and supervisors get `canDownload` and `canReview` false and cannot export history. `/download` is open to all |
 | SG-15 | `GET /reviews/reviewers` is missing | Api `Controllers/ReviewsController.cs` | The client can assign a review only to the signed-in user |
 | SG-16 | Writes use a fixed 20 minute inactivity limit | Domain `Reviews/Review.cs` `EnsureCanWrite` | A longer `Review:Lock:InactivityTimeoutSeconds` is not honoured by draft, approve and reject |
-| SG-17 | Any id is accepted as a reviewer | Infra `Repositories/InMemory/DefaultReviewCreationProviders.cs` `PlaceholderReviewerRoleLookup` | A review can be assigned to an unknown or disabled user |
 | SG-18 | The legacy review API rejects and saves without the review aggregate (approving was fixed, 0001) | App `Documents.cs`, Api `ReviewController.cs` | Open review left behind, no rules, no lock, no export |
 | SG-19 | Automatic approval creates no job for paused destinations | App `Exports/CreateExportJobHandler.cs` `HandleAutoApprovedAsync` | Those documents are never sent after resume, unlike reviewed ones |
 | SG-21 | Deleting an environment variable checks only destinations | App `Integrations/EnvironmentVariableService.cs` | Email, SFTP or AI connections break |

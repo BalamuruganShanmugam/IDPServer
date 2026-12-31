@@ -41,6 +41,8 @@ internal static class Operations
         ["Documents.ListAsync"] = new("GET", Api + "/documents"),
         ["Documents.GetAsync"] = new("GET", Api + "/documents/{documentId}"),
         ["Documents.GetRepositoryAsync"] = new("GET", Api + "/documents/repository"),
+        ["Documents.GetHomeAsync"] = new("GET", Api + "/documents/home"),
+        ["Documents.GetConfidencesAsync"] = new("GET", Api + "/documents/confidences"),
         ["Documents.GetRecentAsync"] = new("GET", Api + "/documents/recent"),
         ["Documents.GetClassificationAsync"] = new("GET", Api + "/documents/{documentId}/classification"),
         ["Documents.ChangeTypeAsync"] = new("POST", Api + "/documents/{documentId}/classification/override", DocumentPermissions.Classify, DocumentPermissions.ClaimType),

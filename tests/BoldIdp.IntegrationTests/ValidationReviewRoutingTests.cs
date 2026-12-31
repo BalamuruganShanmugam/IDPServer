@@ -18,7 +18,7 @@ public sealed class ValidationReviewRoutingTests : IClassFixture<WebApplicationF
 
     public ValidationReviewRoutingTests(WebApplicationFactory<Program> factory) => _factory = factory;
 
-    private async Task<string> ConfigurePackageAsync(string? pattern)
+    private async Task<string> ConfigurePackageAsync(string? pattern, bool requireManualReview = false)
     {
         var repo = _factory.Services.GetRequiredService<ISchemaPackageRepository>();
         var record = (await repo.ListAsync()).First(r => r.Package.Enabled);
@@ -29,7 +29,8 @@ public sealed class ValidationReviewRoutingTests : IClassFixture<WebApplicationF
                 new Dictionary<string, JsonElement> { ["pattern"] = JsonSerializer.SerializeToElement(pattern) }, "Account number format is wrong")];
         // One required field, which the test document has, so only the rule can ask for a review.
         var schema = new SchemaDefinition(p.SchemaName, p.DocumentType, [new BoldIdp.Domain.SchemaPackages.FieldDefinition("AccountNumber", FieldDataType.String, true, null, 1, "Account Number")]);
-        var updated = new SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, schema, p.Classifier, p.Documentation, p.Mappings, p.Tests, rules, p.TestAssetFiles);
+        var updated = new SchemaPackage(p.Metadata, p.DocumentType, p.SchemaName, schema, p.Classifier, p.Documentation, p.Mappings, p.Tests, rules, p.TestAssetFiles,
+            new ReviewSettingsDefinition(RequireManualReview: requireManualReview));
         Assert.True(await repo.ReplaceAsync(record, record with { Package = updated }));
         return p.SchemaName;
     }
@@ -64,6 +65,18 @@ public sealed class ValidationReviewRoutingTests : IClassFixture<WebApplicationF
 
         var reviews = await _factory.Services.GetRequiredService<IReviewRepository>().ListAsync(BoldIdp.Application.DefaultTenant.Id);
         Assert.DoesNotContain(reviews, r => r.DocumentId == doc.Id);
+    }
+
+    [Fact]
+    public async Task Require_manual_review_forces_a_review_even_when_everything_passes()
+    {
+        var schema = await ConfigurePackageAsync("^[0-9]{8,18}$", requireManualReview: true);
+        var doc = Document(schema, "12345678");
+
+        Assert.Equal(ReviewRecordOutcome.Created, await EnsureAsync(doc));
+
+        var reviews = await _factory.Services.GetRequiredService<IReviewRepository>().ListAsync(BoldIdp.Application.DefaultTenant.Id);
+        Assert.Contains(ReviewReason.ManualReviewRequired, reviews.Single(r => r.DocumentId == doc.Id).Reasons);
     }
 
     [Fact]
