@@ -6,7 +6,8 @@ Central navigation map for Bold IDP server governance.
 
 ## Repository map
 
-- src/BoldIdp.Api — endpoints, middleware, composition root
+- src/BoldIdp.Api — start-up program only
+- src/BoldIdp.Server — endpoints, middleware, composition root
 - src/BoldIdp.Application — CQRS use cases, validators, orchestration
 - src/BoldIdp.Domain — entities, value objects, business rules
 - src/BoldIdp.Infrastructure — persistence, storage, extraction providers, repositories

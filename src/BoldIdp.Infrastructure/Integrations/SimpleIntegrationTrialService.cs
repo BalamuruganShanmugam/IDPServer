@@ -119,32 +119,11 @@ public sealed class SimpleIntegrationTrialService : ISimpleIntegrationTrialServi
             ?? throw new InvalidOperationException("Destination was not found.");
 
         if (destination.DestinationType != IntegrationDestinationType.RESTWebhook
-            || !IsLocalInbox(destination.ConfigurationJson))
+            || !LocalInbox.IsConfigured(destination.ConfigurationJson))
         {
             throw new InvalidOperationException("This action is only available for a local webhook inbox destination.");
         }
 
         return destination;
     }
-
-    public static bool IsLocalInbox(string? configurationJson)
-    {
-        if (string.IsNullOrWhiteSpace(configurationJson))
-        {
-            return false;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(configurationJson);
-            return document.RootElement.TryGetProperty("mode", out var mode)
-                && string.Equals(mode.GetString(), "local-inbox", StringComparison.OrdinalIgnoreCase);
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
 }
-
-

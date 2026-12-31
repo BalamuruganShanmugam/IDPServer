@@ -10,6 +10,9 @@ namespace BoldIdp.Application.Identity;
 /// </summary>
 public sealed class AuthService
 {
+    /// <summary>How often one client address may try to sign in within a minute. Applied by the server's web layer and by the library.</summary>
+    public const int AttemptsPerMinute = 20;
+
     private readonly ITenantUserRepository _users;
     private readonly IAuthSessionStore _sessions;
     private readonly IUserPasswordHasher _hasher;

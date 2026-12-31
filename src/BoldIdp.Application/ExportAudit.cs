@@ -4,7 +4,7 @@ using MediatR;
 namespace BoldIdp.Application.Documents;
 
 /// <summary>Records that a manual export file was generated (<see cref="HistoryEventTypes.ExportGenerated"/>). Queue/start/success/failure belong to the future integration runtime.</summary>
-public sealed record RecordExportGeneratedCommand(Guid DocumentId, Guid? TenantId, string ExportType, string Format, string? GeneratedBy) : IRequest<Unit>;
+public sealed record RecordExportGeneratedCommand(Guid DocumentId, Guid? TenantId, string ExportType, string Format, string? GeneratedBy) : IRequest<Unit>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
 
 public static class ExportAuditRecorder
 {

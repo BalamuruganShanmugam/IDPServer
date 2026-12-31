@@ -16,11 +16,17 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.BackgroundJobs", "s
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.Api", "src\BoldIdp.Api\BoldIdp.Api.csproj", "{E2F00F10-7A0B-4A5E-AE3C-6A42B4C30707}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.Server", "src\BoldIdp.Server\BoldIdp.Server.csproj", "{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1313}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.Hosting", "src\BoldIdp.Hosting\BoldIdp.Hosting.csproj", "{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1111}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.UnitTests", "tests\BoldIdp.UnitTests\BoldIdp.UnitTests.csproj", "{6D2A6CF1-6E6A-4B81-8BC5-3D7B1D3D0808}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.IntegrationTests", "tests\BoldIdp.IntegrationTests\BoldIdp.IntegrationTests.csproj", "{A8B8F1C2-6A13-4C2D-98F8-56D7D3E90909}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.ArchitectureTests", "tests\BoldIdp.ArchitectureTests\BoldIdp.ArchitectureTests.csproj", "{F0A9C3D4-1B2C-4D3E-9A8B-67C8D4E10A10}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BoldIdp.HostingTests", "tests\BoldIdp.HostingTests\BoldIdp.HostingTests.csproj", "{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1212}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -56,6 +62,14 @@ Global
 		{E2F00F10-7A0B-4A5E-AE3C-6A42B4C30707}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E2F00F10-7A0B-4A5E-AE3C-6A42B4C30707}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E2F00F10-7A0B-4A5E-AE3C-6A42B4C30707}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1313}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1313}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1313}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1313}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1111}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1111}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1111}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1111}.Release|Any CPU.Build.0 = Release|Any CPU
 		{6D2A6CF1-6E6A-4B81-8BC5-3D7B1D3D0808}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{6D2A6CF1-6E6A-4B81-8BC5-3D7B1D3D0808}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{6D2A6CF1-6E6A-4B81-8BC5-3D7B1D3D0808}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -68,6 +82,10 @@ Global
 		{F0A9C3D4-1B2C-4D3E-9A8B-67C8D4E10A10}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F0A9C3D4-1B2C-4D3E-9A8B-67C8D4E10A10}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{F0A9C3D4-1B2C-4D3E-9A8B-67C8D4E10A10}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1212}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1212}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1212}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7B1C2E54-3D0F-4E77-9A35-0C6E5B7D1212}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

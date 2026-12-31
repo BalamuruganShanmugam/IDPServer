@@ -1,4 +1,4 @@
-using BoldIdp.Api.Configuration;
+using BoldIdp.Application.Health;
 using BoldIdp.Application.Processing;
 using BoldIdp.Domain;
 using BoldIdp.Infrastructure;
@@ -237,7 +237,7 @@ public sealed class Phase4ReliabilityTests
     [Fact]
     public void The_Old_Silent_Swallow_Is_Gone()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "BoldIdp.Api", "Configuration", "SyncfusionLicenseBootstrapper.cs"));
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "BoldIdp.Application", "Health", "SyncfusionLicenseBootstrapper.cs"));
 
         Assert.DoesNotMatch(@"catch\s*\r?\n\s*\{", source);
         Assert.DoesNotContain("Best effort only", source);

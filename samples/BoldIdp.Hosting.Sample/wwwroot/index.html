@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoices</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color: #1c2430; background: #fff }
+  h1 { font-size: 1.5rem } h2 { font-size: 1.1rem; margin-top: 2rem }
+  label { display: block; margin: .6rem 0 } label span { display: block; font-weight: 600 }
+  input { font: inherit; padding: .4rem .5rem; width: 100%; box-sizing: border-box; border: 1px solid #8a94a3; border-radius: 4px }
+  input.missing { border-color: #b3261e; background: #fdf0ef }
+  button { font: inherit; padding: .45rem .9rem; margin: .3rem .4rem .3rem 0; border: 1px solid #1d5fbf; border-radius: 4px; background: #1d5fbf; color: #fff; cursor: pointer }
+  button.plain { background: #fff; color: #1d5fbf }
+  :focus-visible { outline: 3px solid #e09b1a; outline-offset: 2px }
+  [hidden] { display: none !important } #message { min-height: 1.5rem; font-weight: 600 }
+</style>
+</head>
+<body>
+<h1>Invoices</h1>
+<p id="message" role="status"></p>
+
+<section id="signed-out">
+  <div id="demo" hidden><button data-name="Ravi">Sign in as Ravi (uploads)</button><button data-name="Priya">Sign in as Priya (reviews)</button></div>
+  <form id="password" hidden>
+    <label><span>Email</span><input name="email" type="email" autocomplete="username" required></label>
+    <label><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
+    <button>Sign in</button>
+  </form>
+</section>
+
+<section id="signed-in" hidden>
+  <button id="sign-out" class="plain">Sign out</button>
+  <h2>Upload an invoice</h2>
+  <form id="upload"><label><span>PDF or image</span><input name="file" type="file" accept=".pdf,.png,.jpg,.jpeg" required></label><button>Upload</button></form>
+  <h2>To review</h2>
+  <button id="refresh" class="plain">Refresh</button>
+  <ul id="reviews"></ul>
+  <form id="review" hidden><h2 id="review-title"></h2><div id="fields"></div><button>Approve</button><button type="button" id="close" class="plain">Close</button></form>
+  <p id="done" hidden><a id="data">Download the data</a></p>
+</section>
+
+<script>
+const $ = id => document.getElementById(id), say = text => $('message').textContent = text;
+let open = null, timer = null;
+
+async function call(method, url, body) {
+  const form = body instanceof FormData;
+  const answer = await fetch(url, { method, body: form ? body : body && JSON.stringify(body), headers: body && !form ? { 'Content-Type': 'application/json' } : {} });
+  const text = await answer.text(), data = text ? JSON.parse(text) : null;
+  if (!answer.ok) throw new Error([data?.error ?? `Error ${answer.status}`, ...(data?.fields ?? []).map(f => f.message)].join(' '));
+  return data;
+}
+const run = action => async event => { event?.preventDefault(); say(''); try { await action(event); } catch (error) { say(error.message); } };
+const show = signedIn => { $('signed-in').hidden = !signedIn; $('signed-out').hidden = signedIn; };
+
+document.querySelectorAll('[data-name]').forEach(b => b.onclick = run(async () => { await call('POST', '/sign-in', { name: b.dataset.name }); show(true); say(`Signed in as ${b.dataset.name}.`); }));
+$('password').onsubmit = run(async e => { await call('POST', '/sign-in', Object.fromEntries(new FormData(e.target))); e.target.reset(); show(true); });
+$('sign-out').onclick = run(async () => { if (open) await close(); await call('POST', '/sign-out'); show(false); $('reviews').replaceChildren(); $('done').hidden = true; });
+
+$('upload').onsubmit = run(async e => {
+  const { documentId } = await call('POST', '/api/documents', new FormData(e.target));
+  say('Reading the invoice…');
+  let status;
+  do { await new Promise(r => setTimeout(r, 700)); status = (await call('GET', `/api/documents/${documentId}/status`)).documentStatus; } while (['Queued', 'Processing', 'Uploaded'].includes(status));
+  say(status === 'ReviewRequired' ? 'Read. A person has to review it.' : `Finished: ${status}.`);
+});
+
+async function list() {
+  const { items } = await call('GET', '/api/reviews');
+  $('reviews').replaceChildren(...items.map(item => {
+    const line = document.createElement('li'), button = document.createElement('button');
+    button.textContent = `Review ${item.documentName}`; button.className = 'plain'; button.onclick = run(() => start(item)); line.append(button); return line;
+  }));
+  if (!items.length) say('Nothing to review.');
+}
+$('refresh').onclick = run(list);
+
+async function start(item) {
+  if (open) await close();
+  const { opened, fields } = await call('POST', `/api/reviews/${item.reviewId}/open`);
+  open = { ...opened, documentId: item.documentId };
+  $('review-title').textContent = item.documentName;
+  $('fields').replaceChildren(...fields.map(field => {
+    const label = document.createElement('label'), name = document.createElement('span'), input = document.createElement('input');
+    name.textContent = field.fieldName + (field.required ? ' (needed)' : ''); input.value = field.fieldValue ?? ''; input.dataset.id = field.fieldId;
+    if (!field.fieldValue) input.className = 'missing'; label.append(name, input); return label;
+  }));
+  $('review').hidden = false; $('done').hidden = true;
+  timer = setInterval(() => call('POST', `/api/reviews/${open.reviewId}/keep`, open).catch(error => { stop(); say(error.message); }), 30000);
+}
+function stop() { clearInterval(timer); open = null; $('review').hidden = true; }
+async function close() { const old = open; stop(); await call('POST', `/api/reviews/${old.reviewId}/close`, old); }
+$('close').onclick = run(close);
+$('review').onsubmit = run(async () => {
+  const fields = [...$('fields').querySelectorAll('input')].map(i => ({ fieldId: i.dataset.id, value: i.value || null }));
+  await call('POST', `/api/reviews/${open.reviewId}/approve`, { ...open, fields });
+  $('data').href = `/api/documents/${open.documentId}/data`; $('done').hidden = false; stop(); await list(); say('Approved.');
+});
+
+call('GET', '/sign-in').then(({ way }) => $(way === 'App' ? 'demo' : 'password').hidden = false);
+</script>
+</body>
+</html>

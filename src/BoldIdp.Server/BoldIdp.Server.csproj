@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The web layer of the server: controllers, sign-in handlers, middleware and start-up. BoldIdp.Api runs it. The namespaces are
+       still BoldIdp.Api.*, because log settings can name them. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The XML file feeds Swagger. Public members without a comment do not fail the build (CS1591). -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <!-- A plain library with ASP.NET Core. The usings are the ones a web project has by default. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="System.Net.Http.Json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BoldIdp.Application\BoldIdp.Application.csproj" />
+    <ProjectReference Include="..\BoldIdp.Contracts\BoldIdp.Contracts.csproj" />
+    <ProjectReference Include="..\BoldIdp.Infrastructure\BoldIdp.Infrastructure.csproj" />
+    <ProjectReference Include="..\BoldIdp.SharedKernel\BoldIdp.SharedKernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Asp.Versioning.Mvc" Version="8.1.0" />
+    <PackageReference Include="Asp.Versioning.Mvc.ApiExplorer" Version="8.1.0" />
+    <PackageReference Include="Serilog.AspNetCore" Version="8.0.1" />
+    <PackageReference Include="Serilog.Settings.Configuration" Version="8.0.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.0" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.7" />
+    <PackageReference Include="Microsoft.OpenApi" Version="2.7.5" />
+  </ItemGroup>
+
+  <!-- OpenTelemetry package references are deferred for now and can be added
+       back later if the specification or harness setup requires them. -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BoldIdp.UnitTests" />
+  </ItemGroup>
+
+</Project>

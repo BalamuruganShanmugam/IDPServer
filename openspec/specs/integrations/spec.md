@@ -25,7 +25,6 @@ Requirements below that the code does not meet:
 - Retry has no exponential backoff: three attempts at the scheduler interval, then FailedPermanent. There is no separate dead-letter state for deliveries.
 - Permissions are `Integrations.Read` and `Integrations.Manage` only.
 - Configuration changes are not audited, except for REST API sources (SG-12).
-- Typed destination secrets are returned by the read API (SG-20).
 - Automatic approval also triggers a delivery, so `ReviewStatus` Approved is not always present.
 
 Earlier designs that still have routes but no client screen: `/integrations/sources`, `/integrations/email`, `/onedrive`. Do not extend them.
@@ -174,3 +173,4 @@ Source rows of email, folders and SFTP are stored in the database (in memory onl
 | 2026-12-23 | 0001 | 0001 | bugfix | Line-item tables of a schema never opened in the destination silently got a second column after a rename. They are asked about like the main table | Destinations |
 | 2026-12-23 | 0001 | 0001 | bugfix | Exports of a deleted document kept waiting and were sent later. They now stop with the document | Destinations |
 | 2026-12-23 | 0001 | 0001 | bugfix | In Production the API started without an encryption key and failed with a 500 when the first secret was saved. It now refuses to start | Configuration, credentials and tenancy |
+| 2026-12-31 | T-007 | not assigned | docs | Corrected from the code: reading destinations needs `Integrations.Read` and typed secrets are never returned (SG-20 was already fixed). No code change | Requirements not met |

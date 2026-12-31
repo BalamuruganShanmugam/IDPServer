@@ -78,7 +78,9 @@ public static class DependencyInjection
         services.AddSingleton<BoldIdp.Application.Exports.IPayloadBuilder, BoldIdp.Application.Exports.PayloadBuilder>();
         services.AddScoped<BoldIdp.Application.Exports.CreateExportJobHandler>();
         services.AddScoped<BoldIdp.Application.Exports.DocumentDataExport>();
+        services.AddScoped<BoldIdp.Application.Documents.DocumentHistoryExport>();
         services.AddScoped<BoldIdp.Application.SchemaPackages.SchemaChangeService>();
+        services.AddScoped<BoldIdp.Application.SchemaPackages.Catalog.SchemaPackageEditor>();
         services.AddScoped<BoldIdp.Application.Processing.DocumentReprocessService>();
         services.AddScoped<BoldIdp.Application.Processing.DocumentDeleteService>();
         services.AddOptions<BoldIdp.Application.Exports.ExportSchedulerOptions>().BindConfiguration(BoldIdp.Application.Exports.ExportSchedulerOptions.SectionName);

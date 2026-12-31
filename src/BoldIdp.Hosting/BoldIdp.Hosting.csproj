@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Every public member of this library is documented (SV-HOSTING, API Documentation Requirements). -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
+    <PackageId>BoldIdp.Hosting</PackageId>
+    <!-- "preview" until the open points before the first release are closed (SV-HOSTING, D6 to D8). The sample and the guide name it too; PackageTests compares them. -->
+    <Version>0.2.0-preview</Version>
+    <Authors>Syncfusion</Authors>
+    <Description>Bold IDP inside your own .NET 10 application: upload, review, approve and export documents through C# methods. Preview, for internal use.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);AddCoreFilesToPackage</TargetsForTfmSpecificBuildOutput>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <InternalsVisibleTo Include="BoldIdp.HostingTests" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!-- The shared core. Not published on its own: PrivateAssets keeps it out of the package's dependencies, AddCoreFilesToPackage puts its files in. -->
+  <ItemGroup>
+    <ProjectReference Include="..\BoldIdp.Application\BoldIdp.Application.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\BoldIdp.Contracts\BoldIdp.Contracts.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\BoldIdp.Domain\BoldIdp.Domain.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\BoldIdp.Infrastructure\BoldIdp.Infrastructure.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\BoldIdp.SharedKernel\BoldIdp.SharedKernel.csproj" PrivateAssets="all" />
+  </ItemGroup>
+
+  <Target Name="AddCoreFilesToPackage" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths->WithMetadataValue('ReferenceSourceTarget', 'ProjectReference')->WithMetadataValue('Extension', '.dll'))" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The packages the shared core needs, with the same versions as in the two project files. PackageTests fails when they differ.
+       PrivateAssets="none": the app also gets the packages' build files, which copy the native libraries and models of Syncfusion. -->
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" Version="3.7.*" PrivateAssets="none" />
+    <PackageReference Include="Azure.Identity" Version="1.*" PrivateAssets="none" />
+    <PackageReference Include="Azure.Storage.Blobs" Version="12.*" PrivateAssets="none" />
+    <PackageReference Include="FluentValidation" Version="11.11.0" PrivateAssets="none" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" PrivateAssets="none" />
+    <PackageReference Include="Google.Apis.Gmail.v1" Version="1.78.0.4327" PrivateAssets="none" />
+    <PackageReference Include="Google.Cloud.Storage.V1" Version="4.*" PrivateAssets="none" />
+    <PackageReference Include="MailKit" Version="4.18.1" PrivateAssets="none" />
+    <PackageReference Include="MediatR" Version="11.1.0" PrivateAssets="none" />
+    <PackageReference Include="MediatR.Extensions.Microsoft.DependencyInjection" Version="11.1.0" PrivateAssets="none" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.*" PrivateAssets="none" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.*" PrivateAssets="none" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.*" PrivateAssets="none" />
+    <PackageReference Include="Microsoft.Graph" Version="5.105.0" PrivateAssets="none" />
+    <PackageReference Include="Microsoft.Kiota.Abstractions" Version="1.22.2" PrivateAssets="none" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.*" PrivateAssets="none" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.150.1" PrivateAssets="none" />
+    <PackageReference Include="SSH.NET" Version="2026.0.1" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.AI.Core" Version="36.1.29" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.AI.Governance" Version="36.1.29" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.AI.Providers" Version="36.1.29" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.Pdf.Imaging.Net.Core" Version="35.1.43" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.Pdf.Net.Core" Version="35.1.43" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.PDF.OCR.Net.Core" Version="35.1.43" PrivateAssets="none" />
+    <PackageReference Include="Syncfusion.SmartDataExtractor.Net.Core" Version="35.1.43" PrivateAssets="none" />
+  </ItemGroup>
+
+</Project>

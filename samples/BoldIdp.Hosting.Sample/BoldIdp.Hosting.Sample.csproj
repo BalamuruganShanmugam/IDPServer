@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- Lets "dotnet user-secrets" keep the database password and the key outside this folder. -->
+    <UserSecretsId>boldidp-hosting-sample</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The only Bold IDP package an app needs. -->
+    <PackageReference Include="BoldIdp.Hosting" Version="0.2.0-preview" />
+  </ItemGroup>
+
+</Project>

@@ -55,11 +55,12 @@ Field mapping, formats and table rules must match the client's preview code; see
 
 | Call | Needs |
 |---|---|
-| list, read, preview documents, supported types, inbox; list environment variables | any signed-in user |
+| list, read, preview documents, supported types, inbox | `Integrations.Read` |
+| list environment variables | `Integrations.Read` |
 | create, update, delete, test, sample, database calls | `Integrations.Manage` |
 | exports | `Review.Read` in the document's schema |
 
-Reading a destination returns `configurationJson` unchanged. When a secret was typed instead of taken from a variable, every signed-in user can read it (SG-20).
+Reading a destination returns `configurationJson` with every typed secret blanked, and `savedSecrets` names the blanked ones. A blank secret sent back keeps the saved one, unless the address or user name changed (`SavedSecrets`, `IntegrationSecretExposureApiTests`).
 
 `GET /preview-documents` looks for approved reviews under the integrations tenant, where none exist, so the client always falls back to sample data (SG-02).
 
@@ -87,3 +88,4 @@ Tests: `tests/BoldIdp.UnitTests/Exports/`, `DestinationDeliveryTests`, `Database
 |---|---|---|---|---|---|
 | 2026-12-23 | SPEC-REVIEW | not assigned | docs | First version, written from the source at commit 6f0fd84. No code change. Tests NOT RUN | All |
 | 2026-12-30 | EXPORT-NO-DESTINATION | not assigned | bugfix | An approved document is no longer recorded as a failed export when no destination is set up; new `POST /documents/{id}/export` sends it later. Failed exports recorded before this change stay and can still be retried. Test suites NOT RUN | 1 |
+| 2026-12-31 | T-007 | not assigned | docs | Corrected from the code: reading destinations needs `Integrations.Read` and typed secrets are never returned (SG-20 was already fixed). No code change | 4 |

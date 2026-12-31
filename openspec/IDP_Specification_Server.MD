@@ -29,7 +29,8 @@ Layered .NET 10 solution:
 
 | Project | Responsibility |
 |---|---|
-| `BoldIdp.Api` | Controllers, ETag/If-Match handling, package zip import/export |
+| `BoldIdp.Api` | Start-up program with the settings files |
+| `BoldIdp.Server` | Controllers, ETag/If-Match handling, package zip import/export |
 | `BoldIdp.Application` | MediatR commands/queries, processing pipeline, classification, validation engine, review services |
 | `BoldIdp.Domain` | Document, Review aggregate, Schema package model, lifecycle rules |
 | `BoldIdp.Contracts` | Public DTOs |

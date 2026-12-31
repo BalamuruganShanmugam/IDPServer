@@ -6,7 +6,7 @@ From a file, route or symptom to the leaf spec, at commit 6f0fd84. Ids are resol
 
 | Path under `src/` | Spec |
 |---|---|
-| `BoldIdp.Api/Program.cs`, `Authentication/`, `Middlewares/`, `Configuration/` | SV-FOUNDATION |
+| `BoldIdp.Server/ServerApp.cs`, `Authentication/`, `Middlewares/`, `Configuration/`; `BoldIdp.Api/Program.cs` only starts it | SV-FOUNDATION |
 | `BoldIdp.Infrastructure/Persistence/`, `Queues/`, `Repositories/` | ST-002, SV-FOUNDATION sections 5 and 6 |
 | `BoldIdp.Infrastructure/Storage/` | SV-FOUNDATION section 7 |
 | `BoldIdp.Application/DefaultTenant.cs` | ST-001 |

@@ -1,4 +1,5 @@
 using BoldIdp.Application.Abstractions.Repositories;
+using BoldIdp.Application.Documents;
 using BoldIdp.Application.Identity;
 using BoldIdp.Domain;
 using BoldIdp.Domain.Exports;
@@ -47,11 +48,12 @@ public sealed class DocumentDeleteService
     private readonly IExportExecutionLock? _exportLock;
     private readonly TimeProvider _time;
     private readonly BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? _records;
+    private readonly ICallerSchemaScope? _scope;
 
     public DocumentDeleteService(IDocumentRepository documents, IDocumentExtractionRepository extractions, IReviewRepository reviews, StorageService storage,
         AdminAuditLog? audit = null, ILogger<DocumentDeleteService>? logger = null,
         IExportJobRepository? exports = null, IExportEventRepository? exportEvents = null, IExportExecutionLock? exportLock = null, TimeProvider? time = null,
-        BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? records = null)
+        BoldIdp.Application.Abstractions.Repositories.IDocumentRepository? records = null, ICallerSchemaScope? scope = null)
     {
         _documents = documents;
         _extractions = extractions;
@@ -63,6 +65,7 @@ public sealed class DocumentDeleteService
         _exportLock = exportLock;
         _time = time ?? TimeProvider.System;
         _records = records;
+        _scope = scope;
         _logger = logger ?? NullLogger<DocumentDeleteService>.Instance;
     }
 
@@ -103,6 +106,8 @@ public sealed class DocumentDeleteService
         var document = await _documents.GetByIdAsync(documentId, ct);
         // Another tenant's document is reported as not found, so its existence is not revealed.
         if (document is null || TenantGuard.EnsureTenant(document.TenantId) != tenantId) return (NotFoundReason, false);
+        // The same for a document outside the caller's schemas (D-06).
+        if (!await DocumentScope.AllowsAsync(_scope, DocumentPermissions.Upload, document, ct)) return (NotFoundReason, false);
         if (document.Status is DocumentStatus.Processing or DocumentStatus.Uploaded) return (ProcessingReason, false);
 
         var reviews = await _reviews.GetByDocumentIdAsync(tenantId, documentId, ct);

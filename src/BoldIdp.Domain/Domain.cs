@@ -873,13 +873,7 @@ public interface IDocumentRepository
     /// Counts of documents by status and by processing stage, for the dashboards. A store that can count itself (the database) overrides this
     /// so a dashboard does not have to load every document; the default counts in memory.
     /// </summary>
-    async Task<DocumentCounts> CountAsync(CancellationToken cancellationToken = default)
-    {
-        var all = await GetAllAsync(cancellationToken);
-        return new DocumentCounts(
-            all.GroupBy(document => document.Status).ToDictionary(group => group.Key, group => group.Count()),
-            all.GroupBy(document => document.CurrentStage).ToDictionary(group => group.Key, group => group.Count()));
-    }
+    async Task<DocumentCounts> CountAsync(CancellationToken cancellationToken = default) => DocumentCounts.Of(await GetAllAsync(cancellationToken));
 
     /// <summary>The most recently uploaded documents, newest first.</summary>
     async Task<IReadOnlyCollection<DocumentContext>> GetRecentAsync(int limit, CancellationToken cancellationToken = default) =>
@@ -890,6 +884,10 @@ public interface IDocumentRepository
 public sealed record DocumentCounts(IReadOnlyDictionary<DocumentStatus, int> ByStatus, IReadOnlyDictionary<ProcessingStage, int> ByStage)
 {
     public int Total => ByStatus.Values.Sum();
+
+    public static DocumentCounts Of(IReadOnlyCollection<DocumentContext> documents) => new(
+        documents.GroupBy(document => document.Status).ToDictionary(group => group.Key, group => group.Count()),
+        documents.GroupBy(document => document.CurrentStage).ToDictionary(group => group.Key, group => group.Count()));
 
     public int Status(DocumentStatus status) => ByStatus.TryGetValue(status, out var count) ? count : 0;
 

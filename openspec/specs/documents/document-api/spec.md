@@ -57,7 +57,15 @@ Both lists load all documents of the tenant and filter in memory (SG-13).
 
 Images are converted to PDF for viewing on request and cached in memory; if conversion fails the original is served.
 
-Schema scope: lists and `GET /documents/{id}` respect it. The other endpoints by id do not check it, including file, extraction, override, reprocess and delete (SG-06).
+Schema scope: the lists, both dashboards and every route with a document id respect it, `GET /processing/jobs/{id}/progress` too. A document outside the caller's schemas is answered with 404, and in a group call it is skipped with "Document not found.".
+
+| Call | The schema must be in |
+|---|---|
+| all reads and data exports | any of the caller's roles |
+| override, reprocess, reprocess groups and their counts | a role with `Documents.Classify` |
+| delete | a role with `Documents.Upload` |
+
+A document without a schema (just uploaded, or not readable) is open to every signed-in user, so that the uploader can follow it. A document of an unrecognised type has the schema of the built-in package "Document Classification": a limited user sees it only when the role includes that package. The same holds for a file that turns out to belong to a schema the uploader does not have; the client then stops asking for its status.
 
 `ViewerContextResolver` sets `CanDownload` and `CanReview` from the roles TenantAdmin and "Reviewer". No role is called Reviewer, so only administrators pass `?download=true`, history export and those flags. The plain `/download` route has no such check (SG-14).
 
@@ -103,3 +111,5 @@ Tests: `DocumentLifecycleTests`, `DocumentDeleteTests`, `DocumentViewScopeTests`
 | 2026-12-30 | TBD | not assigned | bugfix | `/status` stayed `ReviewRequired` after a review and answered for deleted documents; `/fields` left out what a reviewer corrected | 2 |
 | 2026-12-30 | T-0001 | not assigned | api-change | `GET /documents` sends `X-Total-Count`; `GET /documents/{id}` answers 404 instead of 200 for an unknown document; the sample controllers for `/tenants`, `/processing/ocr`, `/extraction`, `/stages`, `/review` and `/admin/summary`, `/health` are removed (SG-26) | 3 |
 | 2026-12-30 | T-0001 | not assigned | bugfix | `GET /documents/{id}/ocr` set the document back to `Processing` and added history events on every read; it now only returns the saved OCR text | 3 |
+| 2026-12-31 | T-007 | not assigned | bugfix | SG-06: a user limited to some schemas could read, override, reprocess and delete documents of other schemas by id. All routes with a document id, group calls and job progress now check the schema and answer 404. Users without a limit see no change. `DocumentScopeApiTests`, `DocumentScopeTests` and a rule in `SecurityRulesTests` | 3 |
+| 2026-12-31 | T-008 | not assigned | bugfix | SG-32: `/dashboard` listed the newest documents of all schemas to a user limited to some, and both dashboards counted them. They now show the documents of the caller's schemas. Users without a limit see no change. `DocumentScopeApiTests`, `DocumentScopeTests` | 3 |

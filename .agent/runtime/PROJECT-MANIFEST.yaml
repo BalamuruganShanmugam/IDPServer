@@ -1,6 +1,8 @@
 project: bold-idp-server
 modules:
   - BoldIdp.Api
+  - BoldIdp.Server
+  - BoldIdp.Hosting
   - BoldIdp.Application
   - BoldIdp.Domain
   - BoldIdp.Infrastructure
@@ -10,3 +12,4 @@ modules:
   - BoldIdp.UnitTests
   - BoldIdp.IntegrationTests
   - BoldIdp.ArchitectureTests
+  - BoldIdp.HostingTests

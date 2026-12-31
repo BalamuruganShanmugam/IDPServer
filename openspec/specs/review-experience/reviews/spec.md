@@ -108,7 +108,7 @@ Default statuses are NeedsReview and InReview. Filters: `status`, `reason`, `ass
 
 ## 11. Audit
 
-Entries are append-only and signed with HMAC (`Audit:Integrity`; when no key is configured, a key derived from `Integrations:SecretEncryptionKey`). Exporting a trail with an invalid entry fails with 500. Keep retired keys, or old entries no longer verify. Retention: `Audit:Retention:RetentionYears` (7).
+Entries are append-only and signed with HMAC (`Audit:Integrity`; when no key is configured, a key derived from `Integrations:SecretEncryptionKey`). The time of an entry is signed and stored in microseconds, which every supported database keeps; older entries, signed with one more decimal, still verify after PostgreSQL dropped it. Exporting a trail with an invalid entry fails with 500. Keep retired keys, or old entries no longer verify. Retention: `Audit:Retention:RetentionYears` (7).
 
 ## 12. Legacy review API
 
@@ -134,3 +134,5 @@ Tests: `Review*ApiTests`, `RuleBasedApprovalApiTests`, `ValidationReviewRoutingT
 | 2026-12-24 | not assigned | not assigned | feature | Audit key derived from `Integrations:SecretEncryptionKey` when no audit key is configured; configured keys unchanged. `AuditIntegrityDerivedKeyTests`, `EncryptionKeyStartupTests` | 11 |
 | 2026-12-28 | TBD | not assigned | bugfix | Heartbeat retries on a concurrent save, as acquire does. Build and tests NOT RUN | Locking |
 | 2026-12-29 | TBD | not assigned | bugfix | `POST /documents/{id}/review/fields`, `/save` and `/reject` answer 423 while another user holds the review lock (`OlderApproveAddressTests`). Build and tests NOT RUN | Locking |
+| 2026-12-31 | T-005 | not assigned | bugfix | Exporting the history of a review works on PostgreSQL (SG-30), also for entries saved before. `AuditIntegrityTests`; checked with a database written by the old server on PostgreSQL and SQL Server | 11 |
+| 2026-12-31 | T-008 | not assigned | bugfix | SG-29: `POST /reviews/{id}/validate` told a user limited to some schemas which rules a review of another schema breaks. It now answers 404. `DocumentScopeApiTests`, rule in `SecurityRulesTests` | Permissions |

@@ -13,16 +13,16 @@ public sealed class ArchitectureRulesTests
     }
 
     [Fact]
-    public void Api_Assembly_Should_Reference_Infrastructure_For_Composition_Root()
+    public void Server_Assembly_Should_Reference_Infrastructure_For_Composition_Root()
     {
-        var references = typeof(global::Program).Assembly.GetReferencedAssemblies();
+        var references = typeof(BoldIdp.Server.ServerApp).Assembly.GetReferencedAssemblies();
         Assert.Contains(references, reference => reference.Name == "BoldIdp.Infrastructure");
     }
 
     [Fact]
     public void SchemaPackages_Should_Not_Depend_On_Infrastructure_Api_Or_Vendors()
     {
-        var banned = new[] { "BoldIdp.Infrastructure", "BoldIdp.Api", "Syncfusion", "Azure", "Abbyy", "Google" };
+        var banned = new[] { "BoldIdp.Infrastructure", "BoldIdp.Api", "BoldIdp.Server", "Syncfusion", "Azure", "Abbyy", "Google" };
         var asm = typeof(BoldIdp.Domain.SchemaPackages.SchemaPackage).Assembly;
         Assert.DoesNotContain(asm.GetReferencedAssemblies(), r => banned.Any(b => r.Name!.StartsWith(b, StringComparison.OrdinalIgnoreCase)));
 
@@ -39,7 +39,7 @@ public sealed class ArchitectureRulesTests
     [Fact]
     public void SchemaPackageLibrary_Should_Not_Depend_On_Infrastructure_Api_Or_Vendors()
     {
-        var banned = new[] { "BoldIdp.Infrastructure", "BoldIdp.Api", "Syncfusion", "Azure", "Abbyy", "Google" };
+        var banned = new[] { "BoldIdp.Infrastructure", "BoldIdp.Api", "BoldIdp.Server", "Syncfusion", "Azure", "Abbyy", "Google" };
         var asm = typeof(BoldIdp.Application.SchemaPackages.ISchemaPackageSource).Assembly;
         Assert.DoesNotContain(asm.GetReferencedAssemblies(), r => banned.Any(b => r.Name!.StartsWith(b, StringComparison.OrdinalIgnoreCase)));
         var types = asm.GetTypes().Where(t => t.Namespace == "BoldIdp.Application.SchemaPackages");
@@ -101,7 +101,7 @@ public sealed class ArchitectureRulesTests
         var assemblies = new[]
         {
             typeof(BoldIdp.Application.AssemblyReference).Assembly,
-            typeof(global::Program).Assembly
+            typeof(BoldIdp.Server.ServerApp).Assembly
         };
 
         var consumers = assemblies.SelectMany(a => a.GetTypes())
@@ -156,7 +156,7 @@ public sealed class ArchitectureRulesTests
         Assert.Single(asm.GetTypes(), t => t.Name.Contains("DocumentProcessor", StringComparison.Ordinal) && t.Name.StartsWith("Background", StringComparison.Ordinal));
         Assert.DoesNotContain(asm.GetTypes(), t => System.Text.RegularExpressions.Regex.IsMatch(t.Name, "^(BackgroundDocumentProcessorV2|ClassificationPipelineV2|ProcessingPipelineV2|ClassificationService|RuntimeClassificationService|PipelineCoordinator|DocumentProcessingOrchestrator|ClassificationWorkflow|ExtractionWorkflow)$"));
 
-        var holders = asm.GetTypes().Concat(typeof(global::Program).Assembly.GetTypes())
+        var holders = asm.GetTypes().Concat(typeof(BoldIdp.Server.ServerApp).Assembly.GetTypes())
             .Where(t => t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                 .Any(c => c.GetParameters().Any(p => p.ParameterType == typeof(BoldIdp.Application.Processing.IClassificationEngine))))
             .Select(t => t.Name)
@@ -178,7 +178,7 @@ public sealed class ArchitectureRulesTests
         }
 
         Assert.DoesNotContain("IClassificationEngine", mapping);
-        foreach (var file in Directory.GetFiles(RepoFile("src/BoldIdp.Api/Program.cs").Replace("Program.cs", ""), "*.cs", SearchOption.AllDirectories)
+        foreach (var file in Directory.GetFiles(RepoFile("src/BoldIdp.Server/ServerApp.cs").Replace("ServerApp.cs", ""), "*.cs", SearchOption.AllDirectories)
             .Concat(Directory.GetFiles(RepoFile("src/BoldIdp.Infrastructure/Infrastructure.cs").Replace("Infrastructure.cs", ""), "*.cs", SearchOption.AllDirectories)))
         {
             var text = File.ReadAllText(file);
@@ -207,7 +207,7 @@ public sealed class ArchitectureRulesTests
                 Assert.DoesNotContain(banned, src);
         }
 
-        var consumers = asm.GetTypes().Concat(typeof(global::Program).Assembly.GetTypes())
+        var consumers = asm.GetTypes().Concat(typeof(BoldIdp.Server.ServerApp).Assembly.GetTypes())
             .Where(t => t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                 .Any(c => c.GetParameters().Any(p => p.ParameterType == typeof(BoldIdp.Application.Processing.ISchemaResolver)
                     || p.ParameterType == typeof(BoldIdp.Application.Processing.ISchemaMatchEngine))))
@@ -234,7 +234,7 @@ public sealed class ArchitectureRulesTests
         Assert.DoesNotContain("ISchemaMatchEngine", mapping);
         Assert.DoesNotContain("SchemaName = string.IsNullOrWhiteSpace(document.SourceDocumentType)", mapping);
 
-        foreach (var dir in new[] { "src/BoldIdp.Api/Program.cs", "src/BoldIdp.Infrastructure/Infrastructure.cs" })
+        foreach (var dir in new[] { "src/BoldIdp.Server/ServerApp.cs", "src/BoldIdp.Infrastructure/Infrastructure.cs" })
             foreach (var f in Directory.EnumerateFiles(Path.GetDirectoryName(RepoFile(dir))!, "*.cs", SearchOption.AllDirectories).Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")))
                 Assert.DoesNotContain("ISchemaResolver", File.ReadAllText(f));
     }

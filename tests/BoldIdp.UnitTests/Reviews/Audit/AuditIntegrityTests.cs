@@ -55,6 +55,46 @@ public class AuditIntegrityTests
         Assert.False(s.Verify(e with { OccurredAt = e.OccurredAt.AddSeconds(1) }));
     }
 
+    // PostgreSQL keeps 6 decimals of a second, SQL Server 7.
+    [Fact]
+    public void A_New_Entry_Still_Verifies_After_PostgreSql_Stored_Its_Time()
+    {
+        var s = Service("k1", ("k1", 1));
+        var time = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc).AddTicks(1234567);
+        var signed = s.Sign(Entry() with { OccurredAt = time });
+
+        Assert.Equal(time.AddTicks(-7), signed.OccurredAt);
+        Assert.Equal(DateTimeKind.Utc, signed.OccurredAt.Kind);
+        Assert.True(s.Verify(signed));
+        Assert.True(s.Verify(signed with { OccurredAt = AsPostgreSqlStores(signed.OccurredAt) }));
+    }
+
+    // The signature was made outside this code with the full time 03:04:05.1234567, as the versions before SG-30 was fixed did.
+    [Theory]
+    [InlineData(1234567, true)] // read back from SQL Server
+    [InlineData(1234560, true)] // read back from PostgreSQL: the last decimal is gone
+    [InlineData(1234550, false)]
+    [InlineData(1234570, false)]
+    [InlineData(1234566, false)]
+    [InlineData(1234568, false)]
+    public void An_Entry_Signed_Before_The_Fix_Verifies_Only_With_Its_Own_Time(int ticks, bool valid)
+    {
+        var entry = new ReviewAudit(
+            Guid.Parse("11111111-1111-1111-1111-111111111111"), Guid.Parse("22222222-2222-2222-2222-222222222222"),
+            Guid.Parse("33333333-3333-3333-3333-333333333333"), "FieldModified", Guid.Parse("44444444-4444-4444-4444-444444444444"),
+            new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc).AddTicks(ticks), new Dictionary<string, string> { ["afterValue"] = "42" })
+        {
+            Signature = "wu4St4w+m3CdTDHw5aJUT/GsQNcaCJQxeaVyQYECtag=",
+            SignatureKeyId = "k1"
+        };
+        var s = Service("k1", ("k1", 1));
+
+        Assert.Equal(valid, s.Verify(entry));
+        Assert.False(s.Verify(entry with { Metadata = new Dictionary<string, string> { ["afterValue"] = "43" } }));
+    }
+
+    private static DateTime AsPostgreSqlStores(DateTime time) => time.AddTicks(-(time.Ticks % TimeSpan.TicksPerMicrosecond));
+
     [Fact]
     public void Forged_Signature_Is_Detected()
     {

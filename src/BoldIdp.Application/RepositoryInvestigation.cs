@@ -20,9 +20,9 @@ public enum DocumentLifecycleState
     Failed
 }
 
-public sealed record GetDocumentInvestigationQuery(Guid DocumentId, bool CanDownload, Guid? TenantId = null) : IRequest<DocumentInvestigationDto?>;
+public sealed record GetDocumentInvestigationQuery(Guid DocumentId, bool CanDownload, Guid? TenantId = null) : IRequest<DocumentInvestigationDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
 
-public sealed record GetDocumentFieldsQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<IReadOnlyList<RepositoryFieldDto>?>;
+public sealed record GetDocumentFieldsQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<IReadOnlyList<RepositoryFieldDto>?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
 
 /// <summary>Review-side entry to the canonical document history: resolves the review's document and delegates to <see cref="GetDocumentHistoryQuery"/>.</summary>
 public sealed record GetReviewHistoryQuery(Guid TenantId, Guid ReviewId, string? Category = null, string? PerformedBy = null, string? EventType = null, DateTime? From = null, DateTime? To = null)
@@ -50,7 +50,7 @@ public sealed class GetReviewHistoryQueryHandler : IRequestHandler<GetReviewHist
     }
 }
 
-public sealed record GetDocumentSummaryQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<RepositorySummaryDto?>;
+public sealed record GetDocumentSummaryQuery(Guid DocumentId, Guid? TenantId = null) : IRequest<RepositorySummaryDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
 
 public sealed record GetDocumentHistoryQuery(
     Guid DocumentId,
@@ -59,7 +59,7 @@ public sealed record GetDocumentHistoryQuery(
     string? PerformedBy = null,
     string? EventType = null,
     DateTime? From = null,
-    DateTime? To = null) : IRequest<IReadOnlyList<DocumentHistoryEventDto>?>;
+    DateTime? To = null) : IRequest<IReadOnlyList<DocumentHistoryEventDto>?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
 
 internal static class RepositoryInvestigation
 {

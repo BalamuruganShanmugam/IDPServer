@@ -33,8 +33,9 @@ Source: Multi-Role User Management – Refined Requirements v1.1 (FR-005, FR-006
 
 ## Limits of the scope check
 
-- Checked: document lists, `GET /documents/{id}`, the legacy review API, every `/reviews/{id}` call, queue, stats, exports, monitoring.
-- Not checked: the other `/documents/{id}` routes (file, extraction, workspace, fields, history, data export, status), classification override, reprocess and delete (SG-06). A new document request must implement `IDocumentScopedRequest`, or it is not limited.
+- Checked: document lists, every `/documents/{id}` route, reprocess and delete (also in groups), job progress, the legacy review API, every `/reviews/{id}` call, both document dashboards, queue, stats, exports, monitoring.
+- Not limited: `/exports/monitoring`. It counts the deliveries of all schemas; it names no document.
+- A new request with a document id must implement `IDocumentScopedRequest`, one with a review id `IReviewScopedRequest`; `SecurityRulesTests` fails otherwise. `DocumentReprocessService`, `DocumentDeleteService`, `DocumentDataExport` and the job progress handler check it with `DocumentScope.AllowsAsync`.
 - `ViewerContextResolver` still tests role names, one of which does not exist (SG-14), against the rule above.
 - Sessions, users and passwords: SV-AUTH.
 
@@ -50,7 +51,7 @@ Source: Multi-Role User Management – Refined Requirements v1.1 (FR-005, FR-006
 
 ## Not done in 273473 (follow-up)
 
-- S-3, S-6, S-7, S-8 and S-10, as agreed with the user. S-1 is done since: a fallback policy requires sign-in and integration changes need `Integrations.Manage`; reading destinations still needs only sign-in (SG-20).
+- S-3, S-6, S-7, S-8 and S-10, as agreed with the user. S-1 is done since: a fallback policy requires sign-in and integration changes need `Integrations.Manage`, and reading sources and destinations needs `Integrations.Read`.
 
 # Implementation Log
 
@@ -59,3 +60,5 @@ Source: Multi-Role User Management – Refined Requirements v1.1 (FR-005, FR-006
 | 273473 | S-2, S-4, S-5 (reviews, legacy review, documents, monitor, analytics, exports), S-9, S-11 | Document permissions added to the role map and policies; no `Authorize(Roles=…)` remains. `permissionScopes` added to the session. Scope enforced through pipeline behaviors and queue/stats/document-list filters. Identity stores are in the database when a database provider is set. A disabled user sees the disabled message only after a correct password. |
 | 273473 | S-9 migration, monitor/analytics/exports scope | Migration `AddIdentityTables` (PostgreSql and SqlServer) creates `bold_users`, `bold_auth_sessions` and `bold_admin_audit_events`. The development placeholder sign-in also issues the document permissions. |
 | SPEC-REVIEW | 2026-12-23, docs only | Role table, limits of the scope check and state of S-1 added from the code at 6f0fd84. Tests NOT RUN. |
+| T-007 | S-5 completed for documents by id | 2026-12-31: every `/documents/{id}` route, group calls and job progress check the schema (SG-06). Limits of the scope check updated. |
+| T-008 | S-5 completed for the dashboards and the review value check | 2026-12-31: `/dashboard`, `/documents/dashboard-summary` (SG-32) and `POST /reviews/{id}/validate` (SG-29) respect the schemas of the caller. |

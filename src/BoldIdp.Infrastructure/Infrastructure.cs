@@ -151,6 +151,8 @@ public static class DependencyInjection
         services.AddScoped<IDatabaseDestinationDispatcher, DatabaseDestinationDispatcher>();
         services.AddScoped<ISftpDestinationDispatcher, SftpDestinationDispatcher>();
         services.AddScoped<BoldIdp.Application.Integrations.DestinationOperationsService>();
+        services.AddScoped<BoldIdp.Application.Integrations.DestinationService>();
+        services.AddScoped<BoldIdp.Application.Integrations.IntegrationSourceService>();
         services.AddSingleton<LocalWebhookInbox>();
         services.AddSingleton<ILocalWebhookInbox>(sp => sp.GetRequiredService<LocalWebhookInbox>());
         services.AddSingleton<ISimpleIntegrationTrialService>(sp =>

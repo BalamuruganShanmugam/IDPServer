@@ -15,6 +15,7 @@ COPY src/BoldIdp.BackgroundJobs/BoldIdp.BackgroundJobs.csproj src/BoldIdp.Backgr
 COPY src/BoldIdp.Contracts/BoldIdp.Contracts.csproj src/BoldIdp.Contracts/
 COPY src/BoldIdp.Domain/BoldIdp.Domain.csproj src/BoldIdp.Domain/
 COPY src/BoldIdp.Infrastructure/BoldIdp.Infrastructure.csproj src/BoldIdp.Infrastructure/
+COPY src/BoldIdp.Server/BoldIdp.Server.csproj src/BoldIdp.Server/
 COPY src/BoldIdp.SharedKernel/BoldIdp.SharedKernel.csproj src/BoldIdp.SharedKernel/
 RUN dotnet restore src/BoldIdp.Api/BoldIdp.Api.csproj -a $TARGETARCH
 

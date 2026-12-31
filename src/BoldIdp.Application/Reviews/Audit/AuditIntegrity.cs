@@ -78,7 +78,10 @@ public sealed class AuditIntegrityOptionsValidator : IValidateOptions<AuditInteg
 
 public interface IAuditIntegrityService
 {
-    /// <summary>Returns the entry carrying a signature and key id; the payload is untouched.</summary>
+    /// <summary>
+    /// Returns the entry carrying a signature and key id. Its time is cut to microseconds, which every database can store; the rest of
+    /// the payload is untouched.
+    /// </summary>
     ReviewAudit Sign(ReviewAudit entry);
 
     /// <summary>True only when the entry has a signature, its key is known, and the recomputed HMAC matches.</summary>
@@ -150,6 +153,8 @@ public sealed class AuditIntegrityService : IAuditIntegrityService
     public ReviewAudit Sign(ReviewAudit entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
+        // PostgreSQL stores microseconds only: a finer time would come back changed and the signature would no longer match.
+        entry = entry with { OccurredAt = entry.OccurredAt.AddTicks(-(entry.OccurredAt.Ticks % TimeSpan.TicksPerMicrosecond)) };
         return entry with { Signature = Compute(entry, _keys[_activeKeyId]), SignatureKeyId = _activeKeyId };
     }
 
@@ -163,15 +168,25 @@ public sealed class AuditIntegrityService : IAuditIntegrityService
 
         try
         {
-            var expected = Convert.FromBase64String(Compute(entry, key));
             var actual = Convert.FromBase64String(entry.Signature);
-            return CryptographicOperations.FixedTimeEquals(expected, actual);
+            if (Matches(entry, key, actual))
+            {
+                return true;
+            }
+
+            // Older entries were signed with the full time, and PostgreSQL dropped its last decimal: one of the nine others must match.
+            return entry.OccurredAt.Ticks % TimeSpan.TicksPerMicrosecond == 0
+                && Enumerable.Range(1, (int)TimeSpan.TicksPerMicrosecond - 1)
+                    .Any(lost => Matches(entry with { OccurredAt = entry.OccurredAt.AddTicks(lost) }, key, actual));
         }
         catch (FormatException)
         {
             return false;
         }
     }
+
+    private static bool Matches(ReviewAudit entry, byte[] key, byte[] signature) =>
+        CryptographicOperations.FixedTimeEquals(Convert.FromBase64String(Compute(entry, key)), signature);
 
     // Length-prefixed canonical form: unambiguous, independent of dictionary order. Sequence is store-assigned and not signed.
     private static string Compute(ReviewAudit e, byte[] key)

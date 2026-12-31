@@ -10,6 +10,8 @@ Define the production-ready repository layout for the Bold IDP server.
 BoldIdp.Server.sln
 src/
 ├── BoldIdp.Api
+├── BoldIdp.Server
+├── BoldIdp.Hosting
 ├── BoldIdp.Application
 ├── BoldIdp.Domain
 ├── BoldIdp.Infrastructure
@@ -19,12 +21,23 @@ src/
 tests/
 ├── BoldIdp.UnitTests
 ├── BoldIdp.IntegrationTests
-└── BoldIdp.ArchitectureTests
+├── BoldIdp.ArchitectureTests
+└── BoldIdp.HostingTests
 ```
 
 ## 3. Layer Responsibilities
 
 ### BoldIdp.Api
+
+- start-up program of the server, with its settings files and Docker entry point; no other code
+
+### BoldIdp.Hosting
+
+- the server's features as C# methods for other .NET applications (SV-HOSTING)
+
+### BoldIdp.Server
+
+The namespaces are still `BoldIdp.Api.*`, because log settings can name them.
 
 - HTTP endpoints
 - middleware pipeline
@@ -70,7 +83,10 @@ tests/
 
 ## 4. Dependency Rules
 
-- Api depends on Application, Contracts, Infrastructure, SharedKernel
+- Api depends on Server only
+- Server depends on Application, Contracts, Infrastructure, SharedKernel
+- Hosting depends on Application, Contracts, Domain, Infrastructure, SharedKernel
+- Server and Hosting do not depend on each other
 - Application depends on Domain, Contracts, SharedKernel
 - Infrastructure depends on Application, Domain, SharedKernel
 - BackgroundJobs depends on Application and Infrastructure

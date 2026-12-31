@@ -1,0 +1,20 @@
+%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>> endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>> endobj
+4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj
+5 0 obj<</Length 360>>stream
+BT /F1 14 Tf 60 740 Td 22 TL (INVOICE) Tj T* (Vendor Address: 1 Main Street) Tj T* (Invoice Number: INV-1001) Tj T* (Due Date: 2026-12-31) Tj T* (Purchase Order Number: PO-7788) Tj T* (Bill To Name: Fabrikam Inc) Tj T* (Payment Terms: Net 30) Tj T* (Currency: USD) Tj T* (Subtotal Amount: 100.00) Tj T* (Tax Amount: 10.00) Tj T* (Total Amount: 110.00) Tj T* ET
+endstream endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000053 00000 n 
+0000000103 00000 n 
+0000000214 00000 n 
+0000000276 00000 n 
+trailer<</Size 6/Root 1 0 R>>
+startxref
+683
+%%EOF

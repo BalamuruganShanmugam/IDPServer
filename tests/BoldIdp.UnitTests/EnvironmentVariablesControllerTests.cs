@@ -27,7 +27,6 @@ public sealed class EnvironmentVariablesControllerTests
 
         _controller = new EnvironmentVariablesController(
             service,
-            _variables,
             NullLogger<EnvironmentVariablesController>.Instance,
             new DefaultTenantProvider());
 

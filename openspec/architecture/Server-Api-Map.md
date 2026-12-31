@@ -2,7 +2,7 @@
 
 Status: AS-BUILT, generated from the controllers at commit 6f0fd84
 
-Every route the server exposes, with the permission in its `[Authorize]` attribute. "signed in" means any session. Request and response types: Swagger (`/swagger`) or the controller. Error bodies: SV-FOUNDATION section 3. Schema scope is an extra check that not every document route has (SG-06).
+Every route the server exposes, with the permission in its `[Authorize]` attribute. "signed in" means any session. Request and response types: Swagger (`/swagger`) or the controller. Error bodies: SV-FOUNDATION section 3. Schema scope is an extra check on every document route (SV-DOCUMENTS section 3).
 
 `/health/live`, `/health/ready` and `/health/details` are open.
 

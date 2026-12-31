@@ -12,6 +12,17 @@ public sealed record EnvironmentVariableDto
     public required DateTimeOffset CreatedAtUtc { get; init; }
     public required string UpdatedBy { get; init; }
     public required DateTimeOffset UpdatedAtUtc { get; init; }
+
+    public static EnvironmentVariableDto From(BoldIdp.Domain.Integrations.EnvironmentVariable variable) => new()
+    {
+        Id = variable.Id,
+        Name = variable.Name,
+        Description = variable.Description,
+        CreatedBy = variable.CreatedBy,
+        CreatedAtUtc = variable.CreatedAtUtc,
+        UpdatedBy = variable.UpdatedBy,
+        UpdatedAtUtc = variable.UpdatedAtUtc,
+    };
 }
 
 /// <summary>

@@ -10,7 +10,10 @@ namespace BoldIdp.Application.Reviews.Workspace;
 public sealed record ValidateReviewRequest(IReadOnlyList<ModifiedFieldDto>? ModifiedFields);
 
 /// <summary>Rules evaluated on the values a reviewer is typing, before saving. Read-only.</summary>
-public sealed record ValidateReviewQuery(Guid TenantId, Guid ReviewId, IReadOnlyList<ModifiedFieldDto>? ModifiedFields) : IRequest<ReviewWorkspaceValidationDto?>;
+public sealed record ValidateReviewQuery(Guid TenantId, Guid ReviewId, IReadOnlyList<ModifiedFieldDto>? ModifiedFields) : IRequest<ReviewWorkspaceValidationDto?>, IReviewScopedRequest
+{
+    public string ScopePermission => ReviewPermissions.Work;
+}
 
 public sealed class ValidateReviewQueryHandler : IRequestHandler<ValidateReviewQuery, ReviewWorkspaceValidationDto?>
 {

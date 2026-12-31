@@ -3,6 +3,7 @@
 # Each scope is a list of glob patterns relative to repo root.
 api:
   - src/BoldIdp.Api/**/*.cs
+  - src/BoldIdp.Server/**/*.cs
   - src/BoldIdp.Contracts/**/*.cs
   - src/BoldIdp.Application/**/*.cs
 core:

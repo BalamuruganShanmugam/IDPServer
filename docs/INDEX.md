@@ -29,6 +29,7 @@
 | `docs/architecture/smart-extraction-integration.md` | 1 | Smart Extraction Integration |
 | `docs/architecture/traceability-matrix.md` | 1 | Document Lifecycle Traceability Matrix |
 | `docs/brd/Business-Requirements.md` | 3 | Bold IDP Server Business Requirements |
+| `docs/guides/Hosting-Library-Guide.md` | 16 | Bold IDP in your own app: a simple guide |
 | `docs/harness/Phase-0-Platform-Foundation-Harness.md` | 6 | Bold IDP Server Phase 0 Platform Foundation Harness |
 | `docs/harness/Phase-1-Core-IDP-Harness.md` | 9 | Bold IDP Server Phase 1 Core IDP Harness |
 | `docs/harness/Product-Vision-Harness.md` | 7 | Bold IDP Server Product Vision Harness |

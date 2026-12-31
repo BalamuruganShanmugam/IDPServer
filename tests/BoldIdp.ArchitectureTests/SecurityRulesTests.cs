@@ -29,11 +29,33 @@ public sealed class SecurityRulesTests
     };
 
     private static IEnumerable<(Type Controller, MethodInfo Action)> Actions() =>
-        typeof(global::Program).Assembly.GetTypes()
+        typeof(BoldIdp.Server.ServerApp).Assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(ControllerBase).IsAssignableFrom(t))
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(m => m.GetCustomAttributes<HttpMethodAttribute>(inherit: true).Any())
                 .Select(m => (t, m)));
+
+    /// <summary>A request that names one document and has no schema check would open the documents of all schemas to a limited user (SG-06).</summary>
+    [Fact]
+    public void Every_Request_About_One_Document_Checks_The_Schemas_Of_The_Caller()
+    {
+        var open = typeof(BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(MediatR.IBaseRequest).IsAssignableFrom(t) && t.GetProperty("DocumentId") is not null)
+            .Where(t => !typeof(BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest).IsAssignableFrom(t))
+            .Select(t => t.Name);
+        Assert.Empty(open);
+    }
+
+    /// <summary>The same for a request that names one review (SG-29).</summary>
+    [Fact]
+    public void Every_Request_About_One_Review_Checks_The_Schemas_Of_The_Caller()
+    {
+        var open = typeof(BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(MediatR.IBaseRequest).IsAssignableFrom(t) && t.GetProperty("ReviewId") is not null)
+            .Where(t => !typeof(BoldIdp.Application.Reviews.Authorization.IReviewScopedRequest).IsAssignableFrom(t))
+            .Select(t => t.Name);
+        Assert.Empty(open);
+    }
 
     private static bool Has<T>(Type controller, MethodInfo action) where T : Attribute =>
         action.GetCustomAttributes<T>(inherit: true).Any() || controller.GetCustomAttributes<T>(inherit: true).Any();

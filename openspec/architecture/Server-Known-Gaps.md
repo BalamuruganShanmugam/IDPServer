@@ -2,7 +2,7 @@
 
 Differences between the server code and the specified or expected behaviour, found by reading the source at commit 6f0fd84 (2026-12-23). Nothing was fixed and none was reproduced in a running server. Confirm an item before changing code. When one is fixed, delete its row and update the leaf spec. Client gaps: `Client-Known-Gaps.md` in bold-idp.
 
-Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Api`, `BoldIdp.Application` and `BoldIdp.Infrastructure`.
+Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Server` (before 2026-12-31 `BoldIdp.Api`), `BoldIdp.Application` and `BoldIdp.Infrastructure`.
 
 ## High
 
@@ -12,9 +12,7 @@ Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Api`, `BoldI
 | SG-02 | Preview documents are looked up under the integrations tenant, but reviews and documents are stored under the default tenant | Api `Controllers/IntegrationDestinationsController.cs` `PreviewDocuments`, `PreviewDocument` | The list is always empty; the destination wizard only ever shows sample data |
 | SG-03 | The AI key reference `env:NAME` is resolved under the default tenant; variables are stored under the integrations tenant | App `Ai/AiSettingsService.cs` `ResolveConnectionAsync` | A key kept in an environment variable is "not found". SFTP and IMAP try both tenants (`SftpSourceService.ResolvePasswordAsync`) |
 | SG-04 | Validator failures outside `/reviews` become 500 | Api `Middlewares/Middlewares.cs` `GlobalExceptionMiddleware`; App `Application.cs` `ValidationBehavior` | An unsupported upload type, or an override without a reason, shows "An unexpected error occurred". The client sends no reason, so classification override always fails |
-| SG-06 | Schema scope is checked for lists, document details and the legacy review only | `IDocumentScopedRequest` in App `Documents.cs`; Api `Controllers/Controllers.cs` | A user limited to some schemas can read files, fields and data of any document by id, and reprocess, override or delete it with the matching permission |
 | SG-07 | Classification override moves the document to Processing without queuing a job or closing the review | App `Documents.cs` `OverrideDocumentClassificationCommandHandler` | The document stays in Processing and cannot be reprocessed or deleted until a restart. Hidden today by SG-04 |
-| SG-20 | Destinations return `configurationJson` as stored, to any signed-in user | Api `IntegrationDestinationsController.MapToResponse`, class-level `[Authorize]` | Typed secrets are readable. S-009 requires masking and `Integrations.Read` |
 
 ## Medium
 
@@ -33,6 +31,8 @@ Paths are under `src/`. "Api", "App" and "Infra" stand for `BoldIdp.Api`, `BoldI
 | SG-19 | Automatic approval creates no job for paused destinations | App `Exports/CreateExportJobHandler.cs` `HandleAutoApprovedAsync` | Those documents are never sent after resume, unlike reviewed ones |
 | SG-21 | Deleting an environment variable checks only destinations | App `Integrations/EnvironmentVariableService.cs` | Email, SFTP or AI connections break |
 | SG-22 | A stale destination `version` is not turned into 409 | Api `IntegrationDestinationsController.UpdateDestination` | The caller gets 500 |
+| SG-31 | On a real database, a stale `version` of an older integration source is not turned into 409 | Infra `Repositories/Database/DatabaseIntegrationSourceRepository.cs` `UpdateAsync` | The caller gets 500. The library answers with a conflict |
+| SG-33 | A source that is deleted, paused or changed while its import run saves its result comes back as it was: a deleted source exists again, a paused one is on | App `SftpIntake/SftpIntakeProcessor.cs` `SaveOutcomeAsync`, `FolderIntake/FolderIntakeProcessor.cs` and `EmailIntake/EmailIntakeProcessor.cs` `SaveCheckAsync`; Infra `Repositories/Database/DatabaseIntakeSourceStores.cs` `IntakeTable.SaveAsync` | Rare: only between the last read and the save. Reproduced for SFTP on 2026-12-31, seen once in 101 library tests on PostgreSQL (`A_file_on_an_sftp_server_becomes_a_document`); folders and email have the same code. The import goes on although an administrator stopped it |
 
 ## Low
 

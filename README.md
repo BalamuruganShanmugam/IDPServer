@@ -12,6 +12,11 @@ Bold IDP Server is the backend service platform for Bold IDP. It provides the AP
 6. docs/harness/Phase-1-Core-IDP-Harness.md
 7. openspec/poc/POC-Vision.md
 
+## Use Bold IDP inside another .NET app
+
+- docs/guides/Hosting-Library-Guide.md
+- samples/BoldIdp.Hosting.Sample/README.md
+
 ## Specification source of truth
 
 - docs/brd/Business-Requirements.md

@@ -89,16 +89,19 @@ public sealed class ReviewScopeBehavior<TRequest, TResponse> : IPipelineBehavior
     }
 }
 
-/// <summary>A request about one document that needs the document's schema in the caller's scope for <see cref="ScopePermission"/>.</summary>
+/// <summary>
+/// A request about one document that needs the document's schema in the caller's scope for <see cref="ScopePermission"/>. Every request with a
+/// DocumentId must implement it (SecurityRulesTests).
+/// </summary>
 public interface IDocumentScopedRequest
 {
     Guid DocumentId { get; }
 
-    /// <summary>A permission, or <see cref="PermissionScopes.Any"/> for document reads that need only sign-in (R-4.3).</summary>
-    string ScopePermission { get; }
+    /// <summary>A permission, or <see cref="PermissionScopes.Any"/> (the default) for document reads that need only sign-in (R-4.3). A request that changes the document names the permission of its route.</summary>
+    string ScopePermission => PermissionScopes.Any;
 }
 
-/// <summary>FR-011.2/5 for document-keyed requests (legacy review, document details): out of scope is 404 (D-06). Unclassified documents are not limited.</summary>
+/// <summary>FR-011.2/5 for document-keyed requests: out of scope is 404 (D-06). Unclassified documents are not limited.</summary>
 public sealed class DocumentScopeBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
     where TRequest : IRequest<TResponse>
 {

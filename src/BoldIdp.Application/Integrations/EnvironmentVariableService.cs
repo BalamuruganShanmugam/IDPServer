@@ -18,7 +18,11 @@ public enum EnvironmentVariableDeleteOutcome
 
 public sealed record EnvironmentVariableDeleteResult(
     EnvironmentVariableDeleteOutcome Outcome,
-    IReadOnlyList<string> ReferencedBy);
+    IReadOnlyList<string> ReferencedBy)
+{
+    /// <summary>What the user is told when the variable is still used.</summary>
+    public string InUseMessage => $"Cannot delete this variable because it is used by: {string.Join(", ", ReferencedBy)}. Choose another secret there first.";
+}
 
 /// <summary>
 /// Manages write-only environment variables. Values are encrypted before storage and
@@ -92,6 +96,31 @@ public sealed class EnvironmentVariableService
 
         existing.EncryptedValue = encrypted;
         existing.Description = description ?? existing.Description;
+        existing.UpdatedBy = user;
+        return await _variables.UpdateAsync(existing, ct);
+    }
+
+    /// <summary>Changes the value, the description or both. What is not given stays. Null when the variable does not exist.</summary>
+    public async Task<EnvironmentVariable?> UpdateAsync(
+        Guid tenantId, Guid id, string? value, string? description, string user, CancellationToken ct = default)
+    {
+        var existing = await _variables.GetByIdAsync(id, tenantId, ct);
+        if (existing is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(value))
+        {
+            return await UpsertAsync(tenantId, existing.Name, value, description ?? existing.Description, user, ct);
+        }
+
+        if (description is null)
+        {
+            return existing;
+        }
+
+        existing.Description = description;
         existing.UpdatedBy = user;
         return await _variables.UpdateAsync(existing, ct);
     }

@@ -7,7 +7,7 @@ using MediatR;
 
 namespace BoldIdp.Application.StatusTracking;
 
-public sealed record GetDocumentStatusTrackingQuery(Guid DocumentId) : IRequest<DocumentStatusDto?>;
+public sealed record GetDocumentStatusTrackingQuery(Guid DocumentId) : IRequest<DocumentStatusDto?>, BoldIdp.Application.Reviews.Authorization.IDocumentScopedRequest;
 
 public sealed record GetProcessingJobProgressQuery(Guid JobId) : IRequest<ProcessingJobProgressDto?>;
 
@@ -80,13 +80,19 @@ public sealed class GetProcessingJobProgressQueryHandler : IRequestHandler<GetPr
 {
     private readonly IProcessingJobRepository _processingJobRepository;
     private readonly IDocumentRepository _documentRepository;
+    private readonly BoldIdp.Domain.IDocumentRepository _documents;
+    private readonly BoldIdp.Application.Identity.ICallerSchemaScope? _scope;
 
     public GetProcessingJobProgressQueryHandler(
         IProcessingJobRepository processingJobRepository,
-        IDocumentRepository documentRepository)
+        IDocumentRepository documentRepository,
+        BoldIdp.Domain.IDocumentRepository documents,
+        BoldIdp.Application.Identity.ICallerSchemaScope? scope = null)
     {
         _processingJobRepository = processingJobRepository;
         _documentRepository = documentRepository;
+        _documents = documents;
+        _scope = scope;
     }
 
     public async Task<ProcessingJobProgressDto?> Handle(GetProcessingJobProgressQuery request, CancellationToken cancellationToken)
@@ -99,6 +105,13 @@ public sealed class GetProcessingJobProgressQueryHandler : IRequestHandler<GetPr
 
         var document = await _documentRepository.GetAsync(job.DocumentId, cancellationToken);
         if (document is null)
+        {
+            return null;
+        }
+
+        // A job of a document outside the caller's schemas looks like one that does not exist (D-06).
+        if (await _documents.GetByIdAsync(job.DocumentId, cancellationToken) is { } current
+            && !await BoldIdp.Application.Documents.DocumentScope.AllowsAsync(_scope, BoldIdp.Application.Identity.PermissionScopes.Any, current, cancellationToken))
         {
             return null;
         }
